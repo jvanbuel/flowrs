@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.17.0...flowrs-tui-v0.17.1) - 2026-11-30
+
+### Other
+
+- *(deps)* bump aws-config from 1.13.3 to 1.13.4
+- *(deps)* bump aws-sdk-mwaa from 1.132.0 to 1.133.0
+- *(deps)* bump ansi-to-tui from 8.0.1 to 9.0.0
+
 ## [0.17.0](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.16.7...flowrs-tui-v0.17.0) - 2026-11-25
 
 ### Fixed
