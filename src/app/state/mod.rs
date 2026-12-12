@@ -3,6 +3,7 @@ mod sync;
 
 pub mod environment_state;
 
+use crate::airflow::model::common::{DagId, DagRunId};
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::DagRunModel;
 use crate::app::model::dags::DagModel;
@@ -137,6 +138,25 @@ impl App {
     pub fn go_back(&mut self) {
         let step = self.navigation.back();
         self.apply(&step);
+    }
+
+    /// Whether `environment` is the one on screen. A worker result for any
+    /// other environment must not reach the panels or popups.
+    pub fn is_showing(&self, environment: &str) -> bool {
+        self.environment_state.active_environment.as_deref() == Some(environment)
+    }
+
+    /// Whether the task instances on screen are those of this DAG run.
+    pub fn is_showing_dag_run(
+        &self,
+        environment: &str,
+        dag_id: &DagId,
+        dag_run_id: &DagRunId,
+    ) -> bool {
+        let path = self.navigation.path();
+        self.is_showing(environment)
+            && path.dag_id() == Some(dag_id)
+            && path.dag_run_id() == Some(dag_run_id)
     }
 
     /// Make the environment the active one, creating its client if needed.
@@ -298,6 +318,31 @@ mod tests {
         app.go_forward();
 
         assert_eq!(app.dagruns.table.selected_position(), Some(0));
+    }
+
+    #[test]
+    fn results_for_an_environment_the_user_left_are_not_shown() {
+        let mut app = app_on_dag_list();
+        assert!(app.is_showing("prod"));
+        app.go_back();
+        put_cursor_on(&mut app, 1);
+        app.go_forward();
+
+        assert!(!app.is_showing("prod"));
+        assert!(app.is_showing("dev"));
+    }
+
+    #[test]
+    fn a_dag_run_is_shown_only_in_its_own_environment() {
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+
+        assert!(app.is_showing_dag_run("prod", &"a".into(), &"run_a".into()));
+        assert!(!app.is_showing_dag_run("dev", &"a".into(), &"run_a".into()));
+        assert!(!app.is_showing_dag_run("prod", &"b".into(), &"run_b".into()));
     }
 
     #[test]

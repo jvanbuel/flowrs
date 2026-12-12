@@ -106,6 +106,10 @@ pub async fn handle_clear_task_instance(
 }
 
 /// Handle marking a task instance with a new state (success/failed).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the request environment joins the task instance address"
+)]
 pub async fn handle_mark_task_instance(
     app: &Arc<Mutex<App>>,
     client: &Arc<FlowrsClient>,
@@ -114,13 +118,21 @@ pub async fn handle_mark_task_instance(
     task_id: &TaskId,
     map_index: i64,
     status: MarkState,
+    env_name: &str,
 ) {
     debug!("Marking task_instance: {task_id}[{map_index}]");
     {
-        // Update the local state before sending the request; this way, the UI will update immediately
+        // Update the local state before sending the request, so the UI
+        // updates immediately; but only if this run's task instances are
+        // still the ones on screen.
         let mut app = app.lock().unwrap();
-        app.task_instances
-            .mark_task_instance(task_id, map_index, TaskInstanceState::from(&status));
+        if app.is_showing_dag_run(env_name, dag_id, dag_run_id) {
+            app.task_instances.mark_task_instance(
+                task_id,
+                map_index,
+                TaskInstanceState::from(&status),
+            );
+        }
     }
     let task_instance = client
         .mark_task_instance(dag_id, dag_run_id, task_id, map_index, &status.to_string())

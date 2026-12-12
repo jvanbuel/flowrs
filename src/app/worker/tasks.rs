@@ -9,7 +9,12 @@ use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
 use crate::app::state::App;
 
 /// Handle fetching task definitions and building the task graph
-pub async fn handle_update_tasks(app: &Arc<Mutex<App>>, client: &Arc<FlowrsClient>, dag_id: &str) {
+pub async fn handle_update_tasks(
+    app: &Arc<Mutex<App>>,
+    client: &Arc<FlowrsClient>,
+    dag_id: &str,
+    env_name: &str,
+) {
     debug!("Fetching tasks for DAG: {dag_id}");
 
     match client.list_tasks(dag_id).await {
@@ -18,13 +23,14 @@ pub async fn handle_update_tasks(app: &Arc<Mutex<App>>, client: &Arc<FlowrsClien
             debug!("Built task graph with {} tasks", task_list.tasks.len());
 
             let mut app = app.lock().unwrap();
-            // A slow response for a DAG the user has already left must not
-            // overwrite the graph of the DAG they are looking at now.
-            if app
-                .navigation
-                .path()
-                .dag_id()
-                .is_none_or(|id| *id != *dag_id)
+            // A slow response for a DAG (or environment) the user has
+            // already left must not overwrite the graph they are looking at.
+            if !app.is_showing(env_name)
+                || app
+                    .navigation
+                    .path()
+                    .dag_id()
+                    .is_none_or(|id| *id != *dag_id)
             {
                 debug!("Dropping task graph for {dag_id}: no longer the selected DAG");
                 return;

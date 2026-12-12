@@ -293,6 +293,7 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
                 &task_id,
                 map_index,
                 status,
+                &env_name,
             )
             .await;
         }
@@ -318,7 +319,7 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
         }
         // Task operations
         WorkerMessage::UpdateTasks { dag_id } => {
-            tasks::handle_update_tasks(&app, &client, &dag_id).await;
+            tasks::handle_update_tasks(&app, &client, &dag_id, &env_name).await;
         }
         WorkerMessage::ShowDagGraph { dag_id, dag_run_id } => {
             tasks::handle_show_dag_graph(&app, &client, &dag_id, &dag_run_id).await;

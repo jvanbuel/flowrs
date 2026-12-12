@@ -154,6 +154,9 @@ pub async fn handle_get_dag_code(
     if let Some(current_dag) = current_dag {
         let dag_code = client.get_dag_code(&current_dag).await;
         let mut app = app.lock().unwrap();
+        if !app.is_showing(env_name) {
+            return;
+        }
         match dag_code {
             Ok(dag_code) => {
                 let view = Some(DagCodeView::new(&dag_code));
@@ -170,6 +173,9 @@ pub async fn handle_get_dag_code(
         }
     } else {
         let mut app = app.lock().unwrap();
+        if !app.is_showing(env_name) {
+            return;
+        }
         let error = vec!["DAG not found".to_string()];
         match app.navigation.level() {
             Level::DagRuns => app.dagruns.popup.show_error(error),
@@ -205,6 +211,10 @@ pub async fn handle_get_dag_params(
     }
 
     let mut app = app.lock().unwrap();
+    // A popup opened in another environment would send these params there.
+    if !app.is_showing(env_name) {
+        return;
+    }
     let params = app
         .environment_state
         .environments
