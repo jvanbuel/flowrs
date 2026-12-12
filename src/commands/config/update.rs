@@ -8,7 +8,8 @@ use super::model::UpdateCommand;
 use crate::commands::config::model::{prompt_cookie_auth, validate_endpoint, ConfigOption};
 use flowrs_config::{AirflowAuth, AirflowConfig, BasicAuth, FlowrsConfig, TokenSource};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
+use flowrs_airflow::client::auth::check_helper_command;
 
 impl UpdateCommand {
     pub fn run(&self) -> Result<()> {
@@ -69,14 +70,9 @@ impl UpdateCommand {
             ConfigOption::Token(_) => {
                 let cmd = inquire::Text::new("cmd").prompt()?;
                 info!("🔑 Running command: {cmd}");
-                let output = std::process::Command::new("sh")
-                    .arg("-c")
-                    .arg(&cmd)
-                    .output()
-                    .with_context(|| format!("failed to run token command: {cmd}"))?;
-                // Validate the command produces a token
-                let _token = String::from_utf8(output.stdout)?;
-                airflow_config.auth = AirflowAuth::Token(TokenSource::Command { cmd });
+                let auth = AirflowAuth::Token(TokenSource::Command { cmd });
+                check_helper_command(&auth)?;
+                airflow_config.auth = auth;
             }
             ConfigOption::Cookie => {
                 airflow_config.auth = prompt_cookie_auth()?;

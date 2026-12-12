@@ -32,6 +32,23 @@ pub trait AuthProvider: Send + Sync {
     async fn authenticate(&self, request: RequestBuilder) -> Result<RequestBuilder>;
 }
 
+/// Run the helper command of a command-based token or cookie once, by the
+/// same rules every request applies, and fail if flowrs could not use what it
+/// prints. Other auth types have no command and always pass.
+///
+/// For `config add` and `config update`, so a broken command is rejected when
+/// it is entered rather than on every request in the TUI.
+pub fn check_helper_command(auth: &AirflowAuth) -> Result<()> {
+    let (cmd, label, provider) = match auth {
+        AirflowAuth::Token(TokenSource::Command { cmd }) => (cmd, "Token", "token command"),
+        AirflowAuth::Cookie(CookieAuth::Command { cmd }) => (cmd, "Cookie", "cookie command"),
+        _ => return Ok(()),
+    };
+    command::run(cmd, label)
+        .map(drop)
+        .map_err(|e| crate::error::AirflowError::auth(provider, &e))
+}
+
 /// Create an auth provider from an `AirflowAuth` config enum variant.
 pub fn create_auth_provider(auth: &AirflowAuth) -> Result<Box<dyn AuthProvider>> {
     match auth {
@@ -129,5 +146,39 @@ mod tests {
             cmd: "echo session=abc123".to_string(),
         });
         assert!(create_auth_provider(&auth).is_ok());
+    }
+
+    #[test]
+    fn check_helper_command_rejects_a_command_that_fails_even_if_it_prints() {
+        let auth = AirflowAuth::Token(TokenSource::Command {
+            cmd: "echo tok; exit 3".to_string(),
+        });
+        let error = check_helper_command(&auth).unwrap_err().to_string();
+        assert!(error.contains("exit code Some(3)"), "got: {error}");
+    }
+
+    #[test]
+    fn check_helper_command_rejects_a_command_that_prints_nothing() {
+        let auth = AirflowAuth::Cookie(CookieAuth::Command {
+            cmd: "true".to_string(),
+        });
+        let error = check_helper_command(&auth).unwrap_err().to_string();
+        assert!(error.contains("printed nothing"), "got: {error}");
+    }
+
+    #[test]
+    fn check_helper_command_accepts_a_working_command() {
+        let auth = AirflowAuth::Cookie(CookieAuth::Command {
+            cmd: "echo session=abc123".to_string(),
+        });
+        assert!(check_helper_command(&auth).is_ok());
+    }
+
+    #[test]
+    fn check_helper_command_passes_auth_without_a_command() {
+        let auth = AirflowAuth::Token(TokenSource::Static {
+            token: String::new(),
+        });
+        assert!(check_helper_command(&auth).is_ok());
     }
 }

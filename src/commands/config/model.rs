@@ -2,8 +2,9 @@ use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::{Args, Parser};
+use flowrs_airflow::client::auth::check_helper_command;
 use flowrs_config::{AirflowAuth, CookieAuth, FlowrsConfig, ManagedService, Theme};
 use inquire::validator::Validation;
 use inquire::{Select, Text};
@@ -200,18 +201,9 @@ pub fn prompt_cookie_auth() -> Result<AirflowAuth> {
         let cmd = Text::new("cmd")
             .with_help_message("Command whose stdout is the Cookie header value")
             .prompt()?;
-        let output = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(&cmd)
-            .output()
-            .with_context(|| format!("Failed to execute cookie command: {cmd}"))?;
-        let cookie = String::from_utf8(output.stdout)?.trim().to_string();
-        anyhow::ensure!(
-            output.status.success() && !cookie.is_empty(),
-            "cookie command exited with {:?} or printed nothing",
-            output.status.code()
-        );
-        Ok(AirflowAuth::Cookie(CookieAuth::Command { cmd }))
+        let auth = AirflowAuth::Cookie(CookieAuth::Command { cmd });
+        check_helper_command(&auth)?;
+        Ok(auth)
     } else {
         let cookie = inquire::Password::new("cookie")
             .with_display_toggle_enabled()

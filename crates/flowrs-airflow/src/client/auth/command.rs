@@ -67,45 +67,50 @@ impl CachedCommand {
         Ok(value.clone())
     }
 
-    /// Run the helper command and return its trimmed stdout.
-    ///
-    /// Uses `anyhow` internally for the layered context messages; the chain is
-    /// flattened into `AirflowError::Auth` at the trait boundary.
+    /// Run the helper command off the async runtime.
     async fn fetch(&self) -> anyhow::Result<String> {
         let cmd = self.cmd.clone();
         let label = self.label;
-        let output = tokio::task::spawn_blocking(move || {
-            std::process::Command::new("sh")
-                .arg("-c")
-                .arg(&cmd)
-                .output()
-                .with_context(|| format!("Failed to run {label} helper command"))
-        })
-        .await
-        .with_context(|| format!("{label} helper task panicked"))??;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(anyhow::anyhow!(
-                "{label} helper command failed with exit code {:?}\nstderr: {}",
-                output.status.code(),
-                stderr
-            ));
-        }
-
-        let value = String::from_utf8(output.stdout)
-            .with_context(|| format!("{label} helper returned invalid UTF-8"))?;
-        // Unwrap one outer quote pair (e.g. a JSON-ish `"tok"`) but leave inner
-        // quotes alone: `session="abc"` is a valid cookie value.
-        let value = value.trim();
-        let value = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .unwrap_or(value)
-            .to_string();
-        anyhow::ensure!(!value.is_empty(), "{label} helper command printed nothing");
-        Ok(value)
+        tokio::task::spawn_blocking(move || run(&cmd, label))
+            .await
+            .with_context(|| format!("{label} helper task panicked"))?
     }
+}
+
+/// Run a token or cookie helper command and return the credential it printed.
+///
+/// The command fails if it cannot start, exits non-zero, prints invalid UTF-8
+/// or prints nothing. Its stdout is trimmed and one outer quote pair is
+/// removed. These are the rules every request applies, so `config add` and
+/// `config update` use this too and reject a command flowrs could not use.
+pub(super) fn run(cmd: &str, label: &str) -> anyhow::Result<String> {
+    let output = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(cmd)
+        .output()
+        .with_context(|| format!("Failed to run {label} helper command"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow::anyhow!(
+            "{label} helper command failed with exit code {:?}\nstderr: {}",
+            output.status.code(),
+            stderr
+        ));
+    }
+
+    let value = String::from_utf8(output.stdout)
+        .with_context(|| format!("{label} helper returned invalid UTF-8"))?;
+    // Unwrap one outer quote pair (e.g. a JSON-ish `"tok"`) but leave inner
+    // quotes alone: `session="abc"` is a valid cookie value.
+    let value = value.trim();
+    let value = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .unwrap_or(value)
+        .to_string();
+    anyhow::ensure!(!value.is_empty(), "{label} helper command printed nothing");
+    Ok(value)
 }
 
 pub struct CommandTokenProvider {
