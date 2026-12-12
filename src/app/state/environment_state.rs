@@ -123,6 +123,9 @@ struct TaskLogs {
     tries: Vec<LogTry>,
     /// The log of each entry in `tries`; what the logs panel shows.
     logs: Arc<[Log]>,
+    /// When the user last opened these logs: a fetch started before then
+    /// cannot mark a try complete, so the opening still fetches every try.
+    opened: u64,
 }
 
 impl TaskLogs {
@@ -132,8 +135,14 @@ impl TaskLogs {
             .any(|stored| stored.try_number == try_number && stored.complete)
     }
 
-    /// Replace the logs of the fetched tries, keeping the others.
-    fn merge(&self, fetched: Vec<(LogTry, Log)>) -> Self {
+    /// Replace the logs of the fetched tries, keeping the others. A fetch
+    /// started before the logs were last opened leaves its tries incomplete.
+    fn merge(&self, started: u64, mut fetched: Vec<(LogTry, Log)>) -> Self {
+        if started <= self.opened {
+            for (log_try, _) in &mut fetched {
+                log_try.complete = false;
+            }
+        }
         let mut merged: Vec<(LogTry, Log)> = self
             .tries
             .iter()
@@ -151,6 +160,7 @@ impl TaskLogs {
         Self {
             tries,
             logs: logs.into(),
+            opened: self.opened,
         }
     }
 }
@@ -521,7 +531,7 @@ impl EnvironmentStateContainer {
                     .get(&key)
                     .cloned()
                     .unwrap_or_default()
-                    .merge(logs);
+                    .merge(ticket.started, logs);
                 env.task_logs.insert(key, merged);
             }
         }
@@ -635,7 +645,8 @@ impl EnvironmentStateContainer {
     /// fetch every try again, even those whose log was complete. Airflow can
     /// answer a log request with a diagnostic (say, its log server was down)
     /// that would otherwise be kept as the complete log. The cached logs stay
-    /// on screen until the new ones arrive.
+    /// on screen until the new ones arrive. A fetch already in flight does not
+    /// count: it may have started before the log server recovered.
     pub fn open_logs(
         &mut self,
         dag_id: &DagId,
@@ -643,6 +654,7 @@ impl EnvironmentStateContainer {
         task_id: &TaskId,
         map_index: i64,
     ) {
+        let opened = self.next_ticket;
         let Some(env) = self
             .active_environment
             .as_ref()
@@ -650,15 +662,18 @@ impl EnvironmentStateContainer {
         else {
             return;
         };
-        if let Some(logs) = env.task_logs.get_mut(&(
-            dag_id.clone(),
-            dag_run_id.clone(),
-            task_id.clone(),
-            map_index,
-        )) {
-            for log_try in &mut logs.tries {
-                log_try.complete = false;
-            }
+        let logs = env
+            .task_logs
+            .entry((
+                dag_id.clone(),
+                dag_run_id.clone(),
+                task_id.clone(),
+                map_index,
+            ))
+            .or_default();
+        logs.opened = opened;
+        for log_try in &mut logs.tries {
+            log_try.complete = false;
         }
     }
 
@@ -1415,6 +1430,34 @@ mod tests {
         );
 
         cache.open_logs(&"a".into(), &"monday".into(), &"extract".into(), -1);
+
+        assert_eq!(tries_to_fetch(&cache, 1), [complete(1)]);
+        assert_eq!(extract_logs(&cache), ["*** Could not read served logs"]);
+    }
+
+    #[test]
+    fn a_fetch_started_before_the_logs_were_opened_does_not_complete_a_try() {
+        let mut cache = cache();
+        extract_is(&mut cache, TaskInstanceState::Success);
+        let in_flight = cache.begin_fetch("prod");
+
+        cache.open_logs(&"a".into(), &"monday".into(), &"extract".into(), -1);
+        cache.apply(
+            &in_flight,
+            Fetched::TaskLogs {
+                dag_id: "a".into(),
+                dag_run_id: "monday".into(),
+                task_id: "extract".into(),
+                map_index: -1,
+                logs: vec![(
+                    complete(1),
+                    Log {
+                        continuation_token: None,
+                        content: "*** Could not read served logs".to_string(),
+                    },
+                )],
+            },
+        );
 
         assert_eq!(tries_to_fetch(&cache, 1), [complete(1)]);
         assert_eq!(extract_logs(&cache), ["*** Could not read served logs"]);
