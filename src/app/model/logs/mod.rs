@@ -50,7 +50,7 @@ impl ScrollMode {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct LogModel {
     /// Logs per try, shared with the environment cache.
     all: Arc<[Log]>,
@@ -59,8 +59,6 @@ pub struct LogModel {
     /// Terminal cursor position for the search bar; set during render while
     /// the search bar is open so `draw_ui` can place the cursor.
     pub search_cursor_position: Option<Position>,
-    ticks: u32,
-    poll_tick_multiplier: u32,
     pub(crate) scroll_mode: ScrollMode,
     pub(crate) vertical_scroll_state: ScrollbarState,
     /// Largest scroll offset (in wrapped rows) that still fills the viewport.
@@ -70,32 +68,7 @@ pub struct LogModel {
     pub(crate) search: Search,
 }
 
-impl Default for LogModel {
-    fn default() -> Self {
-        Self {
-            all: Arc::default(),
-            current: 0,
-            error_popup: None,
-            search_cursor_position: None,
-            ticks: 0,
-            poll_tick_multiplier: 10,
-            scroll_mode: ScrollMode::default(),
-            vertical_scroll_state: ScrollbarState::default(),
-            max_scroll: 0,
-            pending_g: false,
-            search: Search::default(),
-        }
-    }
-}
-
 impl LogModel {
-    pub fn new(poll_tick_multiplier: u32) -> Self {
-        Self {
-            poll_tick_multiplier,
-            ..Self::default()
-        }
-    }
-
     /// Forget view state tied to the previous task instance: show the first
     /// try and follow the end of the log.
     pub fn reset_view(&mut self) {
@@ -170,38 +143,7 @@ impl Model for LogModel {
         ctx: &crate::app::navigation::Path,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
         match event {
-            FlowrsEvent::Tick => {
-                self.ticks += 1;
-                if !self.ticks.is_multiple_of(self.poll_tick_multiplier) {
-                    return (Some(FlowrsEvent::Tick), vec![]);
-                }
-                if let (
-                    Some(dag_id),
-                    Some(dag_run_id),
-                    Some(task_id),
-                    Some(map_index),
-                    Some(task_try),
-                ) = (
-                    ctx.dag_id(),
-                    ctx.dag_run_id(),
-                    ctx.task_id(),
-                    ctx.map_index(),
-                    ctx.try_number(),
-                ) {
-                    log::debug!("Updating task logs for dag_run_id: {dag_run_id}");
-                    return (
-                        Some(FlowrsEvent::Tick),
-                        vec![WorkerMessage::UpdateTaskLogs {
-                            dag_id: dag_id.clone(),
-                            dag_run_id: dag_run_id.clone(),
-                            task_id: task_id.clone(),
-                            map_index,
-                            task_try,
-                        }],
-                    );
-                }
-                return (Some(FlowrsEvent::Tick), vec![]);
-            }
+            FlowrsEvent::Tick => return (Some(FlowrsEvent::Tick), vec![]),
             FlowrsEvent::Key(key) => {
                 if let Some(_error_popup) = &mut self.error_popup {
                     match key.code {

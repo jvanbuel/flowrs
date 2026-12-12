@@ -4,14 +4,14 @@ pub mod popup;
 mod render;
 
 use crossterm::event::KeyCode;
-use log::debug;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::airflow::model::common::{DagRun, DagRunId};
 use crate::app::events::custom::FlowrsEvent;
-use crate::app::navigation::Selection;
+use crate::app::navigation::{Path, Selection};
 
+use super::table_panel::{self, TablePanel};
 use super::{FilterableTable, KeyResult, Model, Popup};
 use crate::airflow::model::common::OpenItem;
 use crate::app::worker::WorkerMessage;
@@ -30,9 +30,6 @@ pub struct DagRunModel {
     pub table: FilterableTable<DagRun>,
     /// Unified popup state (error, commands, or custom for this model)
     pub popup: Popup<DagRunPopUp>,
-    ticks: u32,
-    poll_tick_multiplier: u32,
-    event_buffer: Vec<KeyCode>,
 }
 
 impl Default for DagRunModel {
@@ -41,21 +38,11 @@ impl Default for DagRunModel {
             dag_code: None,
             table: FilterableTable::new(),
             popup: Popup::None,
-            ticks: 0,
-            poll_tick_multiplier: 10,
-            event_buffer: Vec::new(),
         }
     }
 }
 
 impl DagRunModel {
-    pub fn new(poll_tick_multiplier: u32) -> Self {
-        Self {
-            poll_tick_multiplier,
-            ..Self::default()
-        }
-    }
-
     /// Create a text-based duration gauge line.
     /// The gauge normalizes durations to show relative progress within visible items.
     pub(crate) fn create_duration_gauge(
@@ -128,39 +115,8 @@ impl DagRunModel {
         KeyResult::Consumed
     }
 
-    /// Handle model-specific popups (returns messages from popup)
-    fn handle_popup(
-        &mut self,
-        event: &FlowrsEvent,
-        ctx: &crate::app::navigation::Path,
-    ) -> Option<Vec<WorkerMessage>> {
-        let custom_popup = self.popup.custom_mut()?;
-        let (key_event, messages) = match custom_popup {
-            DagRunPopUp::Clear(p) => p.update(event, ctx),
-            DagRunPopUp::Mark(p) => p.update(event, ctx),
-            DagRunPopUp::Trigger(p) => p.update(event, ctx),
-            DagRunPopUp::Graph(p) => p.update(event, ctx),
-        };
-        debug!("Popup messages: {messages:?}");
-
-        if let Some(FlowrsEvent::Key(key_event)) = &key_event {
-            if matches!(
-                key_event.code,
-                KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q')
-            ) {
-                let exit_visual =
-                    matches!(custom_popup, DagRunPopUp::Clear(_) | DagRunPopUp::Mark(_));
-                self.popup.close();
-                if exit_visual {
-                    self.table.clear_visual_mode();
-                }
-            }
-        }
-        Some(messages)
-    }
-
     /// Handle model-specific keys
-    fn handle_keys(&mut self, key_code: KeyCode, ctx: &crate::app::navigation::Path) -> KeyResult {
+    fn keys(&mut self, key_code: KeyCode, ctx: &Path) -> KeyResult {
         match key_code {
             KeyCode::Char('t') => {
                 if let Some(dag_id) = ctx.dag_id() {
@@ -236,59 +192,31 @@ impl DagRunModel {
     }
 }
 
+impl TablePanel for DagRunModel {
+    type Row = DagRun;
+    type PopUp = DagRunPopUp;
+    const VISUAL_MODE: bool = true;
+
+    fn table_and_popup(&mut self) -> (&mut FilterableTable<DagRun>, &mut Popup<DagRunPopUp>) {
+        (&mut self.table, &mut self.popup)
+    }
+
+    fn overlay_key(&mut self, key: KeyCode) -> KeyResult {
+        self.handle_dag_code_viewer(key)
+    }
+
+    fn handle_keys(&mut self, key: KeyCode, ctx: &Path) -> KeyResult {
+        self.keys(key, ctx)
+    }
+}
+
 impl Model for DagRunModel {
     fn update(
         &mut self,
         event: &FlowrsEvent,
-        ctx: &crate::app::navigation::Path,
+        ctx: &Path,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
-        match event {
-            FlowrsEvent::Tick => {
-                self.ticks += 1;
-                if !self.ticks.is_multiple_of(self.poll_tick_multiplier) {
-                    return (Some(FlowrsEvent::Tick), vec![]);
-                }
-                let worker_messages = if let Some(dag_id) = ctx.dag_id() {
-                    vec![WorkerMessage::UpdateDagRuns {
-                        dag_id: dag_id.clone(),
-                    }]
-                } else {
-                    Vec::default()
-                };
-                (Some(FlowrsEvent::Tick), worker_messages)
-            }
-            FlowrsEvent::Key(key_event) => {
-                // An open popup gets keys first, so e.g. `/` typed into a
-                // trigger parameter is not taken as "open the table filter".
-                if let Some(messages) = self.handle_popup(event, ctx) {
-                    return (None, messages);
-                }
-
-                if matches!(
-                    self.table.handle_filter_key(key_event),
-                    KeyResult::Consumed | KeyResult::ConsumedWith(_)
-                ) {
-                    return (None, vec![]);
-                }
-
-                // Chain the remaining handlers
-                let result = self
-                    .popup
-                    .handle_dismiss(key_event.code)
-                    .or_else(|| self.handle_dag_code_viewer(key_event.code))
-                    .or_else(|| self.table.handle_visual_mode_key(key_event.code))
-                    .or_else(|| {
-                        self.table
-                            .handle_navigation(key_event.code, &mut self.event_buffer)
-                    })
-                    .or_else(|| self.handle_keys(key_event.code, ctx));
-
-                result.into_result(event)
-            }
-            FlowrsEvent::Mouse | FlowrsEvent::FocusGained | FlowrsEvent::FocusLost => {
-                (Some(event.clone()), vec![])
-            }
-        }
+        table_panel::update(self, event, ctx)
     }
 }
 

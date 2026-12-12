@@ -1,0 +1,195 @@
+//! The key handling every table panel shares.
+//!
+//! The DAG, DAG run, task instance and environment panels all show a
+//! [`FilterableTable`] with popups and, on some, a full-screen view over it.
+//! [`update`] decides which of those gets a key, topmost first:
+//!
+//! 1. the panel's own popup (trigger, mark, clear, graph), which takes every key
+//! 2. the error or commands popup, which takes every key
+//! 3. a full-screen view over the table, such as DAG code
+//! 4. the table filter (`/`, or every key while it is being edited)
+//! 5. visual selection (`V`, `Esc`), on panels that have it
+//! 6. table navigation (`j`, `k`, `G`, `gg`)
+//! 7. the panel's own keys
+//!
+//! A key none of them consumes falls through to the app, which moves between
+//! panels on Enter and Esc.
+
+use crossterm::event::KeyCode;
+
+use super::filter::Filterable;
+use super::{FilterableTable, KeyResult, Popup};
+use crate::app::events::custom::FlowrsEvent;
+use crate::app::navigation::Path;
+use crate::app::worker::WorkerMessage;
+
+/// A popup a panel opens over its table. While open it gets every key; it
+/// closes when it hands back Enter, Esc or `q`.
+pub trait PanelPopup {
+    fn update(
+        &mut self,
+        event: &FlowrsEvent,
+        ctx: &Path,
+    ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>);
+
+    /// Whether the popup acts on the table's visual selection, which then
+    /// ends when it closes.
+    fn acts_on_selection(&self) -> bool {
+        false
+    }
+}
+
+/// The environments panel has no popup of its own.
+impl PanelPopup for () {
+    fn update(&mut self, _: &FlowrsEvent, _: &Path) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
+        (None, vec![])
+    }
+}
+
+/// A panel built around a [`FilterableTable`]; [`update`] handles its keys.
+pub trait TablePanel {
+    type Row: Filterable;
+    type PopUp: PanelPopup;
+
+    /// Whether `V` starts a visual selection.
+    const VISUAL_MODE: bool;
+
+    fn table_and_popup(&mut self) -> (&mut FilterableTable<Self::Row>, &mut Popup<Self::PopUp>);
+
+    /// Give the key to a full-screen view over the table, if one is open.
+    fn overlay_key(&mut self, _key: KeyCode) -> KeyResult {
+        KeyResult::Ignored
+    }
+
+    /// The panel's own keys, once nothing above them took the key.
+    fn handle_keys(&mut self, key: KeyCode, ctx: &Path) -> KeyResult;
+}
+
+/// Handle an event for a table panel. Only keys are handled; ticks and other
+/// events fall through to the app.
+pub fn update<P: TablePanel>(
+    panel: &mut P,
+    event: &FlowrsEvent,
+    ctx: &Path,
+) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
+    let FlowrsEvent::Key(key) = event else {
+        return (Some(event.clone()), vec![]);
+    };
+
+    let (table, popup) = panel.table_and_popup();
+    // `gg` needs two `g` presses with nothing in between, whoever takes it.
+    let after_g = table.take_pending_g();
+
+    if let Some(custom) = popup.custom_mut() {
+        let (back, messages) = custom.update(event, ctx);
+        let closes = matches!(
+            back,
+            Some(FlowrsEvent::Key(k)) if matches!(k.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q'))
+        );
+        if closes {
+            let ends_selection = custom.acts_on_selection();
+            popup.close();
+            if ends_selection {
+                table.clear_visual_mode();
+            }
+        }
+        return (None, messages);
+    }
+
+    let result = popup
+        .handle_dismiss(key.code)
+        .or_else(|| panel.overlay_key(key.code))
+        .or_else(|| panel.table_and_popup().0.handle_filter_key(key))
+        .or_else(|| {
+            if P::VISUAL_MODE {
+                panel.table_and_popup().0.handle_visual_mode_key(key.code)
+            } else {
+                KeyResult::Ignored
+            }
+        })
+        .or_else(|| {
+            panel
+                .table_and_popup()
+                .0
+                .handle_navigation(key.code, after_g)
+        })
+        .or_else(|| panel.handle_keys(key.code, ctx));
+    result.into_result(event)
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    use crate::airflow::model::common::Dag;
+    use crate::app::events::custom::FlowrsEvent;
+    use crate::app::model::config::ConfigModel;
+    use crate::app::model::dagruns::{DagCodeView, DagRunModel};
+    use crate::app::model::dags::DagModel;
+    use crate::app::model::taskinstances::TaskInstanceModel;
+    use crate::app::model::Model;
+    use crate::app::navigation::Path;
+
+    fn press(model: &mut impl Model, code: KeyCode) {
+        let key = FlowrsEvent::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        model.update(&key, &Path::None);
+    }
+
+    #[test]
+    fn a_slash_while_an_error_is_shown_does_not_open_the_filter_behind_it() {
+        let mut dags = DagModel::default();
+        dags.popup.show_error(vec!["boom".into()]);
+        press(&mut dags, KeyCode::Char('/'));
+        assert!(!dags.table.filter().is_active(), "dags");
+
+        let mut runs = DagRunModel::default();
+        runs.popup.show_error(vec!["boom".into()]);
+        press(&mut runs, KeyCode::Char('/'));
+        assert!(!runs.table.filter().is_active(), "dag runs");
+
+        let mut tasks = TaskInstanceModel::default();
+        tasks.popup.show_error(vec!["boom".into()]);
+        press(&mut tasks, KeyCode::Char('/'));
+        assert!(!tasks.table.filter().is_active(), "task instances");
+
+        let mut configs = ConfigModel::new_with_errors(&[], vec!["boom".into()]);
+        press(&mut configs, KeyCode::Char('/'));
+        assert!(!configs.table.filter().is_active(), "environments");
+    }
+
+    #[test]
+    fn a_slash_while_dag_code_is_shown_does_not_open_the_filter_behind_it() {
+        let mut dags = DagModel {
+            dag_code: Some(DagCodeView::new("print('hi')")),
+            ..DagModel::default()
+        };
+        press(&mut dags, KeyCode::Char('/'));
+        assert!(!dags.table.filter().is_active(), "dags");
+
+        let mut runs = DagRunModel {
+            dag_code: Some(DagCodeView::new("print('hi')")),
+            ..DagRunModel::default()
+        };
+        press(&mut runs, KeyCode::Char('/'));
+        assert!(!runs.table.filter().is_active(), "dag runs");
+    }
+
+    #[test]
+    fn gg_jumps_to_the_top_only_when_the_presses_are_consecutive() {
+        let dag = |id: &str| Dag {
+            dag_id: id.into(),
+            ..Dag::default()
+        };
+        let mut dags = DagModel::default();
+        dags.table.set_items(vec![dag("a"), dag("b"), dag("c")]);
+        press(&mut dags, KeyCode::Char('G'));
+
+        press(&mut dags, KeyCode::Char('g'));
+        press(&mut dags, KeyCode::Char('k'));
+        press(&mut dags, KeyCode::Char('g'));
+        assert_eq!(dags.table.selected_position(), Some(1), "g k g is not gg");
+
+        press(&mut dags, KeyCode::Char('g'));
+        assert_eq!(dags.table.selected_position(), Some(0), "gg");
+    }
+}

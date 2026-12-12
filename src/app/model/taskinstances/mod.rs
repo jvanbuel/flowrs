@@ -4,15 +4,15 @@ mod render;
 
 use commands::TASK_COMMAND_POP_UP;
 use crossterm::event::KeyCode;
-use log::debug;
 
 use std::sync::Arc;
 
 use crate::airflow::graph::TaskGraph;
 use crate::airflow::model::common::{GanttData, TaskId, TaskInstance};
 use crate::app::events::custom::FlowrsEvent;
-use crate::app::navigation::Selection;
+use crate::app::navigation::{Path, Selection};
 
+use super::table_panel::{self, TablePanel};
 use super::{FilterableTable, KeyResult, Model, Popup};
 use crate::airflow::model::common::OpenItem;
 use crate::app::worker::WorkerMessage;
@@ -30,9 +30,6 @@ pub struct TaskInstanceModel {
     pub popup: Popup<TaskInstancePopUp>,
     /// Gantt chart data computed from task instances and their tries
     pub gantt_data: GanttData,
-    ticks: u32,
-    poll_tick_multiplier: u32,
-    event_buffer: Vec<KeyCode>,
     /// The DAG's task graph, shared with the environment cache.
     pub task_graph: Option<Arc<TaskGraph>>,
     /// Whether the active API clears only the selected map index of a mapped task.
@@ -45,9 +42,6 @@ impl Default for TaskInstanceModel {
             table: FilterableTable::new(),
             popup: Popup::None,
             gantt_data: GanttData::default(),
-            ticks: 0,
-            poll_tick_multiplier: 10,
-            event_buffer: Vec::new(),
             task_graph: None,
             clears_single_map_index: true,
         }
@@ -55,13 +49,6 @@ impl Default for TaskInstanceModel {
 }
 
 impl TaskInstanceModel {
-    pub fn new(poll_tick_multiplier: u32) -> Self {
-        Self {
-            poll_tick_multiplier,
-            ..Self::default()
-        }
-    }
-
     /// Forget view state tied to the previously selected DAG run, including
     /// the gantt data, which is not cached per run.
     pub fn reset_view(&mut self) {
@@ -86,34 +73,8 @@ impl TaskInstanceModel {
 }
 
 impl TaskInstanceModel {
-    /// Handle model-specific popups (returns messages from popup)
-    fn handle_popup(
-        &mut self,
-        event: &FlowrsEvent,
-        ctx: &crate::app::navigation::Path,
-    ) -> Option<Vec<WorkerMessage>> {
-        let custom_popup = self.popup.custom_mut()?;
-        let (key_event, messages) = match custom_popup {
-            TaskInstancePopUp::Clear(p) => p.update(event, ctx),
-            TaskInstancePopUp::Mark(p) => p.update(event, ctx),
-            TaskInstancePopUp::Graph(p) => p.update(event, ctx),
-        };
-        debug!("Popup messages: {messages:?}");
-
-        if let Some(FlowrsEvent::Key(key_event)) = &key_event {
-            if matches!(
-                key_event.code,
-                KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q')
-            ) {
-                self.popup.close();
-                self.table.clear_visual_mode();
-            }
-        }
-        Some(messages)
-    }
-
     /// Handle model-specific keys
-    fn handle_keys(&mut self, key_code: KeyCode, ctx: &crate::app::navigation::Path) -> KeyResult {
+    fn keys(&mut self, key_code: KeyCode, ctx: &Path) -> KeyResult {
         match key_code {
             KeyCode::Char('m') => {
                 let task_ids = self.selected_task_ids();
@@ -171,51 +132,31 @@ impl TaskInstanceModel {
     }
 }
 
+impl TablePanel for TaskInstanceModel {
+    type Row = TaskInstance;
+    type PopUp = TaskInstancePopUp;
+    const VISUAL_MODE: bool = true;
+
+    fn table_and_popup(
+        &mut self,
+    ) -> (
+        &mut FilterableTable<TaskInstance>,
+        &mut Popup<TaskInstancePopUp>,
+    ) {
+        (&mut self.table, &mut self.popup)
+    }
+
+    fn handle_keys(&mut self, key: KeyCode, ctx: &Path) -> KeyResult {
+        self.keys(key, ctx)
+    }
+}
+
 impl Model for TaskInstanceModel {
     fn update(
         &mut self,
         event: &FlowrsEvent,
-        ctx: &crate::app::navigation::Path,
+        ctx: &Path,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
-        match event {
-            FlowrsEvent::Tick => {
-                self.ticks += 1;
-                if !self.ticks.is_multiple_of(self.poll_tick_multiplier) {
-                    return (Some(FlowrsEvent::Tick), vec![]);
-                }
-                if let (Some(dag_id), Some(dag_run_id)) = (ctx.dag_id(), ctx.dag_run_id()) {
-                    log::debug!("Updating task instances for dag_run_id: {dag_run_id}");
-                    return (
-                        Some(FlowrsEvent::Tick),
-                        vec![WorkerMessage::UpdateTaskInstances {
-                            dag_id: dag_id.clone(),
-                            dag_run_id: dag_run_id.clone(),
-                        }],
-                    );
-                }
-                (Some(FlowrsEvent::Tick), vec![])
-            }
-            FlowrsEvent::Key(key_event) => {
-                if let Some(messages) = self.handle_popup(event, ctx) {
-                    return (None, messages);
-                }
-
-                let result = self
-                    .table
-                    .handle_filter_key(key_event)
-                    .or_else(|| self.popup.handle_dismiss(key_event.code))
-                    .or_else(|| self.table.handle_visual_mode_key(key_event.code))
-                    .or_else(|| {
-                        self.table
-                            .handle_navigation(key_event.code, &mut self.event_buffer)
-                    })
-                    .or_else(|| self.handle_keys(key_event.code, ctx));
-
-                result.into_result(event)
-            }
-            FlowrsEvent::Mouse | FlowrsEvent::FocusGained | FlowrsEvent::FocusLost => {
-                (Some(event.clone()), vec![])
-            }
-        }
+        table_panel::update(self, event, ctx)
     }
 }

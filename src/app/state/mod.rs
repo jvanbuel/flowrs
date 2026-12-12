@@ -31,6 +31,10 @@ pub struct App {
     pub task_instances: TaskInstanceModel,
     pub logs: LogModel,
     pub ticks: u32,
+    /// Ticks between two polls of the level on screen.
+    poll_tick_multiplier: u32,
+    /// Ticks since the level on screen was last polled.
+    ticks_since_poll: u32,
     pub loading: bool,
     pub throbber_state: ThrobberState,
     /// Global warning popup shown on startup (e.g., legacy config conflict)
@@ -68,12 +72,14 @@ impl App {
             config,
             environment_state: EnvironmentStateContainer::new(),
             navigation: Navigation::new(active_server),
-            dags: DagModel::new(poll_tick_multiplier),
+            dags: DagModel::default(),
             configs: ConfigModel::new_with_errors(&servers, errors),
-            dagruns: DagRunModel::new(poll_tick_multiplier),
-            task_instances: TaskInstanceModel::new(poll_tick_multiplier),
-            logs: LogModel::new(poll_tick_multiplier),
+            dagruns: DagRunModel::default(),
+            task_instances: TaskInstanceModel::default(),
+            logs: LogModel::default(),
             ticks: 0,
+            poll_tick_multiplier,
+            ticks_since_poll: 0,
             loading: true,
             throbber_state: ThrobberState::default(),
             warning_popup,
@@ -81,14 +87,23 @@ impl App {
         }
     }
 
-    /// Route an event to the currently active panel's `update`.
-    ///
-    /// Taking `&mut self` lets the panel field and `navigation` be borrowed as
-    /// disjoint fields, so the path does not need to be cloned per event.
+    /// Route an event to the currently active panel's `update`. Every
+    /// `poll_tick_multiplier`th tick also polls the level on screen.
     pub fn update_active_panel(
         &mut self,
         event: &FlowrsEvent,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
+        if matches!(event, FlowrsEvent::Tick) {
+            self.ticks_since_poll += 1;
+            if self.ticks_since_poll < self.poll_tick_multiplier {
+                return (Some(FlowrsEvent::Tick), vec![]);
+            }
+            self.ticks_since_poll = 0;
+            return (Some(FlowrsEvent::Tick), self.navigation.poll_messages());
+        }
+
+        // Taking `&mut self` lets the panel field and `navigation` be borrowed
+        // as disjoint fields, so the path does not need to be cloned per event.
         let path = self.navigation.path();
         match self.navigation.level() {
             Level::Environments => self.configs.update(event, path),
@@ -383,6 +398,39 @@ mod tests {
 
         assert!(!app.is_showing("prod"));
         assert!(app.is_showing("dev"));
+    }
+
+    /// The messages the next poll of the level on screen sends.
+    fn next_poll(app: &mut App) -> Vec<String> {
+        for _ in 1..app.poll_tick_multiplier {
+            let (_, messages) =
+                app.update_active_panel(&crate::app::events::custom::FlowrsEvent::Tick);
+            assert!(messages.is_empty(), "polled before the interval ended");
+        }
+        let (_, messages) = app.update_active_panel(&crate::app::events::custom::FlowrsEvent::Tick);
+        messages.iter().map(|m| format!("{m:?}")).collect()
+    }
+
+    #[test]
+    fn the_level_on_screen_is_polled_once_per_interval() {
+        let mut app = app_on_dag_list();
+        assert_eq!(next_poll(&mut app), ["UpdateDagsAndStats"]);
+
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        assert_eq!(
+            next_poll(&mut app),
+            [r#"UpdateDagRuns { dag_id: DagId("a") }"#]
+        );
+
+        // The task list changes only with the DAG, so only entering the run
+        // fetches it.
+        put_cursor_on(&mut app, 0);
+        let entered: Vec<String> = app.go_forward().iter().map(|m| format!("{m:?}")).collect();
+        assert!(entered[0].starts_with("UpdateTasks"), "{entered:?}");
+        let polled = next_poll(&mut app);
+        assert_eq!(polled.len(), 1, "{polled:?}");
+        assert!(polled[0].starts_with("UpdateTaskInstances"), "{polled:?}");
     }
 
     #[test]
