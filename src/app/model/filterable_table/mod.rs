@@ -68,13 +68,25 @@ impl<T: Filterable> FilterableTable<T> {
 
     /// Replace all items and recompute the filtered view. The cursor stays
     /// on the row it was on, wherever that row now is; if that row is gone,
-    /// it keeps its position, clamped to the last row.
+    /// it keeps its position, clamped to the last row. A visual selection
+    /// follows its rows the same way, and ends if either end row is gone.
     pub fn set_items(&mut self, items: impl Into<Arc<[T]>>) {
         let current_key = self.current().map(Filterable::row_key);
+        let anchor_key = self
+            .visual_anchor
+            .and_then(|anchor| self.item_at(anchor))
+            .map(Filterable::row_key);
         self.all = items.into();
         self.apply_filter();
         let followed =
             current_key.and_then(|key| self.items().position(|item| item.row_key() == key));
+        // A visual selection keeps both of its end rows; if either is gone it
+        // would cover rows the user did not pick, so it ends instead.
+        if self.visual_anchor.is_some() {
+            let anchor =
+                anchor_key.and_then(|key| self.items().position(|item| item.row_key() == key));
+            self.visual_anchor = anchor.filter(|_| followed.is_some());
+        }
         let clamped = self
             .view
             .state
@@ -610,5 +622,47 @@ mod tests {
         table.set_items(vec![mapped(2), mapped(0), mapped(1)]);
 
         assert_eq!(table.current().map(|ti| ti.map_index), Some(1));
+    }
+
+    fn rows(ids: &[&str]) -> Vec<TestItem> {
+        ids.iter()
+            .map(|id| TestItem {
+                id: (*id).to_string(),
+                status: "running".to_string(),
+            })
+            .collect()
+    }
+
+    fn selected(table: &FilterableTable<TestItem>) -> Vec<String> {
+        let mut ids = table.selected_ids(|item| item.id.clone());
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn a_visual_selection_keeps_its_rows_when_they_reorder() {
+        let mut table: FilterableTable<TestItem> = FilterableTable::new();
+        table.set_items(rows(&["c", "b", "a"]));
+        table.view.state.select(Some(0));
+        table.handle_visual_mode_key(KeyCode::Char('V'));
+        table.view.state.select(Some(2));
+
+        table.set_items(rows(&["a", "b", "c"]));
+
+        assert_eq!(selected(&table), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn a_visual_selection_whose_anchor_row_is_gone_is_dropped() {
+        let mut table: FilterableTable<TestItem> = FilterableTable::new();
+        table.set_items(rows(&["c", "b", "a"]));
+        table.view.state.select(Some(0));
+        table.handle_visual_mode_key(KeyCode::Char('V'));
+        table.view.state.select(Some(2));
+
+        table.set_items(rows(&["b", "a"]));
+
+        assert_eq!(table.visual_selection(), None);
+        assert_eq!(selected(&table), ["a"]);
     }
 }
