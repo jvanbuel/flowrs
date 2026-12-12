@@ -4,16 +4,21 @@ use anyhow::{Context, Result};
 
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::model::common::OpenItem;
-use crate::app::state::App;
+use crate::app::state::{App, Outcome};
 
 /// Open an item (DAG, DAG run, task instance, etc.) in the browser.
 ///
 /// Any failure (no active server, an unbuildable URL, or the browser refusing
 /// to launch) is surfaced to the user via the active panel's error popup
 /// instead of being silently logged.
-pub fn handle_open_item(app: &Arc<Mutex<App>>, client: &Arc<FlowrsClient>, item: OpenItem) {
+pub fn handle_open_item(
+    app: &Arc<Mutex<App>>,
+    client: &Arc<FlowrsClient>,
+    item: OpenItem,
+    env_name: &str,
+) {
     if let Err(e) = try_open_item(app, client, item) {
-        app.lock().unwrap().show_error(vec![e.to_string()]);
+        super::report(app, env_name, Outcome::Failed(vec![e.to_string()]));
     }
 }
 

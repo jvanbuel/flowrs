@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use super::model::dagruns::popup::mark::MarkState;
 use super::model::taskinstances::popup::mark::MarkState as TaskMarkState;
-use super::state::App;
+use super::state::{App, Outcome};
 use crate::airflow::model::common::{DagId, DagRunId, OpenItem, TaskId};
 use anyhow::Result;
 use tokio::sync::mpsc::Receiver;
@@ -180,6 +180,12 @@ impl Dispatcher {
     }
 }
 
+/// Hand a result to the app, which decides what reaches the screen; see
+/// [`App::receive`]. Handlers report through this and never touch panels.
+fn report(app: &Arc<Mutex<App>>, environment: &str, outcome: Outcome) {
+    app.lock().unwrap().receive(environment, outcome);
+}
+
 /// Processes a single worker message. This function is spawned as an ephemeral task
 /// by the Dispatcher, allowing multiple API requests to run in parallel.
 async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
@@ -205,9 +211,7 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
 
     let Some(client) = client else {
         let mut app = app.lock().unwrap();
-        app.dags
-            .popup
-            .show_error(vec!["No active environment selected".into()]);
+        app.show_error(vec!["No active environment selected".into()]);
         app.loading = false;
         return Ok(());
     };
@@ -241,7 +245,7 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
             dagruns::handle_update_dag_runs(&app, &client, &dag_id, &ticket).await;
         }
         WorkerMessage::ClearDagRun { dag_run_id, dag_id } => {
-            dagruns::handle_clear_dag_run(&app, &client, &dag_id, &dag_run_id).await;
+            dagruns::handle_clear_dag_run(&app, &client, &dag_id, &dag_run_id, &env_name).await;
         }
         WorkerMessage::MarkDagRun {
             dag_run_id,
@@ -280,6 +284,7 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
                 &dag_run_id,
                 &task_id,
                 map_index,
+                &env_name,
             )
             .await;
         }
@@ -327,11 +332,11 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
             tasks::handle_update_tasks(&app, &client, &dag_id, &ticket).await;
         }
         WorkerMessage::ShowDagGraph { dag_id, dag_run_id } => {
-            tasks::handle_show_dag_graph(&app, &client, &dag_id, &dag_run_id).await;
+            tasks::handle_show_dag_graph(&app, &client, &dag_id, &dag_run_id, &env_name).await;
         }
         // Browser operations
         WorkerMessage::OpenItem(item) => {
-            browser::handle_open_item(&app, &client, item);
+            browser::handle_open_item(&app, &client, item, &env_name);
         }
     }
 
