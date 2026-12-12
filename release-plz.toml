@@ -21,6 +21,8 @@ publish = false
 name = "flowrs-airflow"
 publish = true
 changelog_update = true
+# the only crate with a library API others depend on
+semver_check = true
 
 [[package]]
 name = "flowrs-config"
