@@ -9,7 +9,7 @@ Flowrs is a Terminal User Interface (TUI) application for Apache Airflow built w
 ## Build and Development Commands
 
 ### Requirements
-- **Minimum Supported Rust Version (MSRV):** 1.87.0
+- **Minimum Supported Rust Version (MSRV):** 1.94.1
 
 ### Building
 - `cargo build`: Build the project in debug mode
