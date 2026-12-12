@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "flowrs-airflow"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1307,7 +1307,7 @@ dependencies = [
 
 [[package]]
 name = "flowrs-config"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -1321,7 +1321,7 @@ dependencies = [
 
 [[package]]
 name = "flowrs-tui"
-version = "0.17.1"
+version = "0.18.0"
 dependencies = [
  "ansi-to-tui",
  "anyhow",
