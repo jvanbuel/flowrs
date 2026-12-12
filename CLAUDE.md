@@ -100,7 +100,8 @@ Configuration structure:
 ### Worker System (src/app/worker/)
 Async worker runs in a separate tokio task, processes messages from the event loop via mpsc channel:
 - Handles all API calls to Airflow via `FlowrsClient`
-- Updates shared app state via `Arc<Mutex<App>>`: each fetch takes a `FetchTicket` (naming the environment it was started for) before the request, and hands its result to `App::apply_fetched()`
+- Updates shared app state via `Arc<Mutex<App>>`: each fetch takes a `FetchTicket` (naming the environment it was started for) before the request
+- Handlers report every result as an `Outcome` (`src/app/state/outcome.rs`) to `App::receive()`, and never touch panels or popups. `receive` stores cached data whatever is on screen; anything else (errors, DAG code, the trigger form, the graph, the Gantt chart) shows only while the request's environment is on screen, on the panel the user is on
 - Messages defined in `WorkerMessage` enum
 
 ### Panel Architecture
@@ -137,7 +138,7 @@ Each panel has:
 1. User presses key → `EventGenerator` produces `FlowrsEvent`
 2. Event routed to active panel's `update()` method
 3. Panel returns optional fall-through event + `WorkerMessage` vector; a fall-through navigation key moves via `Navigation`
-4. Worker receives messages, calls methods on `FlowrsClient`, and passes results to `App::apply_fetched()`, which stores them in the environment cache and refreshes the visible panel
+4. Worker receives messages, calls methods on `FlowrsClient`, and reports results as `Outcome`s to `App::receive()`, which stores fetched rows in the environment cache and refreshes the visible panel
 5. UI re-renders with updated state
 
 ### State Management

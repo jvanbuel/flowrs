@@ -2,11 +2,12 @@ use std::sync::{Arc, Mutex};
 
 use log::debug;
 
+use super::report;
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::model::common::{DagId, DagRunId, DagRunState};
 use crate::app::model::dagruns::popup::mark::MarkState;
 use crate::app::state::environment_state::{FetchTicket, Fetched, Patch};
-use crate::app::state::App;
+use crate::app::state::{App, Outcome};
 
 /// Handle updating the list of DAG runs for a specific DAG.
 ///
@@ -18,19 +19,17 @@ pub async fn handle_update_dag_runs(
     dag_id: &DagId,
     ticket: &FetchTicket,
 ) {
-    let dag_runs = client.list_dagruns(dag_id).await;
-
-    let mut app = app.lock().unwrap();
-    match dag_runs {
-        Ok(dag_runs) => app.apply_fetched(
-            ticket,
+    let outcome = match client.list_dagruns(dag_id).await {
+        Ok(dag_runs) => Outcome::Fetched(
+            ticket.clone(),
             Fetched::DagRuns {
                 dag_id: dag_id.clone(),
                 dag_runs: dag_runs.dag_runs,
             },
         ),
-        Err(e) => app.dagruns.popup.show_error(vec![e.to_string()]),
-    }
+        Err(e) => Outcome::Failed(vec![e.to_string()]),
+    };
+    report(app, ticket.environment(), outcome);
 }
 
 /// Handle clearing a DAG run (resets all task instances).
@@ -39,13 +38,12 @@ pub async fn handle_clear_dag_run(
     client: &Arc<FlowrsClient>,
     dag_id: &DagId,
     dag_run_id: &DagRunId,
+    env_name: &str,
 ) {
     debug!("Clearing dag_run: {dag_run_id}");
-    let dag_run = client.clear_dagrun(dag_id, dag_run_id).await;
-    if let Err(e) = dag_run {
+    if let Err(e) = client.clear_dagrun(dag_id, dag_run_id).await {
         debug!("Error clearing dag_run: {e}");
-        let mut app = app.lock().unwrap();
-        app.dagruns.popup.show_error(vec![e.to_string()]);
+        report(app, env_name, Outcome::Failed(vec![e.to_string()]));
     }
 }
 
@@ -69,11 +67,17 @@ pub async fn handle_mark_dag_run(
     let result = client
         .mark_dag_run(dag_id, dag_run_id, &status.to_string())
         .await;
-    let mut app = app.lock().unwrap();
-    app.settle(env_name, id, result.is_ok());
+    report(
+        app,
+        env_name,
+        Outcome::Settled {
+            patch: id,
+            accepted: result.is_ok(),
+        },
+    );
     if let Err(e) = result {
         debug!("Error marking dag_run: {e}");
-        app.dagruns.popup.show_error(vec![e.to_string()]);
+        report(app, env_name, Outcome::Failed(vec![e.to_string()]));
     }
 }
 
@@ -95,8 +99,7 @@ pub async fn handle_trigger_dag_run(
         }
         Err(e) => {
             debug!("Error triggering dag_run: {e}");
-            let mut app = app.lock().unwrap();
-            app.dagruns.popup.show_error(vec![e.to_string()]);
+            report(app, env_name, Outcome::Failed(vec![e.to_string()]));
         }
     }
 }
