@@ -138,12 +138,16 @@ pub async fn handle_get_dag_code(
     app: &Arc<Mutex<App>>,
     client: &Arc<FlowrsClient>,
     dag_id: &DagId,
+    env_name: &str,
 ) {
+    // Read the DAG from the environment the request came from, so its source
+    // token matches the client it is sent to.
     let current_dag = {
         let app_lock = app.lock().unwrap();
         app_lock
             .environment_state
-            .get_active_environment()
+            .environments
+            .get(env_name)
             .and_then(|env| env.dags.iter().find(|d| d.dag_id == *dag_id).cloned())
     };
 

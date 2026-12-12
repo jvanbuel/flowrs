@@ -227,7 +227,7 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
             dags::handle_toggle_dag(&app, &client, &dag_id, is_paused).await;
         }
         WorkerMessage::GetDagCode { dag_id } => {
-            dags::handle_get_dag_code(&app, &client, &dag_id).await;
+            dags::handle_get_dag_code(&app, &client, &dag_id, &env_name).await;
         }
         WorkerMessage::GetDagParams { dag_id } => {
             dags::handle_get_dag_params(&app, &client, &dag_id, &env_name).await;
