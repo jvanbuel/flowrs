@@ -10,10 +10,11 @@ use log::debug;
 
 use crate::airflow::model::common::{Dag, DagId, DagStatistic};
 use crate::app::events::custom::FlowrsEvent;
-use crate::app::navigation::Selection;
+use crate::app::navigation::{Path, Selection};
 use commands::DAG_COMMAND_POP_UP;
 
 use super::dagruns::DagCodeView;
+use super::table_panel::{self, TablePanel};
 use super::{FilterableTable, KeyResult, Model, Popup};
 use crate::airflow::model::common::OpenItem;
 use crate::app::worker::WorkerMessage;
@@ -31,9 +32,6 @@ pub struct DagModel {
     pub popup: Popup<DagPopUp>,
     /// DAG source code viewer
     pub dag_code: Option<DagCodeView>,
-    ticks: u32,
-    poll_tick_multiplier: u32,
-    event_buffer: Vec<KeyCode>,
 }
 
 impl Default for DagModel {
@@ -43,21 +41,11 @@ impl Default for DagModel {
             dag_stats: Arc::default(),
             popup: Popup::None,
             dag_code: None,
-            ticks: 0,
-            poll_tick_multiplier: 10,
-            event_buffer: Vec::new(),
         }
     }
 }
 
 impl DagModel {
-    pub fn new(poll_tick_multiplier: u32) -> Self {
-        Self {
-            poll_tick_multiplier,
-            ..Self::default()
-        }
-    }
-
     /// The DAG under the cursor, as a navigation selection.
     pub fn selection(&self) -> Option<Selection> {
         self.table
@@ -68,28 +56,6 @@ impl DagModel {
     /// Forget view state tied to the previously selected environment.
     pub fn reset_view(&mut self) {
         self.table.reset_cursor();
-    }
-
-    /// Handle model-specific popup (returns messages from popup)
-    fn handle_popup(
-        &mut self,
-        event: &FlowrsEvent,
-        ctx: &crate::app::navigation::Path,
-    ) -> Option<Vec<WorkerMessage>> {
-        let custom_popup = self.popup.custom_mut()?;
-        let DagPopUp::Trigger(trigger_popup) = custom_popup;
-        let (key_event, messages) = trigger_popup.update(event, ctx);
-        debug!("Popup messages: {messages:?}");
-
-        if let Some(FlowrsEvent::Key(key_event)) = &key_event {
-            if matches!(
-                key_event.code,
-                KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q')
-            ) {
-                self.popup.close();
-            }
-        }
-        Some(messages)
     }
 
     /// Handle dag code viewer navigation
@@ -104,7 +70,7 @@ impl DagModel {
     }
 
     /// Handle model-specific keys
-    fn handle_keys(&mut self, key_code: KeyCode) -> KeyResult {
+    fn keys(&mut self, key_code: KeyCode) -> KeyResult {
         match key_code {
             KeyCode::Char('p') => {
                 if let Some(dag) = self.table.current() {
@@ -163,46 +129,30 @@ impl DagModel {
     }
 }
 
+impl TablePanel for DagModel {
+    type Row = Dag;
+    type PopUp = DagPopUp;
+    const VISUAL_MODE: bool = false;
+
+    fn table_and_popup(&mut self) -> (&mut FilterableTable<Dag>, &mut Popup<DagPopUp>) {
+        (&mut self.table, &mut self.popup)
+    }
+
+    fn overlay_key(&mut self, key: KeyCode) -> KeyResult {
+        self.handle_dag_code_viewer(key)
+    }
+
+    fn handle_keys(&mut self, key: KeyCode, _ctx: &Path) -> KeyResult {
+        self.keys(key)
+    }
+}
+
 impl Model for DagModel {
     fn update(
         &mut self,
         event: &FlowrsEvent,
-        ctx: &crate::app::navigation::Path,
+        ctx: &Path,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
-        match event {
-            FlowrsEvent::Tick => {
-                self.ticks += 1;
-                if !self.ticks.is_multiple_of(self.poll_tick_multiplier) {
-                    return (Some(FlowrsEvent::Tick), vec![]);
-                }
-                (
-                    Some(FlowrsEvent::Tick),
-                    vec![WorkerMessage::UpdateDagsAndStats],
-                )
-            }
-            FlowrsEvent::Key(key_event) => {
-                // Popup handling (has its own update method)
-                if let Some(messages) = self.handle_popup(event, ctx) {
-                    return (None, messages);
-                }
-
-                // Chain the handlers
-                let result = self
-                    .table
-                    .handle_filter_key(key_event)
-                    .or_else(|| self.popup.handle_dismiss(key_event.code))
-                    .or_else(|| self.handle_dag_code_viewer(key_event.code))
-                    .or_else(|| {
-                        self.table
-                            .handle_navigation(key_event.code, &mut self.event_buffer)
-                    })
-                    .or_else(|| self.handle_keys(key_event.code));
-
-                result.into_result(event)
-            }
-            FlowrsEvent::Mouse | FlowrsEvent::FocusGained | FlowrsEvent::FocusLost => {
-                (Some(event.clone()), vec![])
-            }
-        }
+        table_panel::update(self, event, ctx)
     }
 }

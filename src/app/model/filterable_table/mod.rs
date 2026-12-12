@@ -38,6 +38,8 @@ pub struct FilterableTable<T> {
     /// Put the cursor on the first row once the view has rows; set when the
     /// table's content is about to belong to a different selection.
     select_first_row: bool,
+    /// The last key was a lone `g`, so another `g` jumps to the top.
+    pending_g: bool,
 }
 
 impl<T> Default for FilterableTable<T> {
@@ -47,6 +49,7 @@ impl<T> Default for FilterableTable<T> {
             view: StatefulTable::default(),
             filter: FilterStateMachine::default(),
             visual_anchor: None,
+            pending_g: false,
             select_first_row: false,
         }
     }
@@ -61,6 +64,7 @@ impl<T: Filterable> FilterableTable<T> {
             filter: FilterStateMachine::default(),
             visual_anchor: None,
             select_first_row: false,
+            pending_g: false,
         }
     }
 
@@ -230,12 +234,15 @@ impl<T: Filterable> FilterableTable<T> {
         }
     }
 
-    /// Handle common navigation keys (j/k/G/gg pattern)
-    pub fn handle_navigation(
-        &mut self,
-        key_code: KeyCode,
-        event_buffer: &mut Vec<KeyCode>,
-    ) -> KeyResult {
+    /// Whether the previous key was a lone `g`, forgetting it. Every key
+    /// takes this first, so only consecutive presses make `gg`.
+    pub fn take_pending_g(&mut self) -> bool {
+        std::mem::take(&mut self.pending_g)
+    }
+
+    /// Handle cursor keys: `j`/`k`, `G`, and `gg` when `after_g` (from
+    /// [`Self::take_pending_g`]) says the previous key was `g`.
+    pub fn handle_navigation(&mut self, key_code: KeyCode, after_g: bool) -> KeyResult {
         match key_code {
             KeyCode::Down | KeyCode::Char('j') => {
                 self.view.next();
@@ -252,15 +259,10 @@ impl<T: Filterable> FilterableTable<T> {
                 KeyResult::Consumed
             }
             KeyCode::Char('g') => {
-                if let Some(last_key) = event_buffer.pop() {
-                    if last_key == KeyCode::Char('g') {
-                        self.view.state.select_first();
-                    } else {
-                        event_buffer.push(last_key);
-                        event_buffer.push(key_code);
-                    }
+                if after_g {
+                    self.view.state.select_first();
                 } else {
-                    event_buffer.push(key_code);
+                    self.pending_g = true;
                 }
                 KeyResult::Consumed
             }
@@ -488,42 +490,42 @@ mod tests {
             },
         ]);
 
-        let mut buffer = Vec::new();
-
         // j key
         assert!(matches!(
-            table.handle_navigation(KeyCode::Char('j'), &mut buffer),
+            table.handle_navigation(KeyCode::Char('j'), false),
             KeyResult::Consumed
         ));
         assert_eq!(table.current().map(|i| i.id.as_str()), Some("1"));
 
         // k key
-        table.handle_navigation(KeyCode::Char('j'), &mut buffer);
+        table.handle_navigation(KeyCode::Char('j'), false);
         assert!(matches!(
-            table.handle_navigation(KeyCode::Char('k'), &mut buffer),
+            table.handle_navigation(KeyCode::Char('k'), false),
             KeyResult::Consumed
         ));
         assert_eq!(table.current().map(|i| i.id.as_str()), Some("1"));
 
         // G key (go to last)
         assert!(matches!(
-            table.handle_navigation(KeyCode::Char('G'), &mut buffer),
+            table.handle_navigation(KeyCode::Char('G'), false),
             KeyResult::Consumed
         ));
         assert_eq!(table.current().map(|i| i.id.as_str()), Some("2"));
 
         // gg (go to first) - first g
-        table.handle_navigation(KeyCode::Char('g'), &mut buffer);
-        assert_eq!(buffer, vec![KeyCode::Char('g')]);
+        table.handle_navigation(KeyCode::Char('g'), false);
+        assert_eq!(table.current().map(|i| i.id.as_str()), Some("2"));
 
         // gg - second g
-        table.handle_navigation(KeyCode::Char('g'), &mut buffer);
-        assert_eq!(buffer.len(), 0);
+        let after_g = table.take_pending_g();
+        assert!(after_g);
+        table.handle_navigation(KeyCode::Char('g'), after_g);
+        assert!(!table.take_pending_g());
         assert_eq!(table.current().map(|i| i.id.as_str()), Some("1"));
 
         // Unknown key
         assert!(matches!(
-            table.handle_navigation(KeyCode::Char('x'), &mut buffer),
+            table.handle_navigation(KeyCode::Char('x'), false),
             KeyResult::Ignored
         ));
     }

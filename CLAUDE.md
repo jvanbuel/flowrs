@@ -94,7 +94,7 @@ Configuration structure:
 ### Event Loop (src/app.rs)
 1. Draw UI via `draw_ui()`
 2. Wait for events (keyboard input or tick)
-3. Route events to active panel's `update()` method
+3. Route events to active panel's `update()` method; every `poll_tick_multiplier`th tick, `App::update_active_panel()` also polls the level on screen with `Navigation::poll_messages()` (panels never poll)
 4. Process returned `WorkerMessage`s by sending to worker channel
 5. Handle global events (quit, panel navigation)
 
@@ -116,7 +116,7 @@ Five main panels implement the `Model` trait (src/app/model.rs):
 Each panel has:
 - A model that handles state and logic
 - A `StatefulTable<T>` for rendering
-- An `update()` method that returns `(Option<FlowrsEvent>, Vec<WorkerMessage>)`
+- An `update()` method that returns `(Option<FlowrsEvent>, Vec<WorkerMessage>)`. The four table panels implement `TablePanel` (`src/app/model/table_panel.rs`) and delegate to `table_panel::update()`, which fixes the order keys go in, topmost first: the panel's popup, the error/commands popup, a full-screen view (DAG code), the filter, visual selection, table navigation, then the panel's own keys. Logs has its own `update()`
 - A `selection()` method reporting the row under the cursor, and a `reset_view()` method that forgets view state (cursor, task graph, log try) tied to a previous selection; rows always come from the environment cache via `sync_panel`
 - Popup submodules in `src/app/model/popup/` for modal interactions
 
@@ -165,8 +165,8 @@ Shared state via `Arc<Mutex<App>>`:
 
 ### Adding a New Panel
 1. Create model in `src/app/model/<name>.rs`
-2. Implement `Model` trait with `update()` method
-3. Add a variant to `Level` (and, if it can be selected, `Selection`) in `src/app/navigation.rs`, and extend `Path`, `select()` and `refresh_messages()`
+2. Implement `Model` trait with `update()` method; for a table panel, implement `TablePanel` (and `PanelPopup` for its popup enum) and delegate to `table_panel::update()`
+3. Add a variant to `Level` (and, if it can be selected, `Selection`) in `src/app/navigation.rs`, and extend `Path`, `select()` and `refresh_messages()` (which also drives polling)
 4. Add UI rendering in `src/ui.rs`
 5. Dispatch the new level in `App::update_active_panel()`, `App::go_forward()`, `App::apply()` and `App::sync_panel()`
 

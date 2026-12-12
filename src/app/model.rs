@@ -9,6 +9,7 @@ pub mod filter;
 pub mod filterable_table;
 pub mod logs;
 pub mod popup;
+pub mod table_panel;
 pub mod taskinstances;
 
 pub use filterable_table::FilterableTable;

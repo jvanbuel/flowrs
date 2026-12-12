@@ -271,6 +271,15 @@ impl Navigation {
         Move::default()
     }
 
+    /// The fetches that keep the current level up to date while it is on
+    /// screen: its refresh, less the DAG's task list, which changes only when
+    /// the DAG does.
+    pub fn poll_messages(&self) -> Vec<WorkerMessage> {
+        let mut messages = self.refresh_messages().unwrap_or_default();
+        messages.retain(|message| !matches!(message, WorkerMessage::UpdateTasks { .. }));
+        messages
+    }
+
     /// The fetches that load the content of the current level. `None` only
     /// if the path does not reach the level, which `select` never allows.
     fn refresh_messages(&self) -> Option<Vec<WorkerMessage>> {

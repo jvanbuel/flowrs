@@ -1,4 +1,4 @@
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::text::Line;
@@ -6,13 +6,14 @@ use ratatui::widgets::{Block, BorderType, Borders, Row, StatefulWidget, Table, W
 
 use crate::airflow::model::common::OpenItem;
 use crate::app::events::custom::FlowrsEvent;
-use crate::app::navigation::Selection;
+use crate::app::navigation::{Path, Selection};
 use crate::app::worker::WorkerMessage;
 use crate::ui::theme::theme;
 use flowrs_config::AirflowConfig;
 
 mod commands;
 
+use super::table_panel::{self, TablePanel};
 use super::{FilterableTable, KeyResult, Model, Popup};
 use crate::ui::common::create_headers;
 use commands::CONFIG_COMMAND_POP_UP;
@@ -23,7 +24,6 @@ pub struct ConfigModel {
     pub table: FilterableTable<AirflowConfig>,
     /// Unified popup state (error, commands, or none for this model)
     pub popup: Popup,
-    event_buffer: Vec<KeyCode>,
 }
 
 impl ConfigModel {
@@ -36,7 +36,6 @@ impl ConfigModel {
         Self {
             table,
             popup: Popup::None,
-            event_buffer: Vec::new(),
         }
     }
 
@@ -56,8 +55,8 @@ impl ConfigModel {
     }
 
     /// Handle model-specific keys
-    fn handle_keys(&mut self, key_event: &KeyEvent) -> KeyResult {
-        match key_event.code {
+    fn keys(&mut self, key: KeyCode) -> KeyResult {
+        match key {
             KeyCode::Char('o') => {
                 if let Some(item) = self.table.current() {
                     return KeyResult::PassWith(vec![WorkerMessage::OpenItem(OpenItem::Config(
@@ -75,31 +74,27 @@ impl ConfigModel {
     }
 }
 
+impl TablePanel for ConfigModel {
+    type Row = AirflowConfig;
+    type PopUp = ();
+    const VISUAL_MODE: bool = false;
+
+    fn table_and_popup(&mut self) -> (&mut FilterableTable<AirflowConfig>, &mut Popup) {
+        (&mut self.table, &mut self.popup)
+    }
+
+    fn handle_keys(&mut self, key: KeyCode, _ctx: &Path) -> KeyResult {
+        self.keys(key)
+    }
+}
+
 impl Model for ConfigModel {
     fn update(
         &mut self,
         event: &FlowrsEvent,
-        _ctx: &crate::app::navigation::Path,
+        ctx: &Path,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
-        match event {
-            FlowrsEvent::Tick => (Some(FlowrsEvent::Tick), vec![]),
-            FlowrsEvent::Key(key_event) => {
-                let result = self
-                    .table
-                    .handle_filter_key(key_event)
-                    .or_else(|| self.popup.handle_dismiss(key_event.code))
-                    .or_else(|| {
-                        self.table
-                            .handle_navigation(key_event.code, &mut self.event_buffer)
-                    })
-                    .or_else(|| self.handle_keys(key_event));
-
-                result.into_result(event)
-            }
-            FlowrsEvent::Mouse | FlowrsEvent::FocusGained | FlowrsEvent::FocusLost => {
-                (Some(event.clone()), vec![])
-            }
-        }
+        table_panel::update(self, event, ctx)
     }
 }
 
