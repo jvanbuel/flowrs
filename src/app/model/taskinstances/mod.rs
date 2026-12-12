@@ -32,6 +32,8 @@ pub struct TaskInstanceModel {
     poll_tick_multiplier: u32,
     event_buffer: Vec<KeyCode>,
     pub task_graph: Option<TaskGraph>,
+    /// Whether the active API clears only the selected map index of a mapped task.
+    pub clears_single_map_index: bool,
 }
 
 impl Default for TaskInstanceModel {
@@ -44,6 +46,7 @@ impl Default for TaskInstanceModel {
             poll_tick_multiplier: 10,
             event_buffer: Vec::new(),
             task_graph: None,
+            clears_single_map_index: true,
         }
     }
 }
@@ -68,6 +71,7 @@ impl TaskInstanceModel {
     pub fn selection(&self) -> Option<Selection> {
         self.table.current().map(|ti| Selection::TaskInstance {
             task_id: ti.task_id.clone(),
+            map_index: ti.map_index,
             try_number: ti.try_number,
         })
     }
@@ -80,17 +84,26 @@ impl TaskInstanceModel {
     }
 
     /// Mark a task instance with a new status (optimistic update)
-    pub fn mark_task_instance(&mut self, task_id: &TaskId, status: TaskInstanceState) {
+    pub fn mark_task_instance(
+        &mut self,
+        task_id: &TaskId,
+        map_index: i64,
+        status: TaskInstanceState,
+    ) {
         self.table.update_all(|all| {
-            if let Some(task_instance) = all.iter_mut().find(|ti| ti.task_id == *task_id) {
+            if let Some(task_instance) = all
+                .iter_mut()
+                .find(|ti| ti.task_id == *task_id && ti.map_index == map_index)
+            {
                 task_instance.state = Some(status);
             }
         });
     }
 
-    /// Returns selected task IDs for passing to mark/clear popups
-    fn selected_task_ids(&self) -> Vec<TaskId> {
-        self.table.selected_ids(|item| item.task_id.clone())
+    /// Returns selected `(task_id, map_index)` pairs for passing to mark/clear popups
+    fn selected_task_ids(&self) -> Vec<(TaskId, i64)> {
+        self.table
+            .selected_ids(|item| (item.task_id.clone(), item.map_index))
     }
 }
 
@@ -140,7 +153,12 @@ impl TaskInstanceModel {
                 if let (Some(dag_id), Some(dag_run_id)) = (ctx.dag_id(), ctx.dag_run_id()) {
                     if !task_ids.is_empty() {
                         self.popup.show_custom(TaskInstancePopUp::Clear(
-                            ClearTaskInstancePopup::new(dag_run_id, dag_id, task_ids),
+                            ClearTaskInstancePopup::new(
+                                dag_run_id,
+                                dag_id,
+                                task_ids,
+                                self.clears_single_map_index,
+                            ),
                         ));
                     }
                 }

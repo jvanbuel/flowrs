@@ -7,6 +7,82 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.17.0...flowrs-tui-v0.17.1) - 2026-11-30
+
+### Other
+
+- *(deps)* bump aws-config from 1.13.3 to 1.13.4
+- *(deps)* bump aws-sdk-mwaa from 1.132.0 to 1.133.0
+- *(deps)* bump ansi-to-tui from 8.0.1 to 9.0.0
+
+## [0.17.0](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.16.7...flowrs-tui-v0.17.0) - 2026-11-25
+
+### Fixed
+
+- *(taskinstances)* wrap the clear popup warning and fit its height
+- *(taskinstances)* address review on mapped task instance clears
+- *(taskinstances)* [**breaking**] distinguish mapped task instances by map_index
+
+### Other
+
+- drop homepage, it duplicates repository
+
+## [0.16.7](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.16.6...flowrs-tui-v0.16.7) - 2026-11-23
+
+### Other
+
+- *(deps)* bump regex from 1.13.1 to 1.13.2
+- *(deps)* bump clap from 4.6.8 to 4.6.9
+- *(deps)* bump aws-sdk-mwaa from 1.131.0 to 1.132.0
+
+## [0.16.6](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.16.5...flowrs-tui-v0.16.6) - 2026-11-17
+
+### Other
+
+- *(ci)* upgrade cargo-dist to 0.34.0
+
+## [0.16.5](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.16.4...flowrs-tui-v0.16.5) - 2026-11-16
+
+### Other
+
+- *(deps)* bump webbrowser from 1.2.6 to 1.2.7 ([#757](https://github.com/jvanbuel/flowrs/pull/757))
+- *(deps)* bump google-cloud-auth from 1.18.0 to 1.19.0 ([#758](https://github.com/jvanbuel/flowrs/pull/758))
+- *(deps)* bump aws-config from 1.13.0 to 1.13.1 ([#759](https://github.com/jvanbuel/flowrs/pull/759))
+
+## [0.16.4](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.16.3...flowrs-tui-v0.16.4) - 2026-11-09
+
+### Other
+
+- *(deps)* bump toml from 1.1.8+spec-1.1.0 to 1.2.0+spec-1.1.0 ([#755](https://github.com/jvanbuel/flowrs/pull/755))
+
+## [0.16.3](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.16.2...flowrs-tui-v0.16.3) - 2026-11-02
+
+### Other
+
+- *(deps)* bump unicode-width from 0.2.2 to 0.2.3 ([#753](https://github.com/jvanbuel/flowrs/pull/753))
+- *(deps)* bump aws-sdk-mwaa from 1.126.0 to 1.127.0 ([#752](https://github.com/jvanbuel/flowrs/pull/752))
+
+## [0.16.2](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.16.1...flowrs-tui-v0.16.2) - 2026-10-26
+
+### Other
+
+- *(deps)* bump webbrowser from 1.2.4 to 1.2.5 ([#747](https://github.com/jvanbuel/flowrs/pull/747))
+- *(deps)* bump tokio from 1.54.0 to 1.54.1 ([#748](https://github.com/jvanbuel/flowrs/pull/748))
+- *(deps)* bump aws-config from 1.12.0 to 1.13.0 ([#749](https://github.com/jvanbuel/flowrs/pull/749))
+- *(deps)* bump google-cloud-auth from 1.17.0 to 1.18.0 ([#750](https://github.com/jvanbuel/flowrs/pull/750))
+
+## [0.16.1](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.16.0...flowrs-tui-v0.16.1) - 2026-10-20
+
+### Fixed
+
+- *(logs)* measure scroll bottom in wrapped rows ([#746](https://github.com/jvanbuel/flowrs/pull/746))
+
+### Other
+
+- *(deps)* bump serde_json from 1.0.151 to 1.0.154 ([#744](https://github.com/jvanbuel/flowrs/pull/744))
+- *(deps)* bump tokio from 1.53.2 to 1.53.3 ([#743](https://github.com/jvanbuel/flowrs/pull/743))
+- *(deps)* bump toml from 1.1.7+spec-1.1.0 to 1.1.8+spec-1.1.0
+
 ## [0.16.0](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.15.2...flowrs-tui-v0.16.0) - 2026-10-08
 
 ### Fixed
