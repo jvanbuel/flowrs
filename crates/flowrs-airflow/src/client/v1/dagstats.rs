@@ -11,7 +11,7 @@ impl V1Client {
         dag_ids: Vec<&str>,
     ) -> Result<model::dagstats::DagStatsResponse> {
         let request = self
-            .base_api(Method::GET, "dagStats")
+            .base_api(Method::GET, &["dagStats"])
             .await?
             .query(&[("dag_ids", dag_ids.join(","))]);
         let response = self.execute(request).await?;

@@ -1,0 +1,551 @@
+//! Airflow 3 (`/api/v2`).
+
+use serde_json::{json, Value};
+
+use super::Airflow;
+use crate::airflow::model::common::{DagRunState, RunType, TaskInstanceState};
+
+fn dag(dag_id: &str, is_paused: bool) -> Value {
+    json!({
+        "dag_id": dag_id,
+        "dag_display_name": dag_id,
+        "is_paused": is_paused,
+        "is_stale": false,
+        "last_parsed_time": null,
+        "last_parse_duration": null,
+        "last_expired": null,
+        "bundle_name": null,
+        "bundle_version": null,
+        "relative_fileloc": null,
+        "fileloc": format!("/dags/{dag_id}.py"),
+        "description": null,
+        "timetable_summary": null,
+        "timetable_description": null,
+        "tags": [],
+        "max_active_tasks": 16,
+        "max_active_runs": null,
+        "max_consecutive_failed_dag_runs": 0,
+        "has_task_concurrency_limits": false,
+        "has_import_errors": false,
+        "next_dagrun_logical_date": null,
+        "next_dagrun_data_interval_start": null,
+        "next_dagrun_data_interval_end": null,
+        "next_dagrun_run_after": null,
+        "owners": [],
+        "file_token": "token",
+    })
+}
+
+fn dags(dags: &[Value], total_entries: usize) -> Value {
+    json!({ "dags": dags, "total_entries": total_entries })
+}
+
+fn dag_run(dag_id: &str, dag_run_id: &str, state: &str) -> Value {
+    json!({
+        "dag_run_id": dag_run_id,
+        "dag_id": dag_id,
+        "logical_date": null,
+        "queued_at": null,
+        "start_date": null,
+        "end_date": null,
+        "duration": null,
+        "data_interval_start": null,
+        "data_interval_end": null,
+        "run_after": "2026-01-01T00:00:00Z",
+        "last_scheduling_decision": null,
+        "run_type": "manual",
+        "state": state,
+        "triggered_by": null,
+        "triggering_user_name": null,
+        "conf": null,
+        "note": null,
+        "bundle_version": null,
+    })
+}
+
+fn task_instance(task_id: &str, map_index: i64, state: &str) -> Value {
+    json!({
+        "id": format!("{task_id}-{map_index}"),
+        "task_id": task_id,
+        "dag_id": "etl",
+        "dag_run_id": "run_1",
+        "map_index": map_index,
+        "logical_date": null,
+        "run_after": "2026-01-01T00:00:00Z",
+        "start_date": null,
+        "end_date": null,
+        "duration": null,
+        "state": state,
+        "try_number": 1,
+        "max_tries": 0,
+        "task_display_name": null,
+        "hostname": null,
+        "unixname": null,
+        "pool": "default_pool",
+        "pool_slots": 1,
+        "queue": null,
+        "priority_weight": null,
+        "operator": null,
+        "operator_name": null,
+        "queued_when": null,
+        "scheduled_when": null,
+        "pid": null,
+        "executor": null,
+        "executor_config": "{}",
+        "note": null,
+        "rendered_map_index": null,
+        "rendered_fields": {},
+        "trigger": null,
+        "triggerer_job": null,
+        "dag_version": null,
+    })
+}
+
+fn task_instances(task_instances: &[Value], total_entries: usize) -> Value {
+    json!({ "task_instances": task_instances, "total_entries": total_entries })
+}
+
+const RUN: &str = "/api/v2/dags/etl/dagRuns/run_1";
+const TASK: &str = "/api/v2/dags/etl/dagRuns/run_1/taskInstances/load";
+
+#[tokio::test]
+async fn list_dags_reads_every_page() {
+    let airflow = Airflow::v2().await;
+    let first: Vec<Value> = (0..50)
+        .map(|i| dag(&format!("dag_{i:02}"), false))
+        .collect();
+    airflow
+        .get_with_query(
+            "/api/v2/dags",
+            &[("limit", "50"), ("offset", "0")],
+            dags(&first, 51),
+        )
+        .await;
+    airflow
+        .get_with_query(
+            "/api/v2/dags",
+            &[("limit", "50"), ("offset", "50")],
+            dags(&[dag("dag_50", true)], 51),
+        )
+        .await;
+
+    let list = airflow.client.list_dags().await.unwrap();
+
+    assert_eq!(list.dags.len(), 51);
+    assert_eq!(list.total_entries, 51);
+    let from_second_page = list.dags.last().unwrap();
+    assert_eq!(from_second_page.dag_id.as_ref(), "dag_50");
+    assert!(from_second_page.is_paused);
+}
+
+#[tokio::test]
+async fn toggle_dag_sends_the_opposite_of_the_current_state() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .expect_json("PATCH", "/api/v2/dags/etl", json!({ "is_paused": true }))
+        .await;
+
+    airflow.client.toggle_dag("etl", false).await.unwrap();
+}
+
+#[tokio::test]
+async fn get_dag_code_reads_the_source_by_dag_id() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get(
+            "/api/v2/dagSources/etl",
+            json!({ "content": "print('hi')", "dag_id": "etl", "version_number": 1 }),
+        )
+        .await;
+    let list = dags(&[dag("etl", false)], 1);
+    airflow.get("/api/v2/dags", list).await;
+    let dag = airflow.client.list_dags().await.unwrap().dags.remove(0);
+
+    let code = airflow.client.get_dag_code(&dag).await.unwrap();
+
+    assert_eq!(code, "print('hi')");
+}
+
+#[tokio::test]
+async fn get_dag_params_reads_params_from_the_details() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get(
+            "/api/v2/dags/etl/details",
+            json!({ "dag_id": "etl", "params": { "day": { "value": "monday" } } }),
+        )
+        .await;
+
+    let params = airflow.client.get_dag_params("etl").await.unwrap();
+
+    assert_eq!(params, Some(json!({ "day": { "value": "monday" } })));
+}
+
+#[tokio::test]
+async fn get_dag_params_is_none_without_params() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get("/api/v2/dags/etl/details", json!({ "dag_id": "etl" }))
+        .await;
+
+    let params = airflow.client.get_dag_params("etl").await.unwrap();
+
+    assert_eq!(params, None);
+}
+
+#[tokio::test]
+async fn list_dagruns_asks_for_the_newest_fifty() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get_with_query(
+            "/api/v2/dags/etl/dagRuns",
+            &[("order_by", "-run_after"), ("limit", "50")],
+            json!({ "dag_runs": [dag_run("etl", "run_1", "failed")], "total_entries": 1 }),
+        )
+        .await;
+
+    let list = airflow.client.list_dagruns("etl").await.unwrap();
+
+    let run = &list.dag_runs[0];
+    assert_eq!(run.dag_run_id.as_ref(), "run_1");
+    assert_eq!(run.state, DagRunState::Failed);
+    assert_eq!(run.run_type, RunType::Manual);
+}
+
+#[tokio::test]
+async fn an_unknown_dag_run_state_still_loads() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get(
+            "/api/v2/dags/etl/dagRuns",
+            json!({ "dag_runs": [dag_run("etl", "run_1", "paused_by_a_new_airflow")], "total_entries": 1 }),
+        )
+        .await;
+
+    let list = airflow.client.list_dagruns("etl").await.unwrap();
+
+    assert_eq!(list.dag_runs[0].state, DagRunState::Unknown);
+}
+
+#[tokio::test]
+async fn mark_dag_run_patches_its_state() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .expect_json("PATCH", RUN, json!({ "state": "success" }))
+        .await;
+
+    airflow
+        .client
+        .mark_dag_run("etl", "run_1", "success")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn clear_dagrun_posts_a_real_clear() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .expect_json("POST", &format!("{RUN}/clear"), json!({ "dry_run": false }))
+        .await;
+
+    airflow.client.clear_dagrun("etl", "run_1").await.unwrap();
+}
+
+#[tokio::test]
+async fn trigger_dag_run_sends_the_date_and_conf() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .expect_json(
+            "POST",
+            "/api/v2/dags/etl/dagRuns",
+            json!({ "logical_date": "2026-01-01T00:00:00Z", "conf": { "day": "monday" } }),
+        )
+        .await;
+
+    airflow
+        .client
+        .trigger_dag_run(
+            "etl",
+            Some("2026-01-01T00:00:00Z"),
+            Some(json!({ "day": "monday" })),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn trigger_dag_run_without_a_date_sends_null() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .expect_json(
+            "POST",
+            "/api/v2/dags/etl/dagRuns",
+            json!({ "logical_date": null }),
+        )
+        .await;
+
+    airflow
+        .client
+        .trigger_dag_run("etl", None, None)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn get_dag_stats_repeats_dag_ids() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get(
+            "/api/v2/dagStats",
+            json!({
+                "dags": [{ "dag_id": "etl", "stats": [{ "state": "running", "count": 2 }] }],
+                "total_entries": 1,
+            }),
+        )
+        .await;
+
+    let stats = airflow
+        .client
+        .get_dag_stats(vec!["etl", "report"])
+        .await
+        .unwrap();
+
+    let request = airflow.only_request().await;
+    assert_eq!(request.url.query(), Some("dag_ids=etl&dag_ids=report"));
+    assert_eq!(stats.dags[0].stats[0].state, DagRunState::Running);
+    assert_eq!(stats.dags[0].stats[0].count, 2);
+}
+
+#[tokio::test]
+async fn list_tasks_reads_the_task_graph() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get(
+            "/api/v2/dags/etl/tasks",
+            json!({
+                "tasks": [
+                    { "task_id": "extract", "downstream_task_ids": ["load"] },
+                    { "task_id": "load", "downstream_task_ids": [] },
+                ],
+                "total_entries": 2,
+            }),
+        )
+        .await;
+
+    let list = airflow.client.list_tasks("etl").await.unwrap();
+
+    assert_eq!(list.tasks[0].task_id, "extract");
+    assert_eq!(list.tasks[0].downstream_task_ids, vec!["load".to_string()]);
+}
+
+#[tokio::test]
+async fn list_task_instances_reads_every_page() {
+    let airflow = Airflow::v2().await;
+    let first: Vec<Value> = (0..100)
+        .map(|i| task_instance(&format!("task_{i:03}"), -1, "success"))
+        .collect();
+    airflow
+        .get_with_query(
+            &format!("{RUN}/taskInstances"),
+            &[("limit", "100"), ("offset", "0")],
+            task_instances(&first, 101),
+        )
+        .await;
+    airflow
+        .get_with_query(
+            &format!("{RUN}/taskInstances"),
+            &[("limit", "100"), ("offset", "100")],
+            task_instances(&[task_instance("load", 3, "up_for_retry")], 101),
+        )
+        .await;
+
+    let list = airflow
+        .client
+        .list_task_instances("etl", "run_1")
+        .await
+        .unwrap();
+
+    assert_eq!(list.task_instances.len(), 101);
+    let from_second_page = list.task_instances.last().unwrap();
+    assert_eq!(from_second_page.task_id.as_ref(), "load");
+    assert_eq!(from_second_page.map_index, 3);
+    assert_eq!(from_second_page.state, Some(TaskInstanceState::UpForRetry));
+}
+
+#[tokio::test]
+async fn list_task_instance_tries_of_a_mapped_task_uses_its_map_index() {
+    let airflow = Airflow::v2().await;
+    let mut try_one = task_instance("load", 3, "failed");
+    try_one["start_date"] = json!("2026-01-01T00:00:00Z");
+    try_one["end_date"] = json!("2026-01-01T00:01:00Z");
+    airflow
+        .get(
+            &format!("{TASK}/3/tries"),
+            json!({ "task_instances": [try_one], "total_entries": 1 }),
+        )
+        .await;
+
+    let tries = airflow
+        .client
+        .list_task_instance_tries("etl", "run_1", "load", 3)
+        .await
+        .unwrap();
+
+    assert_eq!(tries.len(), 1);
+    assert_eq!(tries[0].try_number, 1);
+}
+
+#[tokio::test]
+async fn mark_task_instance_of_a_mapped_task_patches_its_map_index() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .expect_json(
+            "PATCH",
+            &format!("{TASK}/3"),
+            json!({ "new_state": "failed" }),
+        )
+        .await;
+
+    airflow
+        .client
+        .mark_task_instance("etl", "run_1", "load", 3, "failed")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn mark_task_instance_of_an_unmapped_task_leaves_out_the_map_index() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .expect_json("PATCH", TASK, json!({ "new_state": "success" }))
+        .await;
+
+    airflow
+        .client
+        .mark_task_instance("etl", "run_1", "load", -1, "success")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn clear_task_instance_of_a_mapped_task_clears_only_its_map_index() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .expect_json(
+            "POST",
+            "/api/v2/dags/etl/clearTaskInstances",
+            json!({
+                "dry_run": false,
+                "task_ids": [["load", 3]],
+                "dag_run_id": "run_1",
+                "include_downstream": true,
+                "only_failed": false,
+                "reset_dag_runs": true,
+            }),
+        )
+        .await;
+
+    airflow
+        .client
+        .clear_task_instance("etl", "run_1", "load", 3)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn get_task_logs_of_a_mapped_task_passes_the_map_index_as_a_query() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get_with_query(
+            &format!("{TASK}/logs/2"),
+            &[("full_content", "true"), ("map_index", "3")],
+            json!({ "content": [{ "event": "hello" }, { "event": "world" }], "continuation_token": null }),
+        )
+        .await;
+
+    let log = airflow
+        .client
+        .get_task_logs("etl", "run_1", "load", 3, 2)
+        .await
+        .unwrap();
+
+    assert!(log.content.contains("hello"), "{}", log.content);
+    assert!(log.content.contains("world"), "{}", log.content);
+}
+
+#[tokio::test]
+async fn an_error_status_carries_airflows_detail() {
+    let airflow = Airflow::v2().await;
+    wiremock::Mock::given(wiremock::matchers::method("PATCH"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(409)
+                .set_body_json(json!({ "detail": "DAG run is already running" })),
+        )
+        .mount(&airflow.server)
+        .await;
+
+    let error = airflow
+        .client
+        .mark_dag_run("etl", "run_1", "running")
+        .await
+        .unwrap_err();
+
+    assert!(
+        format!("{error:#}").contains("DAG run is already running"),
+        "{error:#}"
+    );
+}
+
+#[tokio::test]
+async fn ids_with_url_characters_stay_in_their_path_segment() {
+    let airflow = Airflow::v2().await;
+    wiremock::Mock::given(wiremock::matchers::method("PATCH"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&airflow.server)
+        .await;
+
+    airflow
+        .client
+        .mark_dag_run("etl", "manual__2026-01-01T00:00:00+00:00 #1?%", "success")
+        .await
+        .unwrap();
+
+    let request = airflow.only_request().await;
+    assert_eq!(
+        request.url.path(),
+        "/api/v2/dags/etl/dagRuns/manual__2026-01-01T00:00:00+00:00%20%231%3F%25"
+    );
+    assert_eq!(request.url.query(), None);
+}
+
+#[tokio::test]
+async fn an_endpoint_with_a_path_keeps_it() {
+    let airflow = Airflow::start_at(flowrs_airflow::AirflowVersion::V3, "/team-a").await;
+    airflow
+        .get(
+            "/team-a/api/v2/dags/etl/details",
+            json!({ "dag_id": "etl", "params": {} }),
+        )
+        .await;
+
+    let params = airflow.client.get_dag_params("etl").await.unwrap();
+
+    assert_eq!(params, Some(json!({})));
+}
+
+#[tokio::test]
+async fn an_endpoint_query_is_not_sent_with_requests() {
+    let airflow =
+        Airflow::start_at(flowrs_airflow::AirflowVersion::V3, "/?dag_ids=other#top").await;
+    airflow
+        .get(
+            "/api/v2/dagStats",
+            json!({ "dags": [], "total_entries": 0 }),
+        )
+        .await;
+
+    airflow.client.get_dag_stats(vec!["etl"]).await.unwrap();
+
+    let request = airflow.only_request().await;
+    assert_eq!(request.url.query(), Some("dag_ids=etl"));
+}

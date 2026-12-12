@@ -17,7 +17,7 @@ impl V2Client {
 
         loop {
             let request = self
-                .base_api(Method::GET, "dags")
+                .base_api(Method::GET, &["dags"])
                 .await?
                 .query(&[("limit", limit.to_string()), ("offset", offset.to_string())]);
             let response = self.execute(request).await?;
@@ -51,7 +51,7 @@ impl V2Client {
 
     pub async fn patch_dag_pause(&self, dag_id: &str, is_paused: bool) -> Result<()> {
         let request = self
-            .base_api(Method::PATCH, &format!("dags/{dag_id}"))
+            .base_api(Method::PATCH, &["dags", dag_id])
             .await?
             .json(&serde_json::json!({"is_paused": !is_paused}));
         self.execute(request).await?;
@@ -59,9 +59,7 @@ impl V2Client {
     }
 
     pub async fn fetch_dag_code(&self, dag_id: &str) -> Result<String> {
-        let request = self
-            .base_api(Method::GET, &format!("dagSources/{dag_id}"))
-            .await?;
+        let request = self.base_api(Method::GET, &["dagSources", dag_id]).await?;
         let response = self.execute(request).await?;
         let dag_source: model::dag::DagSource = read_json(response, "DAG source response").await?;
         Ok(dag_source.content)
@@ -71,7 +69,7 @@ impl V2Client {
         // `params` lives on the details endpoint; the plain `dags/{dag_id}`
         // (DAGResponse) schema does not include it.
         let request = self
-            .base_api(Method::GET, &format!("dags/{dag_id}/details"))
+            .base_api(Method::GET, &["dags", dag_id, "details"])
             .await?;
         let response = self.execute(request).await?;
         let body: serde_json::Value = read_json(response, "DAG details response").await?;
