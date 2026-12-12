@@ -399,3 +399,38 @@ async fn get_task_logs_unpacks_the_host_and_line_tuples() {
     assert_eq!(request.url.query(), Some("full_content=true"));
     assert!(log.content.contains("hello\nworld"), "{}", log.content);
 }
+
+#[tokio::test]
+async fn list_task_instances_reads_past_a_server_page_limit() {
+    // Airflow caps a page at its `maximum_page_limit`, here 30: every page
+    // is short of the 100 asked for, yet more follow.
+    let airflow = Airflow::v1().await;
+    let first: Vec<Value> = (0..30)
+        .map(|i| task_instance(&format!("task_{i:03}"), -1, "success"))
+        .collect();
+    let second: Vec<Value> = (30..45)
+        .map(|i| task_instance(&format!("task_{i:03}"), -1, "success"))
+        .collect();
+    airflow
+        .get_with_query(
+            &format!("{RUN}/taskInstances"),
+            &[("limit", "100"), ("offset", "0")],
+            task_instances(&first, 45),
+        )
+        .await;
+    airflow
+        .get_with_query(
+            &format!("{RUN}/taskInstances"),
+            &[("limit", "100"), ("offset", "30")],
+            task_instances(&second, 45),
+        )
+        .await;
+
+    let list = airflow
+        .client
+        .list_task_instances("etl", "run_1")
+        .await
+        .unwrap();
+
+    assert_eq!(list.task_instances.len(), 45);
+}
