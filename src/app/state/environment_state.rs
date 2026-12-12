@@ -97,7 +97,9 @@ impl EnvironmentData {
         self.dag_runs.clone_from(&self.fetched_dag_runs);
         self.task_instances.clone_from(&self.fetched_task_instances);
         for pending in self.pending.clone() {
-            pending.patch.apply_to(self);
+            if !pending.superseded {
+                pending.patch.apply_to(self);
+            }
         }
     }
 
@@ -200,6 +202,9 @@ struct PendingPatch {
     /// The last fetch started when the server confirmed the change; fetches
     /// started later already include it.
     settled_at: Option<u64>,
+    /// A newer change to the same row was confirmed and fetched while this
+    /// one was in flight; it shows again only if the server confirms it.
+    superseded: bool,
 }
 
 /// A change the user made that is shown before the server confirms it.
@@ -398,25 +403,32 @@ impl EnvironmentStateContainer {
             *newest = ticket.started;
         }
         // A settled patch gives way to a fetch started after the server
-        // confirmed it, but only one that returns the rows it changes. Older
-        // patches on the same rows give way with it: the server applied the
-        // newer change after them.
-        let retired: Vec<PendingPatch> = env
+        // confirmed it, but only one that returns the rows it changes.
+        let gives_way = |pending: &PendingPatch| {
+            pending.patch.is_covered_by(&fetched)
+                && pending
+                    .settled_at
+                    .is_some_and(|settled| ticket.started > settled)
+        };
+        let retired: Vec<(PatchId, Patch)> = env
             .pending
             .iter()
-            .filter(|pending| {
-                pending.patch.is_covered_by(&fetched)
-                    && pending
-                        .settled_at
-                        .is_some_and(|settled| ticket.started > settled)
-            })
-            .cloned()
+            .filter(|pending| gives_way(pending))
+            .map(|pending| (pending.id, pending.patch.clone()))
             .collect();
-        env.pending.retain(|pending| {
-            !retired.iter().any(|newer| {
-                pending.id.0 <= newer.id.0 && pending.patch.changes_same_row(&newer.patch)
-            })
-        });
+        env.pending.retain(|pending| !gives_way(pending));
+        // An older change to the same row that is still in flight stops
+        // showing: the newer one was most likely applied after it. It is
+        // kept, as the server may yet confirm it after this fetch started.
+        for pending in &mut env.pending {
+            if pending.settled_at.is_none()
+                && retired
+                    .iter()
+                    .any(|(id, newer)| pending.id.0 < id.0 && pending.patch.changes_same_row(newer))
+            {
+                pending.superseded = true;
+            }
+        }
         // Store the fetched rows in display order; `rebuild_views` derives
         // what panels show from them.
         match fetched {
@@ -475,6 +487,7 @@ impl EnvironmentStateContainer {
                 id,
                 patch,
                 settled_at: None,
+                superseded: false,
             });
         }
         id
@@ -491,6 +504,12 @@ impl EnvironmentStateContainer {
         if succeeded {
             if let Some(pending) = env.pending.iter_mut().find(|p| p.id == id) {
                 pending.settled_at = Some(now);
+                if pending.superseded {
+                    // Confirmed after a newer change to its row: the server
+                    // may hold this one, until a later fetch says otherwise.
+                    pending.superseded = false;
+                    env.rebuild_views();
+                }
             }
         } else {
             env.pending.retain(|p| p.id != id);
@@ -1072,5 +1091,62 @@ mod tests {
         );
 
         assert_eq!(cache.dag_runs(&"b".into()).len(), 1);
+    }
+
+    #[test]
+    fn an_older_mark_confirmed_after_a_fetch_started_still_shows() {
+        let mut cache = cache();
+        let first = cache.begin_fetch("prod");
+        fetch_runs(
+            &mut cache,
+            &first,
+            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
+        );
+        let mark_success = Patch::DagRunState {
+            dag_id: "a".into(),
+            dag_run_id: "monday".into(),
+            state: DagRunState::Success,
+        };
+        let failed = cache.patch("prod", mark_monday_failed());
+        let success = cache.patch("prod", mark_success);
+        cache.settle("prod", success, true);
+        let snapshot = cache.begin_fetch("prod");
+
+        // The server applied Failed last, after the snapshot was read.
+        cache.settle("prod", failed, true);
+        let mut succeeded = run("monday", datetime!(2026-10-05 00:00 UTC));
+        succeeded.state = DagRunState::Success;
+        fetch_runs(&mut cache, &snapshot, vec![succeeded]);
+
+        assert_eq!(monday_state(&cache), DagRunState::Failed);
+    }
+
+    #[test]
+    fn an_older_mark_confirmed_after_it_gave_way_shows_again() {
+        let mut cache = cache();
+        let first = cache.begin_fetch("prod");
+        fetch_runs(
+            &mut cache,
+            &first,
+            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
+        );
+        let mark_success = Patch::DagRunState {
+            dag_id: "a".into(),
+            dag_run_id: "monday".into(),
+            state: DagRunState::Success,
+        };
+        let failed = cache.patch("prod", mark_monday_failed());
+        let success = cache.patch("prod", mark_success);
+        cache.settle("prod", success, true);
+        let snapshot = cache.begin_fetch("prod");
+        let mut succeeded = run("monday", datetime!(2026-10-05 00:00 UTC));
+        succeeded.state = DagRunState::Success;
+        fetch_runs(&mut cache, &snapshot, vec![succeeded]);
+        assert_eq!(monday_state(&cache), DagRunState::Success);
+
+        // Its confirmation arrives late: the server may have applied it last.
+        cache.settle("prod", failed, true);
+
+        assert_eq!(monday_state(&cache), DagRunState::Failed);
     }
 }

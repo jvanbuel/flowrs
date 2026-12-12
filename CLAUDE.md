@@ -146,7 +146,7 @@ Shared state via `Arc<Mutex<App>>`:
 - The environment cache (`src/app/state/environment_state.rs`) holds every fetched list per environment as shared `Arc<[T]>` rows, sorted on write (DAGs by id, runs newest first, task instances in task graph order). Panels share those rows; `sync_panel` never copies them
 - A fetch result older than the one already stored for the same request is dropped (`FetchTicket` order), so a slow refresh cannot bring back stale rows
 - `FilterableTable` keeps the cursor, and both ends of a visual selection, on the same rows across refreshes, using `Filterable::row_key()`; a visual selection whose end row is gone is ended
-- Optimistic updates (mark run, mark task instance, pause DAG) go through `App::patch()` before the request and `App::settle()` after it: the change stays on top of fetched data until a fetch started after the server confirmed it, and is undone if the server rejects it; once it gives way, older changes to the same row give way with it
+- Optimistic updates (mark run, mark task instance, pause DAG) go through `App::patch()` before the request and `App::settle()` after it: the change stays on top of fetched data until a fetch started after the server confirmed it, and is undone if the server rejects it; once it gives way, an older change to the same row that is still in flight stops showing, and shows again if the server confirms it later
 
 ## Key Patterns
 
