@@ -6,7 +6,8 @@ use strum::IntoEnumIterator;
 
 use super::model::AddCommand;
 use crate::commands::config::model::{prompt_cookie_auth, validate_endpoint, ConfigOption};
-use anyhow::{Context, Result};
+use anyhow::Result;
+use flowrs_airflow::client::auth::check_helper_command;
 use flowrs_config::{
     AirflowAuth, AirflowConfig, AirflowVersion, BasicAuth, FlowrsConfig, TokenSource,
 };
@@ -59,18 +60,13 @@ impl AddCommand {
             ConfigOption::Token(_) => {
                 let cmd = inquire::Text::new("cmd").prompt()?;
                 info!("🔑 Running command: {cmd}");
-                let output = std::process::Command::new("sh")
-                    .arg("-c")
-                    .arg(&cmd)
-                    .output()
-                    .with_context(|| format!("Failed to execute token command: {cmd}"))?;
-                // Validate the command produces a token
-                let _token = String::from_utf8(output.stdout)?.trim().to_string();
+                let auth = AirflowAuth::Token(TokenSource::Command { cmd });
+                check_helper_command(&auth)?;
 
                 AirflowConfig {
                     name,
                     endpoint,
-                    auth: AirflowAuth::Token(TokenSource::Command { cmd }),
+                    auth,
                     managed: None,
                     version,
                     timeout_secs: 30,

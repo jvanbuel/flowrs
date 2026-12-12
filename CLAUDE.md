@@ -50,7 +50,7 @@ Self-contained Airflow API client library. Has no dependencies on other workspac
 - `src/config.rs`: Server config types (`AirflowConfig`, `AirflowVersion`, `ManagedService`, `GccConfig`)
 - `src/client/`: HTTP client layer
   - `base.rs`: `BaseClient` wrapping reqwest with auth
-  - `auth/`: `AuthProvider` trait and implementations (basic, token, managed service providers)
+  - `auth/`: `AuthProvider` trait and implementations (basic, token, managed service providers). `check_helper_command()` runs a token or cookie helper command by the same rules every request applies; `config add`/`update` call it instead of running the command themselves
   - `airflow.rs`: `AirflowClient`, one client for Airflow 2 (`/api/v1`) and Airflow 3 (`/api/v2`); an operation that differs between versions matches on `AirflowVersion` at that spot
   - `model.rs`: the responses flowrs reads, one type per resource for both versions, holding only the fields flowrs uses; fields renamed between versions are read under both names in private `wire` types
 - `src/managed_services/`: Managed service discovery (Conveyor, MWAA, Astronomer, Cloud Composer), feature-gated
