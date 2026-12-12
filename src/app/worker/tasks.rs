@@ -4,16 +4,18 @@ use log::debug;
 
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::graph::TaskGraph;
+use crate::airflow::model::common::DagId;
 use crate::app::model::dagruns::popup::DagRunPopUp;
 use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
+use crate::app::state::environment_state::{FetchTicket, Fetched};
 use crate::app::state::App;
 
 /// Handle fetching task definitions and building the task graph
 pub async fn handle_update_tasks(
     app: &Arc<Mutex<App>>,
     client: &Arc<FlowrsClient>,
-    dag_id: &str,
-    env_name: &str,
+    dag_id: &DagId,
+    ticket: &FetchTicket,
 ) {
     debug!("Fetching tasks for DAG: {dag_id}");
 
@@ -21,23 +23,13 @@ pub async fn handle_update_tasks(
         Ok(task_list) => {
             let graph = TaskGraph::from_tasks(&task_list.tasks);
             debug!("Built task graph with {} tasks", task_list.tasks.len());
-
-            let mut app = app.lock().unwrap();
-            // A slow response for a DAG (or environment) the user has
-            // already left must not overwrite the graph they are looking at.
-            if !app.is_showing(env_name)
-                || app
-                    .navigation
-                    .path()
-                    .dag_id()
-                    .is_none_or(|id| *id != *dag_id)
-            {
-                debug!("Dropping task graph for {dag_id}: no longer the selected DAG");
-                return;
-            }
-            app.task_instances.task_graph = Some(graph);
-            app.task_instances.sort_task_instances();
-            app.task_instances.table.apply_filter();
+            app.lock().unwrap().apply_fetched(
+                ticket,
+                Fetched::TaskGraph {
+                    dag_id: dag_id.clone(),
+                    graph,
+                },
+            );
         }
         Err(e) => {
             // Graceful degradation: log warning but don't show error popup
