@@ -145,12 +145,12 @@ impl Model for LogModel {
         match event {
             FlowrsEvent::Tick => return (Some(FlowrsEvent::Tick), vec![]),
             FlowrsEvent::Key(key) => {
-                if let Some(_error_popup) = &mut self.error_popup {
+                if let Some(error_popup) = &mut self.error_popup {
                     match key.code {
                         KeyCode::Char('q') | KeyCode::Esc => {
                             self.error_popup = None;
                         }
-                        _ => (),
+                        code => error_popup.scroll(code),
                     }
                     return (None, vec![]);
                 }
