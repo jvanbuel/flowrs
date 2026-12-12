@@ -1,50 +1,170 @@
-mod convert_v1;
-mod convert_v2;
-mod impls;
+mod convert;
 mod open_url;
 #[cfg(test)]
 mod tests;
 
 use anyhow::Result;
 
-use flowrs_airflow::client::{BaseClient, V1Client, V2Client};
+use flowrs_airflow::client::AirflowClient;
 use flowrs_airflow::{AirflowConfig, AirflowVersion};
 
-use crate::airflow::model::common::OpenItem;
+use crate::airflow::model::common::{
+    Dag, DagList, DagRunList, DagStatsResponse, Log, OpenItem, TaskInstanceList, TaskList,
+    TaskTryGantt,
+};
 
 use open_url::{build_v1_open_url, build_v2_open_url};
 
-/// Wrapper enum that owns a versioned Airflow HTTP client and exposes the TUI-facing operations.
+/// The Airflow operations the TUI uses, returning its view models.
 #[derive(Debug)]
-pub enum FlowrsClient {
-    V1(V1Client),
-    V2(V2Client),
+pub struct FlowrsClient {
+    client: AirflowClient,
 }
 
 impl FlowrsClient {
-    /// Create a new `FlowrsClient` from an `AirflowConfig`.
     pub fn new(config: &AirflowConfig) -> Result<Self> {
-        let base = BaseClient::new(config.clone())?;
-        match config.version {
-            AirflowVersion::V2 => Ok(Self::V1(V1Client::new(base))),
-            AirflowVersion::V3 => Ok(Self::V2(V2Client::new(base))),
-        }
+        Ok(Self {
+            client: AirflowClient::new(config.clone())?,
+        })
     }
-}
 
-impl FlowrsClient {
     /// Whether clearing a mapped task instance targets only its own map index.
-    ///
-    /// The `/api/v1` clear body only takes plain task ids, so Airflow 2 clears
-    /// every map index of the task.
-    pub const fn clears_single_map_index(&self) -> bool {
-        matches!(self, Self::V2(_))
+    pub fn clears_single_map_index(&self) -> bool {
+        self.client.clears_single_map_index()
     }
 
     pub fn build_open_url(&self, item: &OpenItem) -> Result<String> {
-        match self {
-            Self::V1(client) => build_v1_open_url(client.endpoint(), item),
-            Self::V2(client) => build_v2_open_url(client.endpoint(), item),
+        match self.client.version() {
+            AirflowVersion::V2 => build_v1_open_url(self.client.endpoint(), item),
+            AirflowVersion::V3 => build_v2_open_url(self.client.endpoint(), item),
         }
+    }
+
+    pub async fn list_dags(&self) -> Result<DagList> {
+        Ok(self.client.fetch_dags().await?.into())
+    }
+
+    pub async fn toggle_dag(&self, dag_id: &str, is_paused: bool) -> Result<()> {
+        Ok(self.client.patch_dag_pause(dag_id, is_paused).await?)
+    }
+
+    pub async fn get_dag_code(&self, dag: &Dag) -> Result<String> {
+        Ok(self
+            .client
+            .fetch_dag_code(&dag.dag_id, &dag.file_token)
+            .await?)
+    }
+
+    pub async fn get_dag_params(&self, dag_id: &str) -> Result<Option<serde_json::Value>> {
+        Ok(self.client.fetch_dag_params(dag_id).await?)
+    }
+
+    pub async fn get_dag_stats(&self, dag_ids: Vec<&str>) -> Result<DagStatsResponse> {
+        Ok(self.client.fetch_dag_stats(&dag_ids).await?.into())
+    }
+
+    pub async fn list_dagruns(&self, dag_id: &str) -> Result<DagRunList> {
+        Ok(self.client.fetch_dagruns(dag_id).await?.into())
+    }
+
+    pub async fn mark_dag_run(&self, dag_id: &str, dag_run_id: &str, status: &str) -> Result<()> {
+        Ok(self
+            .client
+            .patch_dag_run(dag_id, dag_run_id, status)
+            .await?)
+    }
+
+    pub async fn clear_dagrun(&self, dag_id: &str, dag_run_id: &str) -> Result<()> {
+        Ok(self.client.post_clear_dagrun(dag_id, dag_run_id).await?)
+    }
+
+    pub async fn trigger_dag_run(
+        &self,
+        dag_id: &str,
+        logical_date: Option<&str>,
+        conf: Option<serde_json::Value>,
+    ) -> Result<()> {
+        Ok(self
+            .client
+            .post_trigger_dag_run(dag_id, logical_date, conf)
+            .await?)
+    }
+
+    pub async fn list_tasks(&self, dag_id: &str) -> Result<TaskList> {
+        Ok(self.client.fetch_tasks(dag_id).await?.into())
+    }
+
+    pub async fn list_task_instances(
+        &self,
+        dag_id: &str,
+        dag_run_id: &str,
+    ) -> Result<TaskInstanceList> {
+        Ok(self
+            .client
+            .fetch_task_instances(dag_id, dag_run_id)
+            .await?
+            .into())
+    }
+
+    pub async fn list_task_instance_tries(
+        &self,
+        dag_id: &str,
+        dag_run_id: &str,
+        task_id: &str,
+        map_index: i64,
+    ) -> Result<Vec<TaskTryGantt>> {
+        let tries = self
+            .client
+            .fetch_task_instance_tries(dag_id, dag_run_id, task_id, map_index)
+            .await?;
+        Ok(tries
+            .task_instances
+            .into_iter()
+            .map(TaskTryGantt::from)
+            .collect())
+    }
+
+    pub async fn mark_task_instance(
+        &self,
+        dag_id: &str,
+        dag_run_id: &str,
+        task_id: &str,
+        map_index: i64,
+        status: &str,
+    ) -> Result<()> {
+        Ok(self
+            .client
+            .patch_task_instance(dag_id, dag_run_id, task_id, map_index, status)
+            .await?)
+    }
+
+    /// On Airflow 2 a mapped task is cleared for all of its map indices; see
+    /// [`Self::clears_single_map_index`].
+    pub async fn clear_task_instance(
+        &self,
+        dag_id: &str,
+        dag_run_id: &str,
+        task_id: &str,
+        map_index: i64,
+    ) -> Result<()> {
+        Ok(self
+            .client
+            .post_clear_task_instance(dag_id, dag_run_id, task_id, map_index)
+            .await?)
+    }
+
+    pub async fn get_task_logs(
+        &self,
+        dag_id: &str,
+        dag_run_id: &str,
+        task_id: &str,
+        map_index: i64,
+        task_try: u32,
+    ) -> Result<Log> {
+        Ok(self
+            .client
+            .fetch_task_logs(dag_id, dag_run_id, task_id, map_index, task_try)
+            .await?
+            .into())
     }
 }

@@ -51,8 +51,8 @@ Self-contained Airflow API client library. Has no dependencies on other workspac
 - `src/client/`: HTTP client layer
   - `base.rs`: `BaseClient` wrapping reqwest with auth
   - `auth/`: `AuthProvider` trait and implementations (basic, token, managed service providers)
-  - `v1/`: Airflow v2 API client (`V1Client`, uses `/api/v1`), with response models in `v1/model/`
-  - `v2/`: Airflow v3 API client (`V2Client`, uses `/api/v2`), with response models in `v2/model/`
+  - `airflow.rs`: `AirflowClient`, one client for Airflow 2 (`/api/v1`) and Airflow 3 (`/api/v2`); an operation that differs between versions matches on `AirflowVersion` at that spot
+  - `model.rs`: the responses flowrs reads, one type per resource for both versions, holding only the fields flowrs uses; fields renamed between versions are read under both names in private `wire` types
 - `src/managed_services/`: Managed service discovery (Conveyor, MWAA, Astronomer, Cloud Composer), feature-gated
   - `expand.rs`: `expand_managed_services()` takes `ManagedServiceConfig`, returns discovered `AirflowConfig`s
 
@@ -65,7 +65,7 @@ TUI-specific configuration management. Depends on `flowrs-airflow` for auth/serv
 ### flowrs-tui (root crate, `src/`)
 The TUI binary. Depends on both `flowrs-airflow` and `flowrs-config`.
 - `src/airflow/`: Airflow integration layer (view models, client wrapper)
-  - `client/`: `FlowrsClient` enum wrapping `V1Client`/`V2Client`, exposes the TUI-facing operations as inherent methods (`impls/`), contains From conversions (`convert_v1.rs`, `convert_v2.rs`) and URL building (`open_url.rs`)
+  - `client/`: `FlowrsClient` wrapping `AirflowClient`, exposes the TUI-facing operations as inherent methods (`mod.rs`), contains From conversions to view models (`convert.rs`) and URL building (`open_url.rs`)
   - `model/`: Domain/view model types (`Dag`, `DagRun`, `TaskInstance`, `Log`, `Task`, `DagStatistic`, `GanttData`, `OpenItem`, newtype IDs, duration utils)
   - `graph.rs`: `TaskGraph` for topological sorting of task instances
 - `src/app.rs`: Main event loop
@@ -128,11 +128,11 @@ Each panel has:
 - Environment switches happen here too: `App::go_forward()` activates the environment (creating its client) before navigating
 
 ### Client Architecture
-- `flowrs-airflow` provides raw HTTP clients (`V1Client`, `V2Client`) returning API response types
+- `flowrs-airflow` provides `AirflowClient`, which speaks both API versions and returns the response types in `client/model.rs`; paged lists are read to `total_entries`, since a server may cap pages below the size asked for
 - `BaseClient::base_api()` takes the request path as segments and percent-encodes each one, so ids holding `#`, `?`, `%` or spaces stay in their segment; never build a path with `format!`
 - `flowrs-airflow` returns `flowrs_airflow::AirflowError` (`error.rs`) from every fallible operation; the TUI converts it into `anyhow::Error` at the `FlowrsClient` boundary
-- `FlowrsClient` (in `src/airflow/client/`) wraps these and exposes the TUI-facing operations as inherent async methods, dispatching on the API version internally
-- From impls in `FlowrsClient` convert API response types to TUI view models
+- `FlowrsClient` (in `src/airflow/client/`) wraps it and exposes the TUI-facing operations as inherent async methods
+- From impls in `src/airflow/client/convert.rs` convert API response types to TUI view models
 - Auth providers handle Basic, Token, Conveyor, MWAA, Astronomer, and Composer authentication
 
 ### Data Flow
@@ -153,9 +153,9 @@ Shared state via `Arc<Mutex<App>>`:
 ## Key Patterns
 
 ### Adding a New API Operation
-1. Add raw HTTP method to `V1Client`/`V2Client` in `crates/flowrs-airflow/src/client/v{1,2}/`
-2. Add response model types if needed in `v{1,2}/model/`
-3. Add the method to `FlowrsClient` in `src/airflow/client/impls/` with From conversion
+1. Add the HTTP method to `AirflowClient` in `crates/flowrs-airflow/src/client/airflow.rs`, matching on `AirflowVersion` only where the versions differ
+2. Add response model types if needed in `client/model.rs`, with only the fields the TUI reads
+3. Add the method to `FlowrsClient` in `src/airflow/client/mod.rs`, with a From conversion in `convert.rs`
 4. Add a fake-server test for each API version in `src/airflow/client/tests/v{1,2}.rs`, stating the request sent and the view model returned
 5. Add variant to `WorkerMessage` enum in `src/app/worker/`
 6. Implement handler in worker
