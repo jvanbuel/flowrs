@@ -25,9 +25,15 @@ impl V1Client {
         Self { base }
     }
 
-    pub(crate) async fn base_api(&self, method: Method, endpoint: &str) -> Result<RequestBuilder> {
+    /// Start a request to the API path made of `segments`, each of which is
+    /// percent-encoded on its own.
+    pub(crate) async fn base_api(
+        &self,
+        method: Method,
+        segments: &[impl AsRef<str>],
+    ) -> Result<RequestBuilder> {
         self.base
-            .base_api(method, endpoint, Self::API_VERSION)
+            .base_api(method, Self::API_VERSION, segments)
             .await
     }
 

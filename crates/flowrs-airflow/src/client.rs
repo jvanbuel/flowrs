@@ -18,7 +18,7 @@ pub use v2::V2Client;
 /// deployments return payloads that do not match the documented schema (older v2.x
 /// versions omit `dag_display_name`, for instance) and the raw body is what makes
 /// those failures diagnosable.
-/// Build the `taskInstances/...` path for one task instance, relative to the API root.
+/// The path segments of one task instance, relative to the API root.
 ///
 /// Airflow uses `map_index = -1` for unmapped tasks. Mapped instances (from
 /// `.expand()`) get their index appended as an extra path segment, which both
@@ -28,13 +28,21 @@ pub(crate) fn task_instance_path(
     dag_run_id: &str,
     task_id: &str,
     map_index: i64,
-) -> String {
-    let path = format!("dags/{dag_id}/dagRuns/{dag_run_id}/taskInstances/{task_id}");
+) -> Vec<String> {
+    let mut path = [
+        "dags",
+        dag_id,
+        "dagRuns",
+        dag_run_id,
+        "taskInstances",
+        task_id,
+    ]
+    .map(str::to_string)
+    .to_vec();
     if map_index >= 0 {
-        format!("{path}/{map_index}")
-    } else {
-        path
+        path.push(map_index.to_string());
     }
+    path
 }
 
 pub(crate) async fn read_json<T: DeserializeOwned>(response: Response, context: &str) -> Result<T> {
@@ -49,11 +57,11 @@ mod tests {
     #[test]
     fn task_instance_path_appends_map_index_only_for_mapped_tasks() {
         assert_eq!(
-            task_instance_path("d", "r", "t", -1),
+            task_instance_path("d", "r", "t", -1).join("/"),
             "dags/d/dagRuns/r/taskInstances/t"
         );
         assert_eq!(
-            task_instance_path("d", "r", "t", 3),
+            task_instance_path("d", "r", "t", 3).join("/"),
             "dags/d/dagRuns/r/taskInstances/t/3"
         );
     }

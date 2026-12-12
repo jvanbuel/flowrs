@@ -9,7 +9,7 @@ Flowrs is a Terminal User Interface (TUI) application for Apache Airflow built w
 ## Build and Development Commands
 
 ### Requirements
-- **Minimum Supported Rust Version (MSRV):** 1.87.0
+- **Minimum Supported Rust Version (MSRV):** 1.94.1
 
 ### Building
 - `cargo build`: Build the project in debug mode
@@ -26,6 +26,7 @@ Flowrs is a Terminal User Interface (TUI) application for Apache Airflow built w
 - `cargo test --workspace --lib --bins`: Run unit tests only (matches CI)
 - `cargo test <test_name>`: Run specific test by name
 - `cargo test -- --nocapture`: Run tests with output visible
+- `FlowrsClient` is tested against a fake Airflow server (wiremock) in `src/airflow/client/tests/`, one file per API version; these run with the unit tests. The tests in `tests/` need a real Airflow (`TEST_AIRFLOW_URL`) and run in the Integration workflow on `main`
 
 ### Linting
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings`: Run Clippy (matches CI)
@@ -129,6 +130,7 @@ Each panel has:
 
 ### Client Architecture
 - `flowrs-airflow` provides raw HTTP clients (`V1Client`, `V2Client`) returning API response types
+- `BaseClient::base_api()` takes the request path as segments and percent-encodes each one, so ids holding `#`, `?`, `%` or spaces stay in their segment; never build a path with `format!`
 - `flowrs-airflow` returns `flowrs_airflow::AirflowError` (`error.rs`) from every fallible operation; the TUI converts it into `anyhow::Error` at the `FlowrsClient` boundary
 - `FlowrsClient` (in `src/airflow/client/`) wraps these and exposes the TUI-facing operations as inherent async methods, dispatching on the API version internally
 - From impls in `FlowrsClient` convert API response types to TUI view models
@@ -145,6 +147,7 @@ Each panel has:
 Shared state via `Arc<Mutex<App>>`:
 - UI reads state during `draw_ui()`
 - The environment cache (`src/app/state/environment_state.rs`) holds every fetched list per environment as shared `Arc<[T]>` rows, sorted on write (DAGs by id, runs newest first, task instances in task graph order). Panels share those rows; `sync_panel` never copies them
+- Task logs are cached per try: a try's log is fetched until it is complete (a later try exists, or the task instance had finished when the fetch started), then not again while the user stays on its logs; opening a task instance's logs fetches every try once more (`open_logs`), since Airflow can return a diagnostic such as "Could not read served logs" as a log
 - A fetch result older than the one already stored for the same request is dropped (`FetchTicket` order), so a slow refresh cannot bring back stale rows
 - `FilterableTable` keeps the cursor, and both ends of a visual selection, on the same rows across refreshes, using `Filterable::row_key()`; a visual selection whose end row is gone is ended
 - Optimistic updates (mark run, mark task instance, pause DAG) go through `App::patch()` before the request and `App::settle()` after it: the change stays on top of fetched data until a fetch started after the server confirmed it, and is undone if the server rejects it; once it gives way, an older change to the same row that is still in flight stops showing, and shows again if the server confirms it later
@@ -155,9 +158,10 @@ Shared state via `Arc<Mutex<App>>`:
 1. Add raw HTTP method to `V1Client`/`V2Client` in `crates/flowrs-airflow/src/client/v{1,2}/`
 2. Add response model types if needed in `v{1,2}/model/`
 3. Add the method to `FlowrsClient` in `src/airflow/client/impls/` with From conversion
-4. Add variant to `WorkerMessage` enum in `src/app/worker/`
-5. Implement handler in worker
-6. Emit message from panel's `update()` method
+4. Add a fake-server test for each API version in `src/airflow/client/tests/v{1,2}.rs`, stating the request sent and the view model returned
+5. Add variant to `WorkerMessage` enum in `src/app/worker/`
+6. Implement handler in worker
+7. Emit message from panel's `update()` method
 
 ### Adding a New Panel
 1. Create model in `src/app/model/<name>.rs`
