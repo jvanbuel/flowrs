@@ -78,7 +78,7 @@ path = "src/main.rs"
 formula = "flowrs"
 
 [dependencies]
-ansi-to-tui = { version = "8.0.1" }
+ansi-to-tui = { version = "9.0.0" }
 anyhow = { workspace = true }
 catppuccin = { workspace = true }
 flowrs-config = { path = "crates/flowrs-config", version = "0.14.1" }
