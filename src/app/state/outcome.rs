@@ -1,6 +1,6 @@
 //! What a worker request produced, and the one place it reaches the screen.
 
-use crate::airflow::model::common::{DagId, DagRunId, GanttData};
+use crate::airflow::model::common::{DagId, DagRunId, GanttData, Health};
 use crate::app::model::dagruns::popup::trigger::TriggerDagRunPopUp;
 use crate::app::model::dagruns::popup::DagRunPopUp;
 use crate::app::model::dagruns::DagCodeView;
@@ -36,6 +36,8 @@ pub enum Outcome {
     TriggerForm { dag_id: DagId },
     /// The task graph of a DAG run, shown over the DAG runs panel.
     DagGraph(DagGraphPopup),
+    /// The result of a health check, for the environments panel.
+    Health(Health),
     /// A request failed; the user sees the messages.
     Failed(Vec<String>),
 }
@@ -58,6 +60,12 @@ impl App {
                         }
                     }
                 }
+            }
+            Outcome::Health(health) => {
+                if let Some(env) = self.environment_state.environments.get_mut(environment) {
+                    env.health = health;
+                }
+                self.sync_panel(Level::Environments);
             }
             outcome if !self.is_showing(environment) => {
                 log::debug!(

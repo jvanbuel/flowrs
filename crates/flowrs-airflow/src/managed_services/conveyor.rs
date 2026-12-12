@@ -100,18 +100,26 @@ impl ConveyorClient {
 /// while eliminating the per-request process spawn.
 const TOKEN_TTL: Duration = Duration::from_mins(5);
 
-pub struct ConveyorAuthProvider {
-    /// Cached `(token, fetched_at)`, refreshed once `TOKEN_TTL` elapses. The
-    /// async mutex also single-flights concurrent refreshes, so a burst of
-    /// parallel requests triggers at most one `conveyor auth get`.
-    cached: tokio::sync::Mutex<Option<(String, Instant)>>,
-}
+/// How long a failed `conveyor auth get` is reused before the CLI is run
+/// again, so a logged-out CLI is not spawned for every request. Short, so a
+/// new login is picked up soon.
+const FAILURE_TTL: Duration = Duration::from_mins(1);
+
+/// A token or the error message of a failed fetch, with when it was fetched.
+type CachedToken = (Result<String, String>, Instant);
+
+/// The cached token of the CLI's login, refreshed once its TTL elapses.
+/// `conveyor auth get` takes no environment, so every Conveyor environment
+/// uses the same token and they share this one cache. The async mutex also
+/// single-flights concurrent refreshes, so a burst of parallel requests
+/// triggers at most one `conveyor auth get`.
+static CACHED_TOKEN: tokio::sync::Mutex<Option<CachedToken>> = tokio::sync::Mutex::const_new(None);
+
+pub struct ConveyorAuthProvider;
 
 impl ConveyorAuthProvider {
-    pub fn new() -> Self {
-        Self {
-            cached: tokio::sync::Mutex::new(None),
-        }
+    pub const fn new() -> Self {
+        Self
     }
 }
 
@@ -132,11 +140,16 @@ impl fmt::Debug for ConveyorAuthProvider {
 #[async_trait]
 impl AuthProvider for ConveyorAuthProvider {
     async fn authenticate(&self, request: RequestBuilder) -> crate::error::Result<RequestBuilder> {
-        let mut cached = self.cached.lock().await;
+        let mut cached = CACHED_TOKEN.lock().await;
 
-        let fresh = cached
-            .as_ref()
-            .is_some_and(|(_, fetched)| fetched.elapsed() < TOKEN_TTL);
+        let fresh = cached.as_ref().is_some_and(|(token, fetched)| {
+            fetched.elapsed()
+                < if token.is_ok() {
+                    TOKEN_TTL
+                } else {
+                    FAILURE_TTL
+                }
+        });
 
         if !fresh {
             info!("🔑 Conveyor Auth: refreshing token");
@@ -145,12 +158,17 @@ impl AuthProvider for ConveyorAuthProvider {
                 .await
                 .context("Conveyor token task panicked")
                 .and_then(|result| result)
-                .map_err(|e| AirflowError::auth("Conveyor", &e))?;
+                .map_err(|e| format!("{e:#}"));
             *cached = Some((token, Instant::now()));
         }
 
-        let (token, _) = cached.as_ref().expect("token cached above");
-        Ok(request.bearer_auth(token))
+        match cached.as_ref().expect("token cached above") {
+            (Ok(token), _) => Ok(request.bearer_auth(token)),
+            (Err(message), _) => Err(AirflowError::Auth {
+                provider: "Conveyor",
+                message: message.clone(),
+            }),
+        }
     }
 }
 

@@ -3,13 +3,17 @@ mod open_url;
 #[cfg(test)]
 mod tests;
 
+use std::time::Duration;
+
 use anyhow::Result;
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 
 use flowrs_airflow::client::AirflowClient;
 use flowrs_airflow::{AirflowConfig, AirflowVersion};
 
 use crate::airflow::model::common::{
-    Dag, DagList, DagRunList, DagStatsResponse, Log, OpenItem, TaskInstanceList, TaskList,
+    Dag, DagList, DagRunList, DagStatsResponse, Health, Log, OpenItem, TaskInstanceList, TaskList,
     TaskTryGantt,
 };
 
@@ -37,6 +41,47 @@ impl FlowrsClient {
         match self.client.version() {
             AirflowVersion::V2 => build_v1_open_url(self.client.endpoint(), item),
             AirflowVersion::V3 => build_v2_open_url(self.client.endpoint(), item),
+        }
+    }
+
+    /// Count failed runs of the last 24 hours, running runs and import
+    /// errors, all at once. Never fails: an environment that does not answer
+    /// any of the three within `timeout` is [`Health::Unreachable`].
+    pub async fn health(&self, timeout: Duration) -> Health {
+        // Whole seconds: not every Airflow version parses nine fractional digits.
+        let day_ago = (OffsetDateTime::now_utc() - time::Duration::hours(24))
+            .replace_nanosecond(0)
+            .expect("0 is a valid nanosecond")
+            .format(&Rfc3339)
+            .expect("a UTC time formats as RFC 3339");
+        let counts = tokio::time::timeout(timeout, async {
+            tokio::join!(
+                self.client.count_dag_runs("failed", Some(&day_ago)),
+                self.client.count_dag_runs("running", None),
+                self.client.count_import_errors(),
+            )
+        })
+        .await;
+        let Ok((failed_runs, running_runs, import_errors)) = counts else {
+            log::debug!("Health check timed out after {timeout:?}");
+            return Health::Unreachable;
+        };
+        let count = |result: flowrs_airflow::Result<u64>| {
+            result
+                .inspect_err(|e| log::debug!("Health check request failed: {e}"))
+                .ok()
+        };
+        match (
+            count(failed_runs),
+            count(running_runs),
+            count(import_errors),
+        ) {
+            (None, None, None) => Health::Unreachable,
+            (failed_runs, running_runs, import_errors) => Health::Reachable {
+                failed_runs,
+                running_runs,
+                import_errors,
+            },
         }
     }
 

@@ -104,10 +104,11 @@ Async worker runs in a separate tokio task, processes messages from the event lo
 - Updates shared app state via `Arc<Mutex<App>>`: each fetch takes a `FetchTicket` (naming the environment it was started for) before the request
 - Handlers report every result as an `Outcome` (`src/app/state/outcome.rs`) to `App::receive()`, and never touch panels or popups. `receive` stores cached data whatever is on screen; anything else (errors, DAG code, the trigger form, the graph, the Gantt chart) shows only while the request's environment is on screen, on the panel the user is on
 - Messages defined in `WorkerMessage` enum
+- Environment health: while the environments level is on screen, `App::poll_health()` sends one `CheckHealth` request per environment every 30 seconds (`HEALTH_POLL_TICKS`), each bound to its own environment. Every environment gets a client at startup, so no activation is needed. `FlowrsClient::health()` never fails: no answer within `HEALTH_TIMEOUT` (10 seconds) is `Health::Unreachable`. The result is stored on `EnvironmentData::health` and copied to the panel by `sync_panel(Level::Environments)`
 
 ### Panel Architecture
 Five main panels implement the `Model` trait (src/app/model.rs):
-- `Config` (`Level::Environments`): Server configuration selection
+- `Config` (`Level::Environments`): Server configuration selection, with health columns per environment (status, failed runs in the last 24h, running runs, import errors)
 - `Dag` (`Level::Dags`): DAG listing and filtering
 - `DAGRun` (`Level::DagRuns`): DAG run instances
 - `TaskInstance` (`Level::TaskInstances`): Task instance details

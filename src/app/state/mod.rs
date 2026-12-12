@@ -13,12 +13,17 @@ use crate::app::model::popup::error::ErrorPopup;
 use crate::app::model::popup::warning::WarningPopup;
 use crate::app::model::Model;
 use crate::app::navigation::{Level, Move, Navigation, Selection};
-use crate::app::worker::WorkerMessage;
+use crate::app::worker::{Request, WorkerMessage};
 use environment_state::{EnvironmentStateContainer, FetchTicket, Fetched, Patch, PatchId};
 use flowrs_config::FlowrsConfig;
 use throbber_widgets_tui::ThrobberState;
 
 use super::model::{config::ConfigModel, logs::LogModel, taskinstances::TaskInstanceModel};
+
+/// Ticks between two health checks of every environment: 30 seconds at the
+/// 200 ms tick. Under the 60 seconds a token or cookie command's output is
+/// cached for, so those commands run on every other check at most.
+const HEALTH_POLL_TICKS: u32 = 150;
 
 #[derive(Debug)]
 pub struct App {
@@ -35,6 +40,8 @@ pub struct App {
     poll_tick_multiplier: u32,
     /// Ticks since the level on screen was last polled.
     ticks_since_poll: u32,
+    /// Ticks since the environments' health was last checked.
+    ticks_since_health_poll: u32,
     pub loading: bool,
     pub throbber_state: ThrobberState,
     /// Global warning popup shown on startup (e.g., legacy config conflict)
@@ -80,6 +87,8 @@ impl App {
             ticks: 0,
             poll_tick_multiplier,
             ticks_since_poll: 0,
+            // Due at once, so the first tick on the environments level checks.
+            ticks_since_health_poll: HEALTH_POLL_TICKS,
             loading: true,
             throbber_state: ThrobberState::default(),
             warning_popup,
@@ -112,6 +121,30 @@ impl App {
             Level::TaskInstances => self.task_instances.update(event, path),
             Level::Logs => self.logs.update(event, path),
         }
+    }
+
+    /// A health check for every environment that has a client, each bound to
+    /// its own environment. Due every `HEALTH_POLL_TICKS` ticks, and sent
+    /// only while the environments level is on screen.
+    pub fn poll_health(&mut self, event: &FlowrsEvent) -> Vec<Request> {
+        if !matches!(event, FlowrsEvent::Tick) {
+            return vec![];
+        }
+        self.ticks_since_health_poll = self.ticks_since_health_poll.saturating_add(1);
+        if self.navigation.level() != Level::Environments
+            || self.ticks_since_health_poll < HEALTH_POLL_TICKS
+        {
+            return vec![];
+        }
+        self.ticks_since_health_poll = 0;
+        self.environment_state
+            .environments
+            .keys()
+            .map(|environment| Request {
+                environment: Some(environment.to_string()),
+                message: WorkerMessage::CheckHealth,
+            })
+            .collect()
     }
 
     /// Show an error popup on whichever panel is currently active.
@@ -398,6 +431,53 @@ mod tests {
 
         assert!(!app.is_showing("prod"));
         assert!(app.is_showing("dev"));
+    }
+
+    #[test]
+    fn health_is_checked_per_environment_while_the_environments_are_on_screen() {
+        use crate::app::events::custom::FlowrsEvent;
+
+        let mut app = app_on_dag_list();
+        let dev = app.configs.table.all()[1].clone();
+        app.environment_state.activate(&dev).unwrap();
+
+        // On the DAG list nothing is checked.
+        assert!(app.poll_health(&FlowrsEvent::Tick).is_empty());
+
+        app.go_back();
+        let mut checked: Vec<String> = app
+            .poll_health(&FlowrsEvent::Tick)
+            .into_iter()
+            .map(|request| format!("{:?} for {:?}", request.message, request.environment))
+            .collect();
+        checked.sort();
+        assert_eq!(
+            checked,
+            [
+                r#"CheckHealth for Some("dev")"#,
+                r#"CheckHealth for Some("prod")"#
+            ]
+        );
+        // The next check waits for the interval.
+        assert!(app.poll_health(&FlowrsEvent::Tick).is_empty());
+    }
+
+    #[test]
+    fn health_of_an_environment_that_is_not_active_reaches_its_row() {
+        use crate::airflow::model::common::Health;
+
+        let mut app = app_on_dag_list();
+        let dev = app.configs.table.all()[1].clone();
+        app.environment_state.activate(&dev).unwrap();
+        app.environment_state.set_active_environment("prod".into());
+
+        app.receive("dev", Outcome::Health(Health::Unreachable));
+
+        assert_eq!(app.configs.health.get("dev"), Some(&Health::Unreachable));
+        assert_eq!(app.configs.health.get("prod"), Some(&Health::Loading));
+        // "broken" has no client, so it has no entry and shows as down.
+        assert_eq!(app.configs.health.get("broken"), None);
+        assert_eq!(shown_error(&app), None);
     }
 
     /// The messages the next poll of the level on screen sends.

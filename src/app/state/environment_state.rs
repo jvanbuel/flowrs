@@ -6,7 +6,7 @@ use flowrs_config::AirflowConfig;
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::graph::{sort_task_instances, TaskGraph};
 use crate::airflow::model::common::{
-    Dag, DagId, DagRun, DagRunId, DagRunState, DagStatistic, EnvironmentKey, Log, TaskId,
+    Dag, DagId, DagRun, DagRunId, DagRunState, DagStatistic, EnvironmentKey, Health, Log, TaskId,
     TaskInstance, TaskInstanceState,
 };
 
@@ -19,6 +19,9 @@ use crate::airflow::model::common::{
 #[derive(Debug, Clone)]
 pub struct EnvironmentData {
     pub client: Arc<FlowrsClient>,
+
+    /// Result of the last health check, kept while the next one runs.
+    pub health: Health,
 
     /// Result of `list_dags()` — sorted alphabetically by `dag_id` on write.
     fetched_dags: Arc<[Dag]>,
@@ -63,6 +66,7 @@ impl EnvironmentData {
     pub fn new(client: Arc<FlowrsClient>) -> Self {
         Self {
             client,
+            health: Health::default(),
             fetched_dags: Arc::default(),
             dags: Arc::default(),
             dag_stats: Arc::default(),

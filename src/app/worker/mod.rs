@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::model::dagruns::popup::mark::MarkState;
 use super::model::taskinstances::popup::mark::MarkState as TaskMarkState;
@@ -15,6 +16,10 @@ mod dags;
 mod logs;
 mod taskinstances;
 mod tasks;
+
+/// How long an environment gets to answer a health check before it is shown
+/// as unreachable.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub struct Dispatcher {
@@ -83,6 +88,8 @@ pub enum WorkerMessage {
         dag_run_id: DagRunId,
     },
     OpenItem(OpenItem),
+    /// Refresh the health columns of the request's environment.
+    CheckHealth,
 }
 
 /// A message bound to the environment that was active when it was sent, so a
@@ -126,6 +133,7 @@ impl WorkerMessage {
                 "UpdateTaskLogs:{dag_id}:{dag_run_id}:{task_id}:{map_index}"
             )),
             Self::UpdateTasks { dag_id } => Some(format!("UpdateTasks:{dag_id}")),
+            Self::CheckHealth => Some("CheckHealth".to_string()),
             // One-off operations should never be deduplicated
             _ => None,
         }
@@ -193,10 +201,10 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
         environment,
         message,
     } = request;
-    // Set loading state at the start
-    {
-        let mut app = app.lock().unwrap();
-        app.loading = true;
+    // Health checks run unseen: they leave the loading indicator alone.
+    let shows_loading = !matches!(message, WorkerMessage::CheckHealth);
+    if shows_loading {
+        app.lock().unwrap().loading = true;
     }
 
     // Use the client of the environment the message was sent from, so results
@@ -338,12 +346,14 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
         WorkerMessage::OpenItem(item) => {
             browser::handle_open_item(&app, &client, item, &env_name);
         }
+        WorkerMessage::CheckHealth => {
+            let health = client.health(HEALTH_TIMEOUT).await;
+            report(&app, &env_name, Outcome::Health(health));
+        }
     }
 
-    // Reset loading state at the end
-    {
-        let mut app = app.lock().unwrap();
-        app.loading = false;
+    if shows_loading {
+        app.lock().unwrap().loading = false;
     }
 
     Ok(())
@@ -357,6 +367,41 @@ mod tests {
         Request {
             environment: Some(environment.to_string()),
             message: WorkerMessage::UpdateDagsAndStats,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_health_check_leaves_the_loading_indicator_alone() {
+        // Nothing listens on port 1, so the check fails at once.
+        let config = flowrs_config::FlowrsConfig::parse_toml(
+            r#"
+            [[servers]]
+            name = "prod"
+            endpoint = "http://127.0.0.1:1"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+            "#,
+        )
+        .unwrap();
+        let mut app = App::new(config.clone());
+        app.environment_state.activate(&config.servers[0]).unwrap();
+        for loading in [true, false] {
+            app.loading = loading;
+            let shared = Arc::new(Mutex::new(app));
+            let request = Request {
+                environment: Some("prod".to_string()),
+                message: WorkerMessage::CheckHealth,
+            };
+
+            process_message(Arc::clone(&shared), request).await.unwrap();
+
+            app = Arc::into_inner(shared).unwrap().into_inner().unwrap();
+            assert_eq!(app.loading, loading);
+            assert_eq!(
+                app.configs.health.get("prod"),
+                Some(&crate::airflow::model::common::Health::Unreachable)
+            );
         }
     }
 

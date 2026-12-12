@@ -52,6 +52,9 @@ where
             }
         }
 
+        // Show every environment that has a client as loading its health.
+        app.sync_panel(navigation::Level::Environments);
+
         // Set the active environment if one was configured
         if let Some(active_server_name) = active_server_name {
             app.environment_state
@@ -104,7 +107,7 @@ where
 
             // Then handle panel specific events. A navigation key the panel
             // did not consume moves forward or back.
-            let (fall_through_event, messages, environment) = {
+            let (fall_through_event, messages, environment, health_checks) = {
                 let mut app = app.lock().unwrap();
                 let (fall_through_event, mut messages) = app.update_active_panel(&event);
                 if let Some(FlowrsEvent::Key(key)) = &fall_through_event {
@@ -123,15 +126,16 @@ where
                     .active_environment
                     .as_ref()
                     .map(ToString::to_string);
-                (fall_through_event, messages, environment)
+                let health_checks = app.poll_health(&event);
+                (fall_through_event, messages, environment, health_checks)
             };
 
             // Send messages to the worker for async processing
-            for message in messages {
-                let request = Request {
-                    environment: environment.clone(),
-                    message,
-                };
+            let requests = messages.into_iter().map(|message| Request {
+                environment: environment.clone(),
+                message,
+            });
+            for request in requests.chain(health_checks) {
                 if let Err(e) = tx_worker.send(request).await {
                     log::error!("Failed to send message to worker: {e}");
                 }
