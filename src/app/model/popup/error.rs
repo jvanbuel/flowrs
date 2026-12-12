@@ -49,11 +49,13 @@ impl ErrorPopup {
     /// Scrolls on j/k, the arrow keys, PgUp/PgDn and Home/End; other keys do nothing
     pub fn scroll(&mut self, key: KeyCode) {
         let page = self.page.get().max(1);
+        // Start from what is shown: a larger terminal may have lowered the limit
+        let current = self.scroll.min(self.max_scroll.get());
         let scroll = match key {
-            KeyCode::Down | KeyCode::Char('j') => self.scroll.saturating_add(1),
-            KeyCode::Up | KeyCode::Char('k') => self.scroll.saturating_sub(1),
-            KeyCode::PageDown => self.scroll.saturating_add(page),
-            KeyCode::PageUp => self.scroll.saturating_sub(page),
+            KeyCode::Down | KeyCode::Char('j') => current.saturating_add(1),
+            KeyCode::Up | KeyCode::Char('k') => current.saturating_sub(1),
+            KeyCode::PageDown => current.saturating_add(page),
+            KeyCode::PageUp => current.saturating_sub(page),
             KeyCode::Home => 0,
             KeyCode::End => u16::MAX,
             _ => return,
@@ -123,7 +125,11 @@ mod tests {
     use super::*;
 
     fn rendered(popup: &ErrorPopup) -> String {
-        let area = Rect::new(0, 0, 50, 20); // the popup gets 8 rows inside its borders
+        rendered_in(popup, 20) // the popup gets 8 rows inside its borders
+    }
+
+    fn rendered_in(popup: &ErrorPopup, height: u16) -> String {
+        let area = Rect::new(0, 0, 50, height);
         let mut buf = Buffer::empty(area);
         popup.render(area, &mut buf);
         buf.content()
@@ -150,5 +156,18 @@ mod tests {
         popup.scroll(KeyCode::Char('j'));
         popup.scroll(KeyCode::Char('k'));
         assert!(!rendered(&popup).contains("region 12 failed"));
+    }
+
+    #[test]
+    fn the_first_step_up_after_the_terminal_grows_moves_the_view() {
+        let errors = (1..=12).map(|i| format!("region {i} failed")).collect();
+        let mut popup = ErrorPopup::from_strings(errors);
+        rendered(&popup);
+        popup.scroll(KeyCode::End);
+
+        // Twice the height: the popup gets 18 rows, so the end comes nearer the top
+        assert!(rendered_in(&popup, 40).contains("region 12 failed"));
+        popup.scroll(KeyCode::Char('k'));
+        assert!(!rendered_in(&popup, 40).contains("region 12 failed"));
     }
 }
