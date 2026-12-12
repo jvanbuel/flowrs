@@ -48,22 +48,21 @@ impl BaseClient {
             endpoint.set_path(&with_slash);
         }
 
-        // A session cookie is a bearer credential: over plaintext HTTP it can be
-        // read off the wire and replayed. Refuse it unless the endpoint is local
-        // (e.g. a port-forwarded dev server), which is the only case where the
-        // traffic never leaves the machine.
-        if matches!(config.auth, AirflowAuth::Cookie(_))
-            && endpoint.scheme() != "https"
-            && !endpoint_is_loopback(&endpoint)
-        {
-            return Err(AirflowError::Auth {
-                provider: "Cookie",
-                message: format!(
-                    "refusing to send a session cookie over plaintext {} to '{}'; use https or a loopback address",
-                    endpoint.scheme(),
-                    config.endpoint,
-                ),
-            });
+        // A web session (a cookie, or MWAA's login token) is a bearer credential:
+        // over plaintext HTTP it can be read off the wire and replayed. Refuse it
+        // unless the endpoint is local (e.g. a port-forwarded dev server), which
+        // is the only case where the traffic never leaves the machine.
+        if let Some(provider) = session_provider(&config.auth) {
+            if endpoint.scheme() != "https" && !endpoint_is_loopback(&endpoint) {
+                return Err(AirflowError::Auth {
+                    provider,
+                    message: format!(
+                        "refusing to send a session credential over plaintext {} to '{}'; use https or a loopback address",
+                        endpoint.scheme(),
+                        config.endpoint,
+                    ),
+                });
+            }
         }
 
         let client = reqwest::Client::builder()
@@ -135,6 +134,20 @@ impl BaseClient {
 
 /// Whether the endpoint points at the local machine, where sending a cookie
 /// over plaintext HTTP is acceptable because the traffic never leaves the host.
+/// The provider name of an auth method that sends a web session, which must
+/// not cross the network in plaintext; `None` for other methods.
+const fn session_provider(auth: &AirflowAuth) -> Option<&'static str> {
+    match auth {
+        AirflowAuth::Cookie(_) => Some("Cookie"),
+        AirflowAuth::Mwaa(_) => Some("MWAA"),
+        AirflowAuth::Basic(_)
+        | AirflowAuth::Token(_)
+        | AirflowAuth::Conveyor
+        | AirflowAuth::Astronomer(_)
+        | AirflowAuth::Composer(_) => None,
+    }
+}
+
 fn endpoint_is_loopback(url: &Url) -> bool {
     match url.host() {
         Some(url::Host::Domain(domain)) => domain == "localhost",
@@ -171,7 +184,7 @@ impl TryFrom<&AirflowConfig> for BaseClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::{AirflowAuth, CookieAuth, TokenSource};
+    use crate::auth::{AirflowAuth, CookieAuth, MwaaAuth, MwaaTokenType, TokenSource};
 
     fn config(endpoint: &str) -> AirflowConfig {
         AirflowConfig {
@@ -225,6 +238,33 @@ mod tests {
             ),
             "got: {error:?}"
         );
+    }
+
+    #[test]
+    fn rejects_mwaa_session_credentials_over_plaintext_http_to_a_remote_host() {
+        for token in [
+            MwaaTokenType::SessionCookie("abc123".to_string()),
+            MwaaTokenType::JwtToken("abc123".to_string()),
+        ] {
+            let mwaa = AirflowConfig {
+                auth: AirflowAuth::Mwaa(MwaaAuth {
+                    token,
+                    environment_name: "prod".to_string(),
+                }),
+                ..config("http://airflow.example.com")
+            };
+            let error = BaseClient::new(mwaa).expect_err("should reject");
+            assert!(
+                matches!(
+                    error,
+                    AirflowError::Auth {
+                        provider: "MWAA",
+                        ..
+                    }
+                ),
+                "got: {error:?}"
+            );
+        }
     }
 
     #[test]
