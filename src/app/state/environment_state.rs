@@ -53,6 +53,10 @@ pub struct EnvironmentData {
     /// Changes shown before the server confirmed them, re-applied on top of
     /// every fetch result until a fetch started after they were settled.
     pending: Vec<PendingPatch>,
+
+    /// When the newest stored result of each request was started, so a
+    /// slower result of an earlier fetch cannot overwrite it.
+    newest_fetch: HashMap<FetchKey, u64>,
 }
 
 impl EnvironmentData {
@@ -70,6 +74,7 @@ impl EnvironmentData {
             task_logs: HashMap::new(),
             dag_params: HashMap::new(),
             pending: Vec::new(),
+            newest_fetch: HashMap::new(),
         }
     }
 
@@ -144,6 +149,45 @@ pub enum Fetched {
     },
 }
 
+/// The request a fetch result answers; results of the same request replace
+/// each other.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum FetchKey {
+    Dags,
+    DagRuns(DagId),
+    TaskInstances(DagId, DagRunId),
+    TaskGraph(DagId),
+    TaskLogs(DagId, DagRunId, TaskId, i64),
+}
+
+impl Fetched {
+    /// The request this result answers. DAG statistics have none: each
+    /// result adds to the statistics of the DAGs it covers.
+    fn key(&self) -> Option<FetchKey> {
+        Some(match self {
+            Fetched::Dags(_) => FetchKey::Dags,
+            Fetched::DagStats(_) => return None,
+            Fetched::DagRuns { dag_id, .. } => FetchKey::DagRuns(dag_id.clone()),
+            Fetched::TaskInstances {
+                dag_id, dag_run_id, ..
+            } => FetchKey::TaskInstances(dag_id.clone(), dag_run_id.clone()),
+            Fetched::TaskGraph { dag_id, .. } => FetchKey::TaskGraph(dag_id.clone()),
+            Fetched::TaskLogs {
+                dag_id,
+                dag_run_id,
+                task_id,
+                map_index,
+                ..
+            } => FetchKey::TaskLogs(
+                dag_id.clone(),
+                dag_run_id.clone(),
+                task_id.clone(),
+                *map_index,
+            ),
+        })
+    }
+}
+
 /// Identifies one patched change, so the server's answer to its request
 /// settles exactly that change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,6 +246,42 @@ impl Patch {
                     ..
                 },
             ) => dag_id == fetched_dag && dag_run_id == fetched_run,
+            _ => false,
+        }
+    }
+
+    /// Whether both patches change the same field of the same row.
+    fn changes_same_row(&self, other: &Patch) -> bool {
+        match (self, other) {
+            (Patch::DagPaused { dag_id: a, .. }, Patch::DagPaused { dag_id: b, .. }) => a == b,
+            (
+                Patch::DagRunState {
+                    dag_id: a_dag,
+                    dag_run_id: a_run,
+                    ..
+                },
+                Patch::DagRunState {
+                    dag_id: b_dag,
+                    dag_run_id: b_run,
+                    ..
+                },
+            ) => a_dag == b_dag && a_run == b_run,
+            (
+                Patch::TaskInstanceState {
+                    dag_id: a_dag,
+                    dag_run_id: a_run,
+                    task_id: a_task,
+                    map_index: a_index,
+                    ..
+                },
+                Patch::TaskInstanceState {
+                    dag_id: b_dag,
+                    dag_run_id: b_run,
+                    task_id: b_task,
+                    map_index: b_index,
+                    ..
+                },
+            ) => a_dag == b_dag && a_run == b_run && a_task == b_task && a_index == b_index,
             _ => false,
         }
     }
@@ -308,13 +388,34 @@ impl EnvironmentStateContainer {
         let Some(env) = self.environments.get_mut(environment) else {
             return false;
         };
+        // A result older than the one already stored for the same request
+        // would bring back rows that have since changed.
+        if let Some(key) = fetched.key() {
+            let newest = env.newest_fetch.entry(key).or_default();
+            if ticket.started < *newest {
+                return false;
+            }
+            *newest = ticket.started;
+        }
         // A settled patch gives way to a fetch started after the server
-        // confirmed it, but only one that returns the rows it changes.
+        // confirmed it, but only one that returns the rows it changes. Older
+        // patches on the same rows give way with it: the server applied the
+        // newer change after them.
+        let retired: Vec<PendingPatch> = env
+            .pending
+            .iter()
+            .filter(|pending| {
+                pending.patch.is_covered_by(&fetched)
+                    && pending
+                        .settled_at
+                        .is_some_and(|settled| ticket.started > settled)
+            })
+            .cloned()
+            .collect();
         env.pending.retain(|pending| {
-            !pending.patch.is_covered_by(&fetched)
-                || pending
-                    .settled_at
-                    .is_none_or(|settled| ticket.started <= settled)
+            !retired.iter().any(|newer| {
+                pending.id.0 <= newer.id.0 && pending.patch.changes_same_row(&newer.patch)
+            })
         });
         // Store the fetched rows in display order; `rebuild_views` derives
         // what panels show from them.
@@ -896,5 +997,80 @@ mod tests {
 
         // The last mark the server accepted was Failed.
         assert_eq!(monday_state(&cache), DagRunState::Failed);
+    }
+
+    #[test]
+    fn an_older_mark_gives_way_once_a_newer_one_is_confirmed() {
+        let mut cache = cache();
+        let first = cache.begin_fetch("prod");
+        fetch_runs(
+            &mut cache,
+            &first,
+            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
+        );
+        let mark_success = Patch::DagRunState {
+            dag_id: "a".into(),
+            dag_run_id: "monday".into(),
+            state: DagRunState::Success,
+        };
+        let _failed = cache.patch("prod", mark_monday_failed());
+        let success = cache.patch("prod", mark_success);
+
+        cache.settle("prod", success, true);
+        let after_settling = cache.begin_fetch("prod");
+        let mut succeeded = run("monday", datetime!(2026-10-05 00:00 UTC));
+        succeeded.state = DagRunState::Success;
+        fetch_runs(&mut cache, &after_settling, vec![succeeded]);
+
+        assert_eq!(monday_state(&cache), DagRunState::Success);
+    }
+
+    #[test]
+    fn a_fetch_that_started_earlier_does_not_overwrite_a_newer_one() {
+        let mut cache = cache();
+        let older = cache.begin_fetch("prod");
+        let newer = cache.begin_fetch("prod");
+
+        fetch_runs(
+            &mut cache,
+            &newer,
+            vec![
+                run("monday", datetime!(2026-10-05 00:00 UTC)),
+                run("tuesday", datetime!(2026-10-06 00:00 UTC)),
+            ],
+        );
+        fetch_runs(
+            &mut cache,
+            &older,
+            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
+        );
+
+        assert_eq!(run_ids(&cache), ["tuesday", "monday"]);
+    }
+
+    #[test]
+    fn an_older_fetch_of_other_rows_is_still_stored() {
+        let mut cache = cache();
+        let older = cache.begin_fetch("prod");
+        let newer = cache.begin_fetch("prod");
+
+        fetch_runs(
+            &mut cache,
+            &newer,
+            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
+        );
+        cache.apply(
+            &older,
+            Fetched::DagRuns {
+                dag_id: "b".into(),
+                dag_runs: vec![DagRun {
+                    dag_id: "b".into(),
+                    dag_run_id: "run_b".into(),
+                    ..Default::default()
+                }],
+            },
+        );
+
+        assert_eq!(cache.dag_runs(&"b".into()).len(), 1);
     }
 }
