@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.17.1...flowrs-tui-v0.17.2) - 2026-12-12
+
+### Other
+
+- Keep marks, refreshes and visual selections from going stale ([#777](https://github.com/jvanbuel/flowrs/pull/777))
+- Serve panels shared, patched rows from the environment cache ([#738](https://github.com/jvanbuel/flowrs/pull/738))
+- Give navigation a module of its own ([#737](https://github.com/jvanbuel/flowrs/pull/737))
+- *(deps)* require ansi-to-tui 9.0.0 in Cargo.toml
+- Let an open popup on the DAG runs panel take keys before the filter
+- *(deps)* bump ansi-to-tui from 8.0.1 to 9.0.0 ([#773](https://github.com/jvanbuel/flowrs/pull/773))
+- *(deps)* bump http from 1.5.0 to 1.6.0
+
 ## [0.17.1](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.17.0...flowrs-tui-v0.17.1) - 2026-11-30
 
 ### Other
