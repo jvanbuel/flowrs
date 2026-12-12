@@ -4,11 +4,12 @@ use std::sync::{Arc, Mutex};
 use futures::stream::{self, StreamExt};
 use log::debug;
 
+use super::report;
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::model::common::{DagId, DagRunId, GanttData, TaskId, TaskInstanceState};
 use crate::app::model::taskinstances::popup::mark::MarkState;
 use crate::app::state::environment_state::{FetchTicket, Fetched, Patch};
-use crate::app::state::App;
+use crate::app::state::{App, Outcome};
 
 /// Cap on concurrent try-history requests, so a wide mapped task with many
 /// retries does not send hundreds of requests at once on every refresh.
@@ -34,8 +35,11 @@ pub async fn handle_update_task_instances(
         Ok(list) => list.task_instances,
         Err(e) => {
             log::error!("Error getting task instances: {e:?}");
-            let mut app = app.lock().unwrap();
-            app.task_instances.popup.show_error(vec![e.to_string()]);
+            report(
+                app,
+                ticket.environment(),
+                Outcome::Failed(vec![e.to_string()]),
+            );
             return;
         }
     };
@@ -77,22 +81,25 @@ pub async fn handle_update_task_instances(
 
     // 4. Store everything atomically under a single lock
     let mut app = app.lock().unwrap();
-    app.apply_fetched(
-        ticket,
-        Fetched::TaskInstances {
+    app.receive(
+        ticket.environment(),
+        Outcome::Fetched(
+            ticket.clone(),
+            Fetched::TaskInstances {
+                dag_id: dag_id.clone(),
+                dag_run_id: dag_run_id.clone(),
+                task_instances,
+            },
+        ),
+    );
+    app.receive(
+        ticket.environment(),
+        Outcome::Gantt {
             dag_id: dag_id.clone(),
             dag_run_id: dag_run_id.clone(),
-            task_instances,
+            gantt,
         },
     );
-    // The gantt chart is not cached, so only show it for the run on screen.
-    let path = app.navigation.path();
-    if app.environment_state.active_environment.as_deref() == Some(ticket.environment())
-        && path.dag_id() == Some(dag_id)
-        && path.dag_run_id() == Some(dag_run_id)
-    {
-        app.task_instances.gantt_data = gantt;
-    }
 }
 
 /// Handle clearing a task instance (resets it to be re-run).
@@ -103,15 +110,15 @@ pub async fn handle_clear_task_instance(
     dag_run_id: &DagRunId,
     task_id: &TaskId,
     map_index: i64,
+    env_name: &str,
 ) {
     debug!("Clearing task_instance: {task_id}[{map_index}]");
-    let task_instance = client
+    let result = client
         .clear_task_instance(dag_id, dag_run_id, task_id, map_index)
         .await;
-    if let Err(e) = task_instance {
+    if let Err(e) = result {
         debug!("Error clearing task_instance: {e}");
-        let mut app = app.lock().unwrap();
-        app.task_instances.popup.show_error(vec![e.to_string()]);
+        report(app, env_name, Outcome::Failed(vec![e.to_string()]));
     }
 }
 
@@ -143,10 +150,16 @@ pub async fn handle_mark_task_instance(
     let result = client
         .mark_task_instance(dag_id, dag_run_id, task_id, map_index, &status.to_string())
         .await;
-    let mut app = app.lock().unwrap();
-    app.settle(env_name, id, result.is_ok());
+    report(
+        app,
+        env_name,
+        Outcome::Settled {
+            patch: id,
+            accepted: result.is_ok(),
+        },
+    );
     if let Err(e) = result {
         debug!("Error marking task_instance: {e}");
-        app.task_instances.popup.show_error(vec![e.to_string()]);
+        report(app, env_name, Outcome::Failed(vec![e.to_string()]));
     }
 }

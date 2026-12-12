@@ -3,11 +3,11 @@ use std::sync::{Arc, Mutex};
 use futures::future::join_all;
 use log::debug;
 
+use super::report;
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::model::common::{DagId, DagRunId, TaskId};
-use crate::app::model::popup::error::ErrorPopup;
 use crate::app::state::environment_state::{FetchTicket, Fetched};
-use crate::app::state::App;
+use crate::app::state::{App, Outcome};
 
 /// Handle fetching task logs for all attempts of a task instance.
 ///
@@ -49,22 +49,24 @@ pub async fn handle_update_task_logs(
         }
     }
 
-    let mut app = app.lock().unwrap();
-
     if !errors.is_empty() {
-        app.logs.error_popup = Some(ErrorPopup::from_strings(errors));
+        report(app, ticket.environment(), Outcome::Failed(errors));
     }
 
     if !collected_logs.is_empty() {
-        app.apply_fetched(
-            ticket,
-            Fetched::TaskLogs {
-                dag_id: dag_id.clone(),
-                dag_run_id: dag_run_id.clone(),
-                task_id: task_id.clone(),
-                map_index,
-                logs: collected_logs,
-            },
+        report(
+            app,
+            ticket.environment(),
+            Outcome::Fetched(
+                ticket.clone(),
+                Fetched::TaskLogs {
+                    dag_id: dag_id.clone(),
+                    dag_run_id: dag_run_id.clone(),
+                    task_id: task_id.clone(),
+                    map_index,
+                    logs: collected_logs,
+                },
+            ),
         );
     }
 }

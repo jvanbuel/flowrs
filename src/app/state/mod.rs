@@ -1,7 +1,10 @@
 mod breadcrumb;
+mod outcome;
 mod sync;
 
 pub mod environment_state;
+
+pub use outcome::Outcome;
 
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::DagRunModel;
@@ -227,7 +230,7 @@ const fn patch_level(patch: &Patch) -> Level {
 mod tests {
     use flowrs_config::FlowrsConfig;
 
-    use super::App;
+    use super::{App, Outcome};
     use crate::airflow::graph::TaskGraph;
     use crate::airflow::model::common::{Dag, DagRun, DagRunState};
     use crate::app::model::Popup;
@@ -441,5 +444,117 @@ mod tests {
 
         let shown = app.dagruns.table.current().map(|run| run.state.clone());
         assert_eq!(shown, Some(DagRunState::Failed));
+    }
+
+    /// The error popup on the panel the user is on, if one is open.
+    fn shown_error(app: &App) -> Option<Vec<String>> {
+        fn popup_errors<T>(popup: &Popup<T>) -> Option<Vec<String>> {
+            match popup {
+                Popup::Error(error) => Some(error.errors.clone()),
+                _ => None,
+            }
+        }
+        match app.navigation.level() {
+            Level::Environments => popup_errors(&app.configs.popup),
+            Level::Dags => popup_errors(&app.dags.popup),
+            Level::DagRuns => popup_errors(&app.dagruns.popup),
+            Level::TaskInstances => popup_errors(&app.task_instances.popup),
+            Level::Logs => app.logs.error_popup.as_ref().map(|e| e.errors.clone()),
+        }
+    }
+
+    #[test]
+    fn a_failure_shows_on_the_panel_the_user_is_on() {
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+
+        app.receive("prod", Outcome::Failed(vec!["mark failed".into()]));
+
+        assert_eq!(app.navigation.level(), Level::DagRuns);
+        assert_eq!(shown_error(&app), Some(vec!["mark failed".to_string()]));
+    }
+
+    #[test]
+    fn a_failure_in_an_environment_the_user_left_is_not_shown() {
+        let mut app = app_on_dag_list();
+
+        app.receive("dev", Outcome::Failed(vec!["dev is down".into()]));
+
+        assert_eq!(shown_error(&app), None);
+    }
+
+    #[test]
+    fn dag_code_shows_only_while_its_environment_is_on_screen() {
+        let mut app = app_on_dag_list();
+
+        app.receive("dev", Outcome::DagCode("from dev".into()));
+        assert!(app.dags.dag_code.is_none());
+
+        app.receive("prod", Outcome::DagCode("from prod".into()));
+        assert!(app.dags.dag_code.is_some());
+    }
+
+    #[test]
+    fn the_trigger_form_opens_on_the_panel_the_user_is_on() {
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        app.receive(
+            "prod",
+            Outcome::DagParams {
+                dag_id: "a".into(),
+                params: Some(serde_json::json!({})),
+            },
+        );
+
+        app.receive("prod", Outcome::TriggerForm { dag_id: "a".into() });
+
+        assert!(matches!(app.dagruns.popup, Popup::Custom(_)));
+        assert!(matches!(app.dags.popup, Popup::None));
+    }
+
+    #[test]
+    fn params_of_an_environment_the_user_left_are_still_cached() {
+        let mut app = app_on_dag_list();
+        let dev = app.configs.table.all()[1].clone();
+        app.environment_state.activate(&dev).unwrap();
+        app.environment_state.active_environment = Some("prod".into());
+
+        app.receive(
+            "dev",
+            Outcome::DagParams {
+                dag_id: "a".into(),
+                params: Some(serde_json::json!({ "day": "monday" })),
+            },
+        );
+
+        let dev_params = &app.environment_state.environments["dev"].dag_params;
+        assert!(dev_params.contains_key(&crate::airflow::model::common::DagId::from("a")));
+    }
+
+    #[test]
+    fn a_gantt_chart_shows_only_for_the_run_on_screen() {
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        app.go_forward();
+        assert_eq!(app.navigation.level(), Level::TaskInstances);
+        let gantt_for = |dag_run_id: &str| Outcome::Gantt {
+            dag_id: "a".into(),
+            dag_run_id: dag_run_id.into(),
+            gantt: crate::airflow::model::common::GanttData::from_task_instances(&[
+                crate::airflow::model::common::TaskInstance {
+                    task_id: "extract".into(),
+                    ..Default::default()
+                },
+            ]),
+        };
+
+        app.receive("prod", gantt_for("another_run"));
+        assert!(app.task_instances.gantt_data.task_tries.is_empty());
+
+        app.receive("prod", gantt_for("run_a"));
+        assert!(!app.task_instances.gantt_data.task_tries.is_empty());
     }
 }

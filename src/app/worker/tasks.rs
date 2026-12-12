@@ -2,13 +2,13 @@ use std::sync::{Arc, Mutex};
 
 use log::debug;
 
+use super::report;
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::graph::TaskGraph;
 use crate::airflow::model::common::DagId;
-use crate::app::model::dagruns::popup::DagRunPopUp;
 use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
 use crate::app::state::environment_state::{FetchTicket, Fetched};
-use crate::app::state::App;
+use crate::app::state::{App, Outcome};
 
 /// Handle fetching task definitions and building the task graph
 pub async fn handle_update_tasks(
@@ -23,12 +23,16 @@ pub async fn handle_update_tasks(
         Ok(task_list) => {
             let graph = TaskGraph::from_tasks(&task_list.tasks);
             debug!("Built task graph with {} tasks", task_list.tasks.len());
-            app.lock().unwrap().apply_fetched(
-                ticket,
-                Fetched::TaskGraph {
-                    dag_id: dag_id.clone(),
-                    graph,
-                },
+            report(
+                app,
+                ticket.environment(),
+                Outcome::Fetched(
+                    ticket.clone(),
+                    Fetched::TaskGraph {
+                        dag_id: dag_id.clone(),
+                        graph,
+                    },
+                ),
             );
         }
         Err(e) => {
@@ -48,6 +52,7 @@ pub async fn handle_show_dag_graph(
     client: &Arc<FlowrsClient>,
     dag_id: &str,
     dag_run_id: &str,
+    env_name: &str,
 ) {
     debug!("Fetching tasks and instances for DAG graph: {dag_id}/{dag_run_id}");
 
@@ -63,15 +68,15 @@ pub async fn handle_show_dag_graph(
                 return;
             }
             let popup = DagGraphPopup::new(&graph, &instance_list.task_instances);
-            let mut app = app.lock().unwrap();
-            app.dagruns.popup.show_custom(DagRunPopUp::Graph(popup));
+            report(app, env_name, Outcome::DagGraph(popup));
         }
         (Err(e), _) | (_, Err(e)) => {
             log::warn!("Failed to fetch data for DAG graph: {e}");
-            let mut app = app.lock().unwrap();
-            app.dagruns
-                .popup
-                .show_error(vec![format!("Failed to load DAG graph: {e}")]);
+            report(
+                app,
+                env_name,
+                Outcome::Failed(vec![format!("Failed to load DAG graph: {e}")]),
+            );
         }
     }
 }
