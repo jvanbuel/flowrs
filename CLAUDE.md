@@ -127,6 +127,7 @@ Each panel has:
 - Each step returns a `Move`: the shallowest level whose content changed (every panel at or below it gets `reset_view()`) plus the refresh messages for the new level
 - Selecting the item the user came back from keeps the deeper path; selecting a different item drops it
 - Environment switches happen here too: `App::go_forward()` activates the environment (creating its client) before navigating
+- `:` opens the command palette (`App::palette`, `src/app/state/palette.rs`, widget in `src/app/model/popup/palette.rs`) when the active panel lets the key fall through. While open it takes every key. Its targets (`Target`: a level the path reaches, an environment, a cached DAG of the active environment) move through `Navigation::go_to()` and `Navigation::select()`; the list jumped over gets its cursor on the target with `FilterableTable::select_key()`. `App::apply_fetched()` refreshes the targets of an open palette
 
 ### Client Architecture
 - `flowrs-airflow` provides `AirflowClient`, which speaks both API versions and returns the response types in `client/model.rs`; paged lists are read to `total_entries`, since a server may cap pages below the size asked for
@@ -186,4 +187,5 @@ All features are enabled by default. Each returns `Vec<AirflowConfig>` with pre-
 - `Ctrl+C` or `Ctrl+D`: Exit
 - `Enter` / `Right` / `l`: Move to next panel
 - `Esc` / `Left` / `h`: Move to previous panel
+- `:`: Open the command palette (jump to an environment, a level or a DAG by name)
 - Panel-specific keys defined in popup command modules

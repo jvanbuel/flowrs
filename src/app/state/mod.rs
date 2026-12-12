@@ -1,5 +1,6 @@
 mod breadcrumb;
 mod outcome;
+mod palette;
 mod sync;
 
 pub mod environment_state;
@@ -10,6 +11,7 @@ use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::DagRunModel;
 use crate::app::model::dags::DagModel;
 use crate::app::model::popup::error::ErrorPopup;
+use crate::app::model::popup::palette::Palette;
 use crate::app::model::popup::warning::WarningPopup;
 use crate::app::model::Model;
 use crate::app::navigation::{Level, Move, Navigation, Selection};
@@ -41,6 +43,8 @@ pub struct App {
     pub warning_popup: Option<WarningPopup>,
     /// Whether the terminal window has focus (used to pause refreshes when unfocused)
     pub focused: bool,
+    /// The command palette, while it is open. It then takes every key.
+    pub palette: Option<Palette>,
 }
 
 impl App {
@@ -84,6 +88,7 @@ impl App {
             throbber_state: ThrobberState::default(),
             warning_popup,
             focused: true,
+            palette: None,
         }
     }
 
@@ -102,16 +107,28 @@ impl App {
             return (Some(FlowrsEvent::Tick), self.navigation.poll_messages());
         }
 
+        if let (Some(_), FlowrsEvent::Key(key)) = (&self.palette, event) {
+            return (None, self.palette_key(key));
+        }
+
         // Taking `&mut self` lets the panel field and `navigation` be borrowed
         // as disjoint fields, so the path does not need to be cloned per event.
         let path = self.navigation.path();
-        match self.navigation.level() {
+        let (fall_through, messages) = match self.navigation.level() {
             Level::Environments => self.configs.update(event, path),
             Level::Dags => self.dags.update(event, path),
             Level::DagRuns => self.dagruns.update(event, path),
             Level::TaskInstances => self.task_instances.update(event, path),
             Level::Logs => self.logs.update(event, path),
+        };
+        // A popup, filter or search that has focus consumes `:`, so it only
+        // falls through when nothing is being typed.
+        if matches!(&fall_through, Some(FlowrsEvent::Key(key)) if key.code == crossterm::event::KeyCode::Char(':'))
+        {
+            self.open_palette();
+            return (None, messages);
         }
+        (fall_through, messages)
     }
 
     /// Show an error popup on whichever panel is currently active.
@@ -168,6 +185,7 @@ impl App {
         };
         if self.environment_state.apply(ticket, fetched) {
             self.sync_panel(level);
+            self.refresh_palette();
         }
     }
 
@@ -288,7 +306,7 @@ mod tests {
         cookie = "session=abc123"
     "#;
 
-    fn dag(dag_id: &str) -> Dag {
+    pub(super) fn dag(dag_id: &str) -> Dag {
         Dag {
             dag_id: dag_id.into(),
             ..Default::default()
@@ -305,7 +323,7 @@ mod tests {
 
     /// An app on the DAG list of `prod`, whose cache holds DAGs `a` and `b`,
     /// each with one run.
-    fn app_on_dag_list() -> App {
+    pub(super) fn app_on_dag_list() -> App {
         let mut app = App::new(FlowrsConfig::parse_toml(CONFIG).unwrap());
         let prod = app.configs.table.all()[0].clone();
         app.environment_state.activate(&prod).unwrap();
@@ -316,7 +334,7 @@ mod tests {
     }
 
     /// Deliver a fetch result for `prod`, as the worker does.
-    fn fetch(app: &mut App, fetched: Fetched) {
+    pub(super) fn fetch(app: &mut App, fetched: Fetched) {
         let ticket = app.environment_state.begin_fetch("prod");
         app.apply_fetched(&ticket, fetched);
     }
@@ -331,7 +349,7 @@ mod tests {
         );
     }
 
-    fn put_cursor_on(app: &mut App, row: usize) {
+    pub(super) fn put_cursor_on(app: &mut App, row: usize) {
         let table_state = match app.navigation.level() {
             Level::Environments => app.configs.table.state_mut(),
             Level::Dags => app.dags.table.state_mut(),
@@ -507,7 +525,7 @@ mod tests {
     }
 
     /// The error popup on the panel the user is on, if one is open.
-    fn shown_error(app: &App) -> Option<Vec<String>> {
+    pub(super) fn shown_error(app: &App) -> Option<Vec<String>> {
         fn popup_errors<T>(popup: &Popup<T>) -> Option<Vec<String>> {
             match popup {
                 Popup::Error(error) => Some(error.errors.clone()),

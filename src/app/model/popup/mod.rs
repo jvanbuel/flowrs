@@ -1,5 +1,6 @@
 pub mod commands_help;
 pub mod error;
+pub mod palette;
 pub mod warning;
 
 use crossterm::event::KeyCode;

@@ -124,6 +124,17 @@ impl Path {
         }
     }
 
+    /// Whether the path holds every selection `level` needs to be shown.
+    pub fn reaches(&self, level: Level) -> bool {
+        match level {
+            Level::Environments => true,
+            Level::Dags => self.environment().is_some(),
+            Level::DagRuns => self.dag_id().is_some(),
+            Level::TaskInstances => self.dag_run_id().is_some(),
+            Level::Logs => self.task_id().is_some(),
+        }
+    }
+
     /// What is selected from the list shown at `level`, if anything.
     fn selection_at(&self, level: Level) -> Option<Selection> {
         match level {
@@ -260,6 +271,20 @@ impl Navigation {
         self.level = self.level.deeper();
         Move {
             changed_at: changed.then_some(self.level),
+            messages: self.refresh_messages().unwrap_or_default(),
+        }
+    }
+
+    /// Show `level` without changing the path, as going back or reselecting
+    /// the same items would. Ignored if the path does not reach `level`.
+    pub fn go_to(&mut self, level: Level) -> Move {
+        if !self.path.reaches(level) {
+            debug!("Ignoring a jump to {level:?}: the path does not reach it");
+            return Move::default();
+        }
+        self.level = level;
+        Move {
+            changed_at: None,
             messages: self.refresh_messages().unwrap_or_default(),
         }
     }
@@ -425,6 +450,52 @@ mod tests {
             nav.select(&task("extract", 2)).changed_at,
             Some(Level::Logs)
         );
+    }
+
+    #[test]
+    fn a_level_can_be_jumped_to_only_if_the_path_reaches_it() {
+        let mut nav = in_dag_run();
+        let path = nav.path().clone();
+
+        let step = nav.go_to(Level::Environments);
+        assert_eq!(nav.level(), Level::Environments);
+        assert!(step.messages.is_empty());
+
+        let step = nav.go_to(Level::TaskInstances);
+        assert_eq!(nav.level(), Level::TaskInstances);
+        assert_eq!(step.changed_at, None);
+        assert_eq!(
+            messages(&step),
+            ["UpdateTasks:dag_a", "UpdateTaskInstances:dag_a:run_1"]
+        );
+
+        // No task instance is selected, so there are no logs to show.
+        let step = nav.go_to(Level::Logs);
+        assert_eq!(nav.level(), Level::TaskInstances);
+        assert!(step.messages.is_empty());
+        assert_eq!(nav.path(), &path);
+    }
+
+    #[test]
+    fn a_path_reaches_one_level_past_its_last_selection() {
+        let reached = |path: &Path| {
+            [
+                Level::Environments,
+                Level::Dags,
+                Level::DagRuns,
+                Level::TaskInstances,
+                Level::Logs,
+            ]
+            .into_iter()
+            .filter(|level| path.reaches(*level))
+            .count()
+        };
+        assert_eq!(reached(&Path::None), 1);
+        assert_eq!(reached(Navigation::new(Some("prod".into())).path()), 2);
+        let mut nav = in_dag_run();
+        assert_eq!(reached(nav.path()), 4);
+        nav.select(&task("extract", 1));
+        assert_eq!(reached(nav.path()), 5);
     }
 
     #[test]

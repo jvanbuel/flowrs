@@ -61,6 +61,11 @@ impl DefaultCommands {
                 description: "Move to the next tab",
             },
             Command {
+                name: "Go to",
+                key_binding: ":",
+                description: "Jump to an environment, a level or a DAG by name",
+            },
+            Command {
                 name: "Help",
                 key_binding: "?",
                 description: "Show help",

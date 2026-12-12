@@ -129,6 +129,12 @@ pub fn draw_ui(f: &mut Frame, app: &Arc<Mutex<App>>) {
         }
     }
 
+    // The command palette goes over whichever panel is shown.
+    if let Some(palette) = &app.palette {
+        let cursor = palette.render(panel_area, f.buffer_mut());
+        f.set_cursor_position(cursor);
+    }
+
     // Render global warning popup on top of all panels
     if let Some(warning_popup) = &app.warning_popup {
         warning_popup.render(panel_area, f.buffer_mut());

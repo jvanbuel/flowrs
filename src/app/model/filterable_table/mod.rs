@@ -134,6 +134,23 @@ impl<T: Filterable> FilterableTable<T> {
         self.select_first_row = true;
     }
 
+    /// Put the cursor on the row with this [`Filterable::row_key`], ending
+    /// any visual selection. A filter that hides the row is cleared. Nothing
+    /// happens if the table has no such row.
+    pub fn select_key(&mut self, key: &str) {
+        if !self.all.iter().any(|item| item.row_key() == key) {
+            return;
+        }
+        let position = |table: &Self| table.items().position(|item| item.row_key() == key);
+        if position(self).is_none() {
+            self.filter.clear();
+            self.apply_filter();
+        }
+        self.view.state.select(position(self));
+        self.visual_anchor = None;
+        self.select_first_row = false;
+    }
+
     // ── The filtered view ───────────────────────────────────
 
     /// Iterate the filtered items in display order.
