@@ -1,6 +1,7 @@
 use crate::auth::{AirflowAuth, MwaaAuth, MwaaTokenType};
 use crate::client::auth::AuthProvider;
 use crate::config::{AirflowConfig, AirflowVersion, ManagedService};
+use crate::managed_services::expand::Discovery;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use aws_config::BehaviorVersion;
@@ -204,57 +205,67 @@ struct LoginForm<'a> {
 }
 
 /// Lists all MWAA environments and returns them as `AirflowConfig` instances
-pub async fn get_mwaa_environment_servers() -> Result<Vec<AirflowConfig>> {
-    let client = MwaaClient::new().await?;
-    let env_names = client.list_environments().await?;
+/// Discover the MWAA environments the AWS credentials can see. An
+/// environment that cannot be set up is reported and the others are kept.
+pub async fn get_mwaa_environment_servers() -> Discovery {
+    let client = match MwaaClient::new().await {
+        Ok(client) => client,
+        Err(e) => return Discovery::failed("MWAA", &e),
+    };
+    let env_names = match client.list_environments().await {
+        Ok(names) => names,
+        Err(e) => return Discovery::failed("MWAA", &e),
+    };
 
-    let mut servers = Vec::new();
-
+    let mut discovery = Discovery::default();
     for env_name in env_names {
-        let env = client.get_environment(&env_name).await?;
+        match environment_server(&client, &env_name).await {
+            Ok(server) => discovery.servers.push(server),
+            Err(e) => discovery.fail("MWAA", &e.context(format!("environment '{env_name}'"))),
+        }
+    }
 
-        // Determine Airflow version from the version string
-        let version = if env.airflow_version.starts_with("2.") {
-            AirflowVersion::V2
-        } else if env.airflow_version.starts_with("3.") {
-            AirflowVersion::V3
-        } else {
-            anyhow::bail!(
-                "Unsupported Airflow version '{}' for environment '{}'",
-                env.airflow_version,
-                env_name
-            );
-        };
+    info!("Found {} MWAA environment(s)", discovery.servers.len());
+    discovery
+}
 
-        // Create web token and authenticate for this environment
-        let web_token = client.create_web_login_token(&env_name).await?;
-        let auth_token = client.get_auth_token(&web_token, &version).await?;
+/// Look up one MWAA environment and log in to its webserver.
+async fn environment_server(client: &MwaaClient, env_name: &str) -> Result<AirflowConfig> {
+    let env = client.get_environment(env_name).await?;
 
-        // Ensure the endpoint has a proper scheme (MWAA webserver URLs may not include https://)
-        let endpoint = if env.webserver_url.starts_with("http://")
-            || env.webserver_url.starts_with("https://")
-        {
+    // Determine Airflow version from the version string
+    let version = if env.airflow_version.starts_with("2.") {
+        AirflowVersion::V2
+    } else if env.airflow_version.starts_with("3.") {
+        AirflowVersion::V3
+    } else {
+        anyhow::bail!("unsupported Airflow version '{}'", env.airflow_version);
+    };
+
+    // Create web token and authenticate for this environment
+    let web_token = client.create_web_login_token(env_name).await?;
+    let auth_token = client.get_auth_token(&web_token, &version).await?;
+
+    // Ensure the endpoint has a proper scheme (MWAA webserver URLs may not include https://)
+    let endpoint =
+        if env.webserver_url.starts_with("http://") || env.webserver_url.starts_with("https://") {
             env.webserver_url.clone()
         } else {
             format!("https://{}", env.webserver_url)
         };
 
-        servers.push(AirflowConfig {
-            name: env.name.clone(),
-            endpoint,
-            auth: AirflowAuth::Mwaa(MwaaAuth {
-                token: auth_token,
-                environment_name: env.name.clone(),
-            }),
-            managed: Some(ManagedService::Mwaa),
-            version,
-            timeout_secs: 30,
-            insecure: false,
-        });
-    }
-
-    info!("Found {} MWAA environment(s)", servers.len());
-    Ok(servers)
+    Ok(AirflowConfig {
+        name: env.name.clone(),
+        endpoint,
+        auth: AirflowAuth::Mwaa(MwaaAuth {
+            token: auth_token,
+            environment_name: env.name.clone(),
+        }),
+        managed: Some(ManagedService::Mwaa),
+        version,
+        timeout_secs: 30,
+        insecure: false,
+    })
 }
 
 #[cfg(test)]

@@ -22,7 +22,7 @@ impl AirflowVersion {
     }
 }
 
-#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq, ValueEnum, EnumIter)]
+#[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq, ValueEnum, EnumIter)]
 pub enum ManagedService {
     Conveyor,
     Mwaa,

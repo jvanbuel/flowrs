@@ -23,8 +23,9 @@ use flowrs_airflow::managed_services::mwaa::{get_mwaa_environment_servers, MwaaC
 #[tokio::test]
 #[ignore = "Requires conveyor CLI to be installed and authenticated"]
 async fn test_conveyor_list_environments() {
-    let environments =
-        get_conveyor_environment_servers().expect("Failed to list Conveyor environments");
+    let discovery = get_conveyor_environment_servers();
+    assert!(discovery.errors.is_empty(), "{:?}", discovery.errors);
+    let environments = discovery.servers;
 
     println!("Found {} Conveyor environments", environments.len());
     for env in &environments {
@@ -62,19 +63,14 @@ async fn test_mwaa_list_environments() {
         return;
     }
 
-    let result = get_mwaa_environment_servers().await;
+    let discovery = get_mwaa_environment_servers().await;
 
-    match result {
-        Ok(environments) => {
-            println!("Found {} MWAA environments", environments.len());
-            for env in &environments {
-                println!("  - {} ({})", env.name, env.endpoint);
-            }
-        }
-        Err(e) => {
-            // This may fail if no MWAA environments exist, which is acceptable
-            println!("MWAA list environments result: {e}");
-        }
+    println!("Found {} MWAA environments", discovery.servers.len());
+    for env in &discovery.servers {
+        println!("  - {} ({})", env.name, env.endpoint);
+    }
+    if !discovery.errors.is_empty() {
+        println!("Errors encountered: {:?}", discovery.errors);
     }
 }
 
@@ -110,7 +106,8 @@ async fn test_astronomer_list_environments() {
         return;
     }
 
-    let (environments, errors) = get_astronomer_environment_servers().await;
+    let discovery = get_astronomer_environment_servers().await;
+    let (environments, errors) = (discovery.servers, discovery.errors);
 
     println!("Found {} Astronomer deployments", environments.len());
     for env in &environments {

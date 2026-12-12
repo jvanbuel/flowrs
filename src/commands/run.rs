@@ -12,7 +12,9 @@ use crate::app::run_app;
 use crate::app::state::App;
 use crate::CONFIG_PATHS;
 use anyhow::Result;
-use flowrs_airflow::managed_services::expand::{expand_managed_services, ManagedServiceConfig};
+use flowrs_airflow::managed_services::expand::{
+    expand_managed_services, Discovery, ManagedServiceConfig,
+};
 use flowrs_config::FlowrsConfig;
 
 struct FileLogger {
@@ -71,7 +73,10 @@ impl RunCommand {
                 .unwrap_or_default(),
             gcc_projects: config.gcc.as_ref().and_then(|c| c.projects.clone()),
         };
-        let (new_servers, errors) = expand_managed_services(ms_config).await?;
+        let Discovery {
+            servers: new_servers,
+            errors,
+        } = expand_managed_services(ms_config).await;
         config.extend_servers(new_servers);
 
         // Generate warnings for legacy config conflict (only when no explicit --file)
