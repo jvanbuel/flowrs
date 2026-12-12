@@ -2,7 +2,7 @@
 name = "flowrs-airflow"
 version = "0.14.0"
 edition = "2021"
-rust-version = "1.87.0"
+rust-version = "1.94.1"
 description = "Airflow API client library"
 license = "MIT"
 repository = "https://github.com/jvanbuel/flowrs"
