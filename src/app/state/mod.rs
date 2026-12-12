@@ -158,7 +158,7 @@ impl App {
     pub fn patch(&mut self, environment: &str, patch: Patch) -> PatchId {
         let level = patch_level(&patch);
         let id = self.environment_state.patch(environment, patch);
-        if self.environment_state.active_environment.as_deref() == Some(environment) {
+        if self.is_showing(environment) {
             self.sync_panel(level);
         }
         id
@@ -168,9 +168,15 @@ impl App {
     /// undone on screen.
     pub fn settle(&mut self, environment: &str, id: PatchId, succeeded: bool) {
         self.environment_state.settle(environment, id, succeeded);
-        if self.environment_state.active_environment.as_deref() == Some(environment) {
+        if self.is_showing(environment) {
             self.sync_panel(self.navigation.level());
         }
+    }
+
+    /// Whether `environment` is the one on screen. A worker result for any
+    /// other environment must not reach the panels or popups.
+    pub fn is_showing(&self, environment: &str) -> bool {
+        self.environment_state.active_environment.as_deref() == Some(environment)
     }
 
     /// Make the environment the active one, creating its client if needed.
@@ -350,6 +356,18 @@ mod tests {
         app.go_forward();
 
         assert_eq!(app.dagruns.table.selected_position(), Some(0));
+    }
+
+    #[test]
+    fn results_for_an_environment_the_user_left_are_not_shown() {
+        let mut app = app_on_dag_list();
+        assert!(app.is_showing("prod"));
+        app.go_back();
+        put_cursor_on(&mut app, 1);
+        app.go_forward();
+
+        assert!(!app.is_showing("prod"));
+        assert!(app.is_showing("dev"));
     }
 
     #[test]
