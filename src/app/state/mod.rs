@@ -68,12 +68,12 @@ impl App {
 
         let poll_tick_multiplier = config.poll_tick_multiplier();
 
-        Self {
+        let mut app = Self {
             config,
             environment_state: EnvironmentStateContainer::new(),
             navigation: Navigation::new(active_server),
             dags: DagModel::default(),
-            configs: ConfigModel::new_with_errors(&servers, errors),
+            configs: ConfigModel::new(&servers),
             dagruns: DagRunModel::default(),
             task_instances: TaskInstanceModel::default(),
             logs: LogModel::default(),
@@ -84,7 +84,13 @@ impl App {
             throbber_state: ThrobberState::default(),
             warning_popup,
             focused: true,
+        };
+        // Startup errors (such as a managed service that could not be
+        // discovered) show on whichever panel the app opens on.
+        if !errors.is_empty() {
+            app.show_error(errors);
         }
+        app
     }
 
     /// Route an event to the currently active panel's `update`. Every
@@ -431,6 +437,20 @@ mod tests {
         let polled = next_poll(&mut app);
         assert_eq!(polled.len(), 1, "{polled:?}");
         assert!(polled[0].starts_with("UpdateTaskInstances"), "{polled:?}");
+    }
+
+    #[test]
+    fn startup_errors_show_on_the_panel_the_app_opens_on() {
+        let app = App::new_with_errors_and_warnings(
+            FlowrsConfig::parse_toml(CONFIG).unwrap(),
+            vec!["MWAA discovery failed: no credentials".into()],
+            vec![],
+        );
+        assert_eq!(app.navigation.level(), Level::Dags);
+        assert_eq!(
+            shown_error(&app),
+            Some(vec!["MWAA discovery failed: no credentials".to_string()])
+        );
     }
 
     #[test]

@@ -39,14 +39,6 @@ impl ConfigModel {
         }
     }
 
-    pub fn new_with_errors(configs: &[AirflowConfig], errors: Vec<String>) -> Self {
-        let mut model = Self::new(configs);
-        if !errors.is_empty() {
-            model.popup.show_error(errors);
-        }
-        model
-    }
-
     /// The environment under the cursor, as a navigation selection.
     pub fn selection(&self) -> Option<Selection> {
         self.table
