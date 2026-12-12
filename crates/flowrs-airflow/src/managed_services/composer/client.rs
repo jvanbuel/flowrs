@@ -193,31 +193,33 @@ impl ComposerClient {
         Ok(all_environments)
     }
 
-    /// Lists all Composer environments in a project across the specified regions
+    /// Lists all Composer environments in a project across the specified
+    /// regions, with an error for each region whose listing failed. A region
+    /// without the Composer API is not a failure: it has no environments.
     pub async fn list_environments(
         &self,
         project_id: &str,
         regions: &[impl AsRef<str>],
         access_token: &str,
-    ) -> Result<Vec<ComposerEnvironment>> {
+    ) -> (Vec<ComposerEnvironment>, Vec<anyhow::Error>) {
         let futures: Vec<_> = regions
             .iter()
-            .map(|region| {
+            .map(|region| async move {
                 self.list_environments_in_region(project_id, region.as_ref(), access_token)
+                    .await
+                    .with_context(|| format!("region '{}'", region.as_ref()))
             })
             .collect();
 
-        let results = join_all(futures).await;
-
         let mut all_environments = Vec::new();
-        for result in results {
+        let mut errors = Vec::new();
+        for result in join_all(futures).await {
             match result {
                 Ok(envs) => all_environments.extend(envs),
-                Err(e) => debug!("Error listing environments: {e}"),
+                Err(e) => errors.push(e),
             }
         }
-
-        Ok(all_environments)
+        (all_environments, errors)
     }
 }
 
@@ -270,22 +272,18 @@ pub async fn get_composer_environment_servers(
     let mut discovery = Discovery::default();
 
     for project in projects {
-        let environments = match client
+        let (environments, errors) = client
             .list_environments(&project.project_id, regions, &access_token)
-            .await
-        {
-            Ok(envs) => envs,
-            Err(e) => {
-                discovery.fail(
-                    SERVICE,
-                    &e.context(format!(
-                        "listing environments of project '{}'",
-                        project.project_id
-                    )),
-                );
-                continue;
-            }
-        };
+            .await;
+        for error in errors {
+            discovery.fail(
+                SERVICE,
+                &error.context(format!(
+                    "listing environments of project '{}'",
+                    project.project_id
+                )),
+            );
+        }
 
         for env in environments {
             // Only include running environments

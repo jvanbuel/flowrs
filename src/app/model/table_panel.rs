@@ -152,7 +152,8 @@ mod tests {
         press(&mut tasks, KeyCode::Char('/'));
         assert!(!tasks.table.filter().is_active(), "task instances");
 
-        let mut configs = ConfigModel::new_with_errors(&[], vec!["boom".into()]);
+        let mut configs = ConfigModel::new(&[]);
+        configs.popup.show_error(vec!["boom".into()]);
         press(&mut configs, KeyCode::Char('/'));
         assert!(!configs.table.filter().is_active(), "environments");
     }
