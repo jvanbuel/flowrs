@@ -2,15 +2,11 @@ use std::sync::{Arc, Mutex};
 
 use log::warn;
 
+use super::report;
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::model::common::{DagId, DagStatsResponse};
-use crate::app::model::dagruns::popup::trigger::TriggerDagRunPopUp;
-use crate::app::model::dagruns::popup::DagRunPopUp;
-use crate::app::model::dagruns::DagCodeView;
-use crate::app::model::dags::popup::DagPopUp;
-use crate::app::navigation::Level;
 use crate::app::state::environment_state::{FetchTicket, Fetched, Patch};
-use crate::app::state::App;
+use crate::app::state::{App, Outcome};
 
 /// Handle updating DAGs and their statistics from the Airflow server.
 /// On cold start (empty cache), fetches DAGs first then stats sequentially so
@@ -41,17 +37,19 @@ pub async fn handle_update_dags_and_stats(
         let dag_ids: Vec<DagId> = match client.list_dags().await {
             Ok(dag_list) => {
                 let ids = dag_list.dags.iter().map(|d| d.dag_id.clone()).collect();
-                app.lock()
-                    .unwrap()
-                    .apply_fetched(ticket, Fetched::Dags(dag_list.dags));
+                report(
+                    app,
+                    ticket.environment(),
+                    Outcome::Fetched(ticket.clone(), Fetched::Dags(dag_list.dags)),
+                );
                 ids
             }
             Err(e) => {
-                app.lock()
-                    .unwrap()
-                    .dags
-                    .popup
-                    .show_error(vec![e.to_string()]);
+                report(
+                    app,
+                    ticket.environment(),
+                    Outcome::Failed(vec![e.to_string()]),
+                );
                 return;
             }
         };
@@ -66,19 +64,11 @@ pub async fn handle_update_dags_and_stats(
             let refs: Vec<&str> = cached_dag_ids.iter().map(AsRef::as_ref).collect();
             client.get_dag_stats(refs).await
         });
-        match dag_list_result {
-            Ok(dag_list) => {
-                app.lock()
-                    .unwrap()
-                    .apply_fetched(ticket, Fetched::Dags(dag_list.dags));
-            }
-            Err(e) => app
-                .lock()
-                .unwrap()
-                .dags
-                .popup
-                .show_error(vec![e.to_string()]),
-        }
+        let outcome = match dag_list_result {
+            Ok(dag_list) => Outcome::Fetched(ticket.clone(), Fetched::Dags(dag_list.dags)),
+            Err(e) => Outcome::Failed(vec![e.to_string()]),
+        };
+        report(app, ticket.environment(), outcome);
         apply_dag_stats(app, ticket, dag_stats_result);
     }
 }
@@ -95,9 +85,11 @@ fn apply_dag_stats(
                 .into_iter()
                 .map(|dag| (DagId::from(dag.dag_id), dag.stats))
                 .collect();
-            app.lock()
-                .unwrap()
-                .apply_fetched(ticket, Fetched::DagStats(stats));
+            report(
+                app,
+                ticket.environment(),
+                Outcome::Fetched(ticket.clone(), Fetched::DagStats(stats)),
+            );
         }
         Err(e) => log::error!("Failed to fetch dag stats: {e}"),
     }
@@ -118,10 +110,16 @@ pub async fn handle_toggle_dag(
     };
     let id = app.lock().unwrap().patch(env_name, patch);
     let result = client.toggle_dag(dag_id, is_paused).await;
-    let mut app = app.lock().unwrap();
-    app.settle(env_name, id, result.is_ok());
+    report(
+        app,
+        env_name,
+        Outcome::Settled {
+            patch: id,
+            accepted: result.is_ok(),
+        },
+    );
     if let Err(e) = result {
-        app.dags.popup.show_error(vec![e.to_string()]);
+        report(app, env_name, Outcome::Failed(vec![e.to_string()]));
     }
 }
 
@@ -143,37 +141,14 @@ pub async fn handle_get_dag_code(
             .and_then(|env| env.dags.iter().find(|d| d.dag_id == *dag_id).cloned())
     };
 
-    if let Some(current_dag) = current_dag {
-        let dag_code = client.get_dag_code(&current_dag).await;
-        let mut app = app.lock().unwrap();
-        if !app.is_showing(env_name) {
-            return;
-        }
-        match dag_code {
-            Ok(dag_code) => {
-                let view = Some(DagCodeView::new(&dag_code));
-                match app.navigation.level() {
-                    Level::Dags => app.dags.dag_code = view,
-                    Level::DagRuns => app.dagruns.dag_code = view,
-                    _ => {}
-                }
-            }
-            Err(e) => match app.navigation.level() {
-                Level::DagRuns => app.dagruns.popup.show_error(vec![e.to_string()]),
-                _ => app.dags.popup.show_error(vec![e.to_string()]),
-            },
-        }
-    } else {
-        let mut app = app.lock().unwrap();
-        if !app.is_showing(env_name) {
-            return;
-        }
-        let error = vec!["DAG not found".to_string()];
-        match app.navigation.level() {
-            Level::DagRuns => app.dagruns.popup.show_error(error),
-            _ => app.dags.popup.show_error(error),
-        }
-    }
+    let outcome = match current_dag {
+        Some(dag) => match client.get_dag_code(&dag).await {
+            Ok(code) => Outcome::DagCode(code),
+            Err(e) => Outcome::Failed(vec![e.to_string()]),
+        },
+        None => Outcome::Failed(vec!["DAG not found".to_string()]),
+    };
+    report(app, env_name, outcome);
 }
 
 /// Fetch a fresh copy of a DAG's param schema, then open the trigger popup
@@ -187,34 +162,21 @@ pub async fn handle_get_dag_params(
     env_name: &str,
 ) {
     match client.get_dag_params(dag_id).await {
-        Ok(params) => {
-            let mut app = app.lock().unwrap();
-            if let Some(env) = app.environment_state.environments.get_mut(env_name) {
-                match params {
-                    Some(params) => env.update_dag_params(dag_id, params),
-                    // The DAG no longer has params: drop any stale schema.
-                    None => {
-                        env.dag_params.remove(dag_id);
-                    }
-                }
-            }
-        }
+        Ok(params) => report(
+            app,
+            env_name,
+            Outcome::DagParams {
+                dag_id: dag_id.clone(),
+                params,
+            },
+        ),
         Err(e) => warn!("Failed to fetch dag params for {dag_id}: {e}"),
     }
-
-    let mut app = app.lock().unwrap();
-    // A popup opened in another environment would send these params there.
-    if !app.is_showing(env_name) {
-        return;
-    }
-    let params = app
-        .environment_state
-        .environments
-        .get(env_name)
-        .and_then(|env| env.dag_params.get(dag_id).cloned());
-    let popup = TriggerDagRunPopUp::new(dag_id.clone(), params.as_deref());
-    match app.navigation.level() {
-        Level::DagRuns => app.dagruns.popup.show_custom(DagRunPopUp::Trigger(popup)),
-        _ => app.dags.popup.show_custom(DagPopUp::Trigger(popup)),
-    }
+    report(
+        app,
+        env_name,
+        Outcome::TriggerForm {
+            dag_id: dag_id.clone(),
+        },
+    );
 }
