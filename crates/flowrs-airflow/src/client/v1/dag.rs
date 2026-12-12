@@ -17,7 +17,7 @@ impl V1Client {
 
         loop {
             let request = self
-                .base_api(Method::GET, "dags")
+                .base_api(Method::GET, &["dags"])
                 .await?
                 .query(&[("limit", limit.to_string()), ("offset", offset.to_string())]);
             let response = self.execute(request).await?;
@@ -51,7 +51,7 @@ impl V1Client {
 
     pub async fn patch_dag_pause(&self, dag_id: &str, is_paused: bool) -> Result<()> {
         let request = self
-            .base_api(Method::PATCH, &format!("dags/{dag_id}"))
+            .base_api(Method::PATCH, &["dags", dag_id])
             .await?
             .query(&[("update_mask", "is_paused")])
             .json(&serde_json::json!({"is_paused": !is_paused}));
@@ -61,7 +61,7 @@ impl V1Client {
 
     pub async fn fetch_dag_code(&self, file_token: &str) -> Result<String> {
         let request = self
-            .base_api(Method::GET, &format!("dagSources/{file_token}"))
+            .base_api(Method::GET, &["dagSources", file_token])
             .await?;
         let response = self.execute(request).await?;
         let code = response.text().await?;
@@ -70,7 +70,7 @@ impl V1Client {
 
     pub async fn fetch_dag_params(&self, dag_id: &str) -> Result<Option<serde_json::Value>> {
         let request = self
-            .base_api(Method::GET, &format!("dags/{dag_id}/details"))
+            .base_api(Method::GET, &["dags", dag_id, "details"])
             .await?;
         let response = self.execute(request).await?;
         let body: serde_json::Value = read_json(response, "DAG details response").await?;

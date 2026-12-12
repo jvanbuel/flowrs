@@ -23,7 +23,7 @@ impl V1Client {
             let request = self
                 .base_api(
                     Method::GET,
-                    &format!("dags/{dag_id}/dagRuns/{dag_run_id}/taskInstances"),
+                    &["dags", dag_id, "dagRuns", dag_run_id, "taskInstances"],
                 )
                 .await?
                 .query(&[("limit", limit.to_string()), ("offset", offset.to_string())]);
@@ -70,8 +70,9 @@ impl V1Client {
         task_id: &str,
         map_index: i64,
     ) -> Result<model::taskinstance::TaskInstanceTriesResponse> {
-        let path = task_instance_path(dag_id, dag_run_id, task_id, map_index);
-        let request = self.base_api(Method::GET, &format!("{path}/tries")).await?;
+        let mut path = task_instance_path(dag_id, dag_run_id, task_id, map_index);
+        path.push("tries".to_string());
+        let request = self.base_api(Method::GET, &path).await?;
         let response = self.execute(request).await?;
         let tries: model::taskinstance::TaskInstanceTriesResponse =
             read_json(response, "task instance tries response").await?;
@@ -110,7 +111,7 @@ impl V1Client {
         task_id: &str,
     ) -> Result<()> {
         let request = self
-            .base_api(Method::POST, &format!("dags/{dag_id}/clearTaskInstances"))
+            .base_api(Method::POST, &["dags", dag_id, "clearTaskInstances"])
             .await?
             .json(&serde_json::json!(
                 {

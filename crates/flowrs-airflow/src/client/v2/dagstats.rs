@@ -10,7 +10,7 @@ impl V2Client {
         &self,
         dag_ids: Vec<&str>,
     ) -> Result<model::dagstats::DagStatsResponse> {
-        let request = self.base_api(Method::GET, "dagStats").await?.query(
+        let request = self.base_api(Method::GET, &["dagStats"]).await?.query(
             &dag_ids
                 .into_iter()
                 .map(|id| ("dag_ids", id))

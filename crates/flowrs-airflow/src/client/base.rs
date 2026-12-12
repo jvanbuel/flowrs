@@ -91,18 +91,27 @@ impl BaseClient {
         &self.config
     }
 
-    /// Build a base request with authentication for the specified API version
+    /// Build an authenticated request to `api_version` followed by `segments`.
+    ///
+    /// Each segment is percent-encoded on its own, so an id holding `#`, `?`,
+    /// `%` or a space stays inside its segment.
     pub(crate) async fn base_api(
         &self,
         method: Method,
-        endpoint: &str,
         api_version: &str,
+        segments: &[impl AsRef<str>],
     ) -> Result<RequestBuilder> {
-        let path = format!("{api_version}/{endpoint}");
-        let url = self
-            .endpoint
-            .join(&path)
-            .map_err(|e| AirflowError::invalid_url(path, e))?;
+        let mut url = self.endpoint.clone();
+        url.path_segments_mut()
+            .map_err(|()| {
+                AirflowError::invalid_url(
+                    self.endpoint.as_str(),
+                    url::ParseError::RelativeUrlWithCannotBeABaseBase,
+                )
+            })?
+            .pop_if_empty()
+            .extend(api_version.split('/'))
+            .extend(segments);
         debug!("🔗 Request URL: {url}");
 
         let request = self.client.request(method, url);

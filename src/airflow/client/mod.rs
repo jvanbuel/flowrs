@@ -2,6 +2,8 @@ mod convert_v1;
 mod convert_v2;
 mod impls;
 mod open_url;
+#[cfg(test)]
+mod tests;
 
 use anyhow::Result;
 
