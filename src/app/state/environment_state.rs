@@ -631,6 +631,37 @@ impl EnvironmentStateContainer {
             .unwrap_or_default()
     }
 
+    /// The user opened the logs of a task instance in the active environment:
+    /// fetch every try again, even those whose log was complete. Airflow can
+    /// answer a log request with a diagnostic (say, its log server was down)
+    /// that would otherwise be kept as the complete log. The cached logs stay
+    /// on screen until the new ones arrive.
+    pub fn open_logs(
+        &mut self,
+        dag_id: &DagId,
+        dag_run_id: &DagRunId,
+        task_id: &TaskId,
+        map_index: i64,
+    ) {
+        let Some(env) = self
+            .active_environment
+            .as_ref()
+            .and_then(|key| self.environments.get_mut(key))
+        else {
+            return;
+        };
+        if let Some(logs) = env.task_logs.get_mut(&(
+            dag_id.clone(),
+            dag_run_id.clone(),
+            task_id.clone(),
+            map_index,
+        )) {
+            for log_try in &mut logs.tries {
+                log_try.complete = false;
+            }
+        }
+    }
+
     /// The tries, up to `latest_try`, of a task instance in `environment`
     /// whose logs still need fetching: every try but those whose log was
     /// complete when it was fetched. A try's log is complete once a later try
@@ -1372,5 +1403,20 @@ mod tests {
         fetch_logs(&mut cache, vec![(growing(2), "second")]);
 
         assert_eq!(extract_logs(&cache), ["first", "second"]);
+    }
+
+    #[test]
+    fn opening_the_logs_again_fetches_complete_tries_again() {
+        let mut cache = cache();
+        extract_is(&mut cache, TaskInstanceState::Success);
+        fetch_logs(
+            &mut cache,
+            vec![(complete(1), "*** Could not read served logs")],
+        );
+
+        cache.open_logs(&"a".into(), &"monday".into(), &"extract".into(), -1);
+
+        assert_eq!(tries_to_fetch(&cache, 1), [complete(1)]);
+        assert_eq!(extract_logs(&cache), ["*** Could not read served logs"]);
     }
 }
