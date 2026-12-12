@@ -166,13 +166,19 @@ impl ComposerClient {
                 "Failed to list Composer environments for {project_id}/{region}"
             ))?;
 
-            if !response.status().is_success() {
-                // Composer API may not be enabled in all regions — skip silently
-                debug!(
-                    "Skipping region {region} for {project_id}: HTTP {}",
-                    response.status()
-                );
+            let status = response.status();
+            if is_composer_unavailable(status) {
+                // Projects without the Composer API, or a region it does not
+                // serve, are expected while scanning: they have no environments.
+                debug!("Skipping region {region} for {project_id}: HTTP {status}");
                 return Ok(Vec::new());
+            }
+            if !status.is_success() {
+                let body = response.text().await.unwrap_or_default();
+                anyhow::bail!(
+                    "HTTP {status}: {}",
+                    body.chars().take(200).collect::<String>().trim()
+                );
             }
 
             let environments_response: EnvironmentsResponse = response
@@ -221,6 +227,18 @@ impl ComposerClient {
         }
         (all_environments, errors)
     }
+}
+
+/// Whether a listing failed only because Composer is not available to the
+/// project or region (API disabled, no access, unknown location), which is
+/// expected while scanning every project and not worth reporting.
+fn is_composer_unavailable(status: reqwest::StatusCode) -> bool {
+    matches!(
+        status,
+        reqwest::StatusCode::BAD_REQUEST
+            | reqwest::StatusCode::FORBIDDEN
+            | reqwest::StatusCode::NOT_FOUND
+    )
 }
 
 /// Parses Airflow version from Composer image version string
@@ -356,6 +374,26 @@ pub async fn get_composer_environment_servers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_composer_being_unavailable_is_skipped() {
+        use reqwest::StatusCode;
+        for skipped in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::FORBIDDEN,
+            StatusCode::NOT_FOUND,
+        ] {
+            assert!(is_composer_unavailable(skipped), "{skipped}");
+        }
+        for reported in [
+            StatusCode::UNAUTHORIZED,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            assert!(!is_composer_unavailable(reported), "{reported}");
+        }
+    }
 
     #[test]
     fn test_parse_airflow_version_v2() {
