@@ -13,7 +13,7 @@ use flowrs_config::{FlowrsConfig, GccConfig, ManagedService};
 impl ManagedServiceCommand {
     pub async fn run(&self) -> Result<()> {
         let managed_service = match &self.managed_service {
-            Some(managed_service) => managed_service.clone(),
+            Some(managed_service) => *managed_service,
             None => Select::new("managed service", ManagedService::iter().collect()).prompt()?,
         };
 
@@ -47,7 +47,7 @@ impl ManagedServiceCommand {
 
     pub fn disable(&self) -> Result<()> {
         let managed_service = match &self.managed_service {
-            Some(managed_service) => managed_service.clone(),
+            Some(managed_service) => *managed_service,
             None => Select::new("managed service", ManagedService::iter().collect()).prompt()?,
         };
 

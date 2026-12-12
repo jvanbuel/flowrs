@@ -54,7 +54,7 @@ Self-contained Airflow API client library. Has no dependencies on other workspac
   - `airflow.rs`: `AirflowClient`, one client for Airflow 2 (`/api/v1`) and Airflow 3 (`/api/v2`); an operation that differs between versions matches on `AirflowVersion` at that spot
   - `model.rs`: the responses flowrs reads, one type per resource for both versions, holding only the fields flowrs uses; fields renamed between versions are read under both names in private `wire` types
 - `src/managed_services/`: Managed service discovery (Conveyor, MWAA, Astronomer, Cloud Composer), feature-gated
-  - `expand.rs`: `expand_managed_services()` takes `ManagedServiceConfig`, returns discovered `AirflowConfig`s
+  - `expand.rs`: `expand_managed_services()` takes `ManagedServiceConfig` and returns a `Discovery`: the discovered `AirflowConfig`s plus one error line per service, account or environment that failed. Discovery never fails as a whole, so one unreachable service does not stop flowrs from starting; the errors show in a popup on the environments panel
 
 ### flowrs-config (`crates/flowrs-config/`)
 TUI-specific configuration management. Depends on `flowrs-airflow` for auth/server types (re-exports them).
@@ -178,7 +178,7 @@ Feature-gated integrations in `crates/flowrs-airflow/src/managed_services/`:
 - **Astronomer** (`astronomer` feature): Astronomer API via `ASTRO_API_TOKEN`
 - **Cloud Composer** (`composer` feature): GCP Composer via google-cloud-auth
 
-All features are enabled by default. Each returns `Vec<AirflowConfig>` with pre-configured auth.
+All features are enabled by default. Each `get_*_environment_servers()` returns a `Discovery` with pre-configured auth, recording failures with `Discovery::fail()` rather than returning an error.
 
 ## Navigation
 

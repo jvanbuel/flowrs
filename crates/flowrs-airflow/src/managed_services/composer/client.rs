@@ -1,13 +1,14 @@
 use anyhow::{Context, Result};
 use futures::future::join_all;
 use google_cloud_auth::credentials::Builder;
-use log::{debug, error, info};
+use log::{debug, info};
 use reqwest::header::AUTHORIZATION;
 use serde::Deserialize;
 use std::time::Duration;
 
 use crate::auth::AirflowAuth;
 use crate::config::{AirflowConfig, AirflowVersion, ManagedService};
+use crate::managed_services::expand::Discovery;
 
 use super::ComposerAuth;
 
@@ -237,14 +238,22 @@ fn extract_environment_name(full_name: &str) -> Option<&str> {
     full_name.rsplit('/').next()
 }
 
+const SERVICE: &str = "Google Cloud Composer";
+
 /// Lists Composer environments and returns them as `AirflowConfig` instances.
 /// If `project_ids` is `Some`, only those projects are searched. Otherwise, all accessible projects are searched.
 pub async fn get_composer_environment_servers(
     regions: &[impl AsRef<str>],
     project_ids: Option<&[String]>,
-) -> Result<Vec<AirflowConfig>> {
-    let client = ComposerClient::new()?;
-    let access_token = ComposerClient::get_access_token().await?;
+) -> Discovery {
+    let client = match ComposerClient::new() {
+        Ok(client) => client,
+        Err(e) => return Discovery::failed(SERVICE, &e),
+    };
+    let access_token = match ComposerClient::get_access_token().await {
+        Ok(token) => token,
+        Err(e) => return Discovery::failed(SERVICE, &e),
+    };
 
     let projects = match project_ids {
         Some(ids) => ids
@@ -253,9 +262,12 @@ pub async fn get_composer_environment_servers(
                 project_id: id.clone(),
             })
             .collect(),
-        None => client.list_projects(&access_token).await?,
+        None => match client.list_projects(&access_token).await {
+            Ok(projects) => projects,
+            Err(e) => return Discovery::failed(SERVICE, &e.context("listing projects")),
+        },
     };
-    let mut servers = Vec::new();
+    let mut discovery = Discovery::default();
 
     for project in projects {
         let environments = match client
@@ -264,9 +276,12 @@ pub async fn get_composer_environment_servers(
         {
             Ok(envs) => envs,
             Err(e) => {
-                error!(
-                    "Failed to list environments for project '{}': {}",
-                    project.project_id, e
+                discovery.fail(
+                    SERVICE,
+                    &e.context(format!(
+                        "listing environments of project '{}'",
+                        project.project_id
+                    )),
                 );
                 continue;
             }
@@ -283,12 +298,18 @@ pub async fn get_composer_environment_servers(
             }
 
             let Some(config) = &env.config else {
-                error!("Environment {} has no config", env.name);
+                discovery.fail(
+                    SERVICE,
+                    &anyhow::anyhow!("environment {} has no config", env.name),
+                );
                 continue;
             };
 
             let Some(airflow_uri) = &config.airflow_uri else {
-                error!("Environment {} has no airflow_uri", env.name);
+                discovery.fail(
+                    SERVICE,
+                    &anyhow::anyhow!("environment {} has no Airflow URI", env.name),
+                );
                 continue;
             };
             let airflow_uri = airflow_uri.clone();
@@ -315,7 +336,7 @@ pub async fn get_composer_environment_servers(
                 project.project_id, env_name, endpoint
             );
 
-            servers.push(AirflowConfig {
+            discovery.servers.push(AirflowConfig {
                 name: format!("{}/{}", project.project_id, env_name),
                 endpoint,
                 auth: AirflowAuth::Composer(ComposerAuth {
@@ -330,8 +351,8 @@ pub async fn get_composer_environment_servers(
         }
     }
 
-    info!("Found {} Composer environment(s)", servers.len());
-    Ok(servers)
+    info!("Found {} Composer environment(s)", discovery.servers.len());
+    discovery
 }
 
 #[cfg(test)]

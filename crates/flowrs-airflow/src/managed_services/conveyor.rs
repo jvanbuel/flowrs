@@ -2,6 +2,7 @@ use crate::auth::AirflowAuth;
 use crate::client::auth::AuthProvider;
 use crate::config::{AirflowConfig, ManagedService};
 use crate::error::AirflowError;
+use crate::managed_services::expand::Discovery;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use dirs::home_dir;
@@ -177,7 +178,18 @@ pub fn list_conveyor_environments() -> Result<Vec<ConveyorEnvironment>> {
     Ok(environments)
 }
 
-pub fn get_conveyor_environment_servers() -> Result<Vec<AirflowConfig>> {
+/// Discover the environments of the active Conveyor profile.
+pub fn get_conveyor_environment_servers() -> Discovery {
+    match environment_servers() {
+        Ok(servers) => Discovery {
+            servers,
+            errors: Vec::new(),
+        },
+        Err(e) => Discovery::failed("Conveyor", &e),
+    }
+}
+
+fn environment_servers() -> Result<Vec<AirflowConfig>> {
     let environments = list_conveyor_environments()?;
     let api_endpoint = get_conveyor_api_endpoint()?;
 

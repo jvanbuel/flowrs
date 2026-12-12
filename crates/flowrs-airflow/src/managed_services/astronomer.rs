@@ -1,6 +1,7 @@
 use crate::auth::{AirflowAuth, AstronomerAuth};
 use crate::client::auth::AuthProvider;
 use crate::config::{AirflowConfig, AirflowVersion, ManagedService};
+use crate::managed_services::expand::Discovery;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use log::info;
@@ -218,27 +219,22 @@ impl AuthProvider for AstronomerAuthProvider {
     }
 }
 
-/// Lists all Astronomer deployments across all organizations and returns them as `AirflowConfig` instances
-/// Returns a tuple of (successful configs, error messages for failed organizations)
-pub async fn get_astronomer_environment_servers() -> (Vec<AirflowConfig>, Vec<String>) {
-    let mut servers = Vec::new();
-    let mut errors = Vec::new();
+const SERVICE: &str = "Astronomer";
 
+/// Discover the deployments of every active Astronomer organization. An
+/// organization or deployment that cannot be set up is reported and the
+/// others are kept.
+pub async fn get_astronomer_environment_servers() -> Discovery {
     let client = match AstronomerClient::new() {
         Ok(client) => client,
-        Err(e) => {
-            errors.push(format!("Failed to create Astronomer client: {e}"));
-            return (servers, errors);
-        }
+        Err(e) => return Discovery::failed(SERVICE, &e.context("creating the client")),
     };
 
     let organizations = match client.list_organizations().await {
         Ok(orgs) => orgs,
-        Err(e) => {
-            errors.push(format!("Failed to list organizations: {e}"));
-            return (servers, errors);
-        }
+        Err(e) => return Discovery::failed(SERVICE, &e.context("listing organizations")),
     };
+    let mut discovery = Discovery::default();
 
     info!("Found {} Astronomer organization(s)", organizations.len());
 
@@ -251,11 +247,14 @@ pub async fn get_astronomer_environment_servers() -> (Vec<AirflowConfig>, Vec<St
         let deployments = match client.list_deployments(&org.id).await {
             Ok(deployments) => deployments,
             Err(e) => {
-                errors.push(format!(
-                    "Failed to list deployments for organization '{}': {}",
-                    org.name, e
-                ));
-                continue; // Continue with next organization even if this one fails
+                discovery.fail(
+                    SERVICE,
+                    &e.context(format!(
+                        "listing deployments of organization '{}'",
+                        org.name
+                    )),
+                );
+                continue;
             }
         };
 
@@ -266,10 +265,15 @@ pub async fn get_astronomer_environment_servers() -> (Vec<AirflowConfig>, Vec<St
             } else if deployment.airflow_version.starts_with("3.") {
                 AirflowVersion::V3
             } else {
-                errors.push(format!(
-                    "Unsupported Airflow version '{}' for deployment '{}' in organization '{}'",
-                    deployment.airflow_version, deployment.name, org.name
-                ));
+                discovery.fail(
+                    SERVICE,
+                    &anyhow::anyhow!(
+                        "deployment '{}/{}': unsupported Airflow version '{}'",
+                        org.name,
+                        deployment.name,
+                        deployment.airflow_version
+                    ),
+                );
                 continue;
             };
 
@@ -292,7 +296,7 @@ pub async fn get_astronomer_environment_servers() -> (Vec<AirflowConfig>, Vec<St
                 org.name, deployment.name, endpoint
             );
 
-            servers.push(AirflowConfig {
+            discovery.servers.push(AirflowConfig {
                 name: format!("{}/{}", org.name, deployment.name),
                 endpoint,
                 auth: AirflowAuth::Astronomer(AstronomerAuth {
@@ -308,10 +312,10 @@ pub async fn get_astronomer_environment_servers() -> (Vec<AirflowConfig>, Vec<St
 
     info!(
         "Found {} Astronomer deployment(s) with {} error(s)",
-        servers.len(),
-        errors.len()
+        discovery.servers.len(),
+        discovery.errors.len()
     );
-    (servers, errors)
+    discovery
 }
 
 #[cfg(test)]

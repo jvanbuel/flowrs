@@ -132,15 +132,6 @@ impl AirflowError {
             message: format!("{source:#}"),
         }
     }
-
-    /// See [`AirflowError::auth`] for why the chain is flattened into a string.
-    #[cfg(any(feature = "conveyor", feature = "mwaa"))]
-    pub(crate) fn discovery(service: &'static str, source: &anyhow::Error) -> Self {
-        Self::Discovery {
-            service,
-            message: format!("{source:#}"),
-        }
-    }
 }
 
 fn truncate(body: &str) -> String {
