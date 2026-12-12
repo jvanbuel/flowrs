@@ -98,7 +98,7 @@ impl ConveyorClient {
 /// which previously happened on *every* API request. Conveyor tokens are valid
 /// for at least an hour, so a 5-minute window keeps a comfortable safety margin
 /// while eliminating the per-request process spawn.
-const TOKEN_TTL: Duration = Duration::from_secs(5 * 60);
+const TOKEN_TTL: Duration = Duration::from_mins(5);
 
 pub struct ConveyorAuthProvider {
     /// Cached `(token, fetched_at)`, refreshed once `TOKEN_TTL` elapses. The
