@@ -532,3 +532,20 @@ async fn an_endpoint_with_a_path_keeps_it() {
 
     assert_eq!(params, Some(json!({})));
 }
+
+#[tokio::test]
+async fn an_endpoint_query_is_not_sent_with_requests() {
+    let airflow =
+        Airflow::start_at(flowrs_airflow::AirflowVersion::V3, "/?dag_ids=other#top").await;
+    airflow
+        .get(
+            "/api/v2/dagStats",
+            json!({ "dags": [], "total_entries": 0 }),
+        )
+        .await;
+
+    airflow.client.get_dag_stats(vec!["etl"]).await.unwrap();
+
+    let request = airflow.only_request().await;
+    assert_eq!(request.url.query(), Some("dag_ids=etl"));
+}

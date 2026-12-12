@@ -102,6 +102,10 @@ impl BaseClient {
         segments: &[impl AsRef<str>],
     ) -> Result<RequestBuilder> {
         let mut url = self.endpoint.clone();
+        // Like `Url::join`, keep only the endpoint's path: a query or fragment
+        // on it must not reach (or be logged with) every request.
+        url.set_query(None);
+        url.set_fragment(None);
         url.path_segments_mut()
             .map_err(|()| {
                 AirflowError::invalid_url(
