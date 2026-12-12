@@ -210,6 +210,18 @@ impl App {
                 self.logs.reset_view();
             }
         }
+        if self.navigation.level() == Level::Logs {
+            let path = self.navigation.path();
+            if let (Some(dag_id), Some(dag_run_id), Some(task_id), Some(map_index)) = (
+                path.dag_id(),
+                path.dag_run_id(),
+                path.task_id(),
+                path.map_index(),
+            ) {
+                self.environment_state
+                    .open_logs(dag_id, dag_run_id, task_id, map_index);
+            }
+        }
         self.sync_panel(self.navigation.level());
     }
 }
@@ -441,5 +453,68 @@ mod tests {
 
         let shown = app.dagruns.table.current().map(|run| run.state.clone());
         assert_eq!(shown, Some(DagRunState::Failed));
+    }
+
+    #[test]
+    fn opening_a_task_instances_logs_fetches_its_complete_tries_again() {
+        use crate::airflow::model::common::{Log, TaskInstance, TaskInstanceState};
+        use crate::app::state::environment_state::LogTry;
+
+        let mut app = app_on_dag_list();
+        fetch(
+            &mut app,
+            Fetched::TaskInstances {
+                dag_id: "a".into(),
+                dag_run_id: "run_a".into(),
+                task_instances: vec![TaskInstance {
+                    dag_id: "a".into(),
+                    dag_run_id: "run_a".into(),
+                    task_id: "extract".into(),
+                    map_index: -1,
+                    try_number: 1,
+                    state: Some(TaskInstanceState::Success),
+                    ..Default::default()
+                }],
+            },
+        );
+        let complete = LogTry {
+            try_number: 1,
+            complete: true,
+        };
+        fetch(
+            &mut app,
+            Fetched::TaskLogs {
+                dag_id: "a".into(),
+                dag_run_id: "run_a".into(),
+                task_id: "extract".into(),
+                map_index: -1,
+                logs: vec![(
+                    complete,
+                    Log {
+                        continuation_token: None,
+                        content: "*** Could not read served logs".into(),
+                    },
+                )],
+            },
+        );
+        let tries_to_fetch = |app: &App| {
+            app.environment_state.log_tries_to_fetch(
+                "prod",
+                &"a".into(),
+                &"run_a".into(),
+                &"extract".into(),
+                -1,
+                1,
+            )
+        };
+        assert_eq!(tries_to_fetch(&app), []);
+
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        app.go_forward();
+        app.go_forward();
+
+        assert_eq!(app.navigation.level(), Level::Logs);
+        assert_eq!(tries_to_fetch(&app), [complete]);
     }
 }
