@@ -41,9 +41,11 @@ impl<T> Popup<T> {
     /// Handle common popup dismissal keys (error and commands popups)
     pub fn handle_dismiss(&mut self, key_code: KeyCode) -> KeyResult {
         match self {
-            Popup::Error(_) => {
+            Popup::Error(error) => {
                 if matches!(key_code, KeyCode::Char('q') | KeyCode::Esc) {
                     *self = Popup::None;
+                } else {
+                    error.scroll(key_code);
                 }
                 KeyResult::Consumed
             }
