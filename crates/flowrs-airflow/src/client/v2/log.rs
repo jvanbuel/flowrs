@@ -16,9 +16,10 @@ impl V2Client {
         task_try: u32,
     ) -> Result<model::log::Log> {
         // Logs take `map_index` as a query parameter, not a path segment.
-        let path = task_instance_path(dag_id, dag_run_id, task_id, -1);
+        let mut path = task_instance_path(dag_id, dag_run_id, task_id, -1);
+        path.extend(["logs".to_string(), task_try.to_string()]);
         let mut request = self
-            .base_api(Method::GET, &format!("{path}/logs/{task_try}"))
+            .base_api(Method::GET, &path)
             .await?
             .query(&[("full_content", "true")]);
         if map_index >= 0 {

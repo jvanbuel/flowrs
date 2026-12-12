@@ -9,7 +9,7 @@ use crate::error::Result;
 impl V2Client {
     pub async fn fetch_dagruns(&self, dag_id: &str) -> Result<model::dagrun::DagRunList> {
         let request = self
-            .base_api(Method::GET, &format!("dags/{dag_id}/dagRuns"))
+            .base_api(Method::GET, &["dags", dag_id, "dagRuns"])
             .await?
             .query(&[("order_by", "-run_after"), ("limit", "50")]);
         let response = self.execute(request).await?;
@@ -18,10 +18,7 @@ impl V2Client {
 
     pub async fn patch_dag_run(&self, dag_id: &str, dag_run_id: &str, status: &str) -> Result<()> {
         let request = self
-            .base_api(
-                Method::PATCH,
-                &format!("dags/{dag_id}/dagRuns/{dag_run_id}"),
-            )
+            .base_api(Method::PATCH, &["dags", dag_id, "dagRuns", dag_run_id])
             .await?
             .json(&serde_json::json!({"state": status}));
         self.execute(request).await?;
@@ -32,7 +29,7 @@ impl V2Client {
         let request = self
             .base_api(
                 Method::POST,
-                &format!("dags/{dag_id}/dagRuns/{dag_run_id}/clear"),
+                &["dags", dag_id, "dagRuns", dag_run_id, "clear"],
             )
             .await?
             .json(&serde_json::json!({"dry_run": false}));
@@ -52,7 +49,7 @@ impl V2Client {
         }
 
         let request = self
-            .base_api(Method::POST, &format!("dags/{dag_id}/dagRuns"))
+            .base_api(Method::POST, &["dags", dag_id, "dagRuns"])
             .await?
             .json(&body);
         let resp = self.execute(request).await?;

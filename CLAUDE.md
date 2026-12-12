@@ -26,6 +26,7 @@ Flowrs is a Terminal User Interface (TUI) application for Apache Airflow built w
 - `cargo test --workspace --lib --bins`: Run unit tests only (matches CI)
 - `cargo test <test_name>`: Run specific test by name
 - `cargo test -- --nocapture`: Run tests with output visible
+- `FlowrsClient` is tested against a fake Airflow server (wiremock) in `src/airflow/client/tests/`, one file per API version; these run with the unit tests. The tests in `tests/` need a real Airflow (`TEST_AIRFLOW_URL`) and run in the Integration workflow on `main`
 
 ### Linting
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings`: Run Clippy (matches CI)
@@ -128,6 +129,7 @@ Each panel has:
 
 ### Client Architecture
 - `flowrs-airflow` provides raw HTTP clients (`V1Client`, `V2Client`) returning API response types
+- `BaseClient::base_api()` takes the request path as segments and percent-encodes each one, so ids holding `#`, `?`, `%` or spaces stay in their segment; never build a path with `format!`
 - `flowrs-airflow` returns `flowrs_airflow::AirflowError` (`error.rs`) from every fallible operation; the TUI converts it into `anyhow::Error` at the `FlowrsClient` boundary
 - `FlowrsClient` (in `src/airflow/client/`) wraps these and exposes the TUI-facing operations as inherent async methods, dispatching on the API version internally
 - From impls in `FlowrsClient` convert API response types to TUI view models
@@ -154,9 +156,10 @@ Shared state via `Arc<Mutex<App>>`:
 1. Add raw HTTP method to `V1Client`/`V2Client` in `crates/flowrs-airflow/src/client/v{1,2}/`
 2. Add response model types if needed in `v{1,2}/model/`
 3. Add the method to `FlowrsClient` in `src/airflow/client/impls/` with From conversion
-4. Add variant to `WorkerMessage` enum in `src/app/worker/`
-5. Implement handler in worker
-6. Emit message from panel's `update()` method
+4. Add a fake-server test for each API version in `src/airflow/client/tests/v{1,2}.rs`, stating the request sent and the view model returned
+5. Add variant to `WorkerMessage` enum in `src/app/worker/`
+6. Implement handler in worker
+7. Emit message from panel's `update()` method
 
 ### Adding a New Panel
 1. Create model in `src/app/model/<name>.rs`
