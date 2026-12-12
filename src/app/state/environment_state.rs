@@ -42,8 +42,8 @@ pub struct EnvironmentData {
     /// `fetched_task_instances` with pending patches applied; what panels show.
     task_instances: HashMap<(DagId, DagRunId), Arc<[TaskInstance]>>,
 
-    /// Result of `get_task_logs(dag_id, dag_run_id, task_id, map_index, try)` — flat composite key.
-    task_logs: HashMap<(DagId, DagRunId, TaskId, i64), Arc<[Log]>>,
+    /// Logs of a task instance, per try — flat composite key.
+    task_logs: HashMap<(DagId, DagRunId, TaskId, i64), TaskLogs>,
 
     /// Result of `get_dag_params(dag_id)` — cached param schemas for trigger popup.
     /// `Arc` so the per-sync copies into the panel models are pointer bumps,
@@ -109,6 +109,52 @@ impl EnvironmentData {
     }
 }
 
+/// One try of a task instance whose log is fetched, and whether its log was
+/// complete when the fetch started: a complete log is not fetched again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LogTry {
+    pub try_number: u32,
+    pub complete: bool,
+}
+
+/// The fetched logs of one task instance, in try order.
+#[derive(Clone, Debug, Default)]
+struct TaskLogs {
+    tries: Vec<LogTry>,
+    /// The log of each entry in `tries`; what the logs panel shows.
+    logs: Arc<[Log]>,
+}
+
+impl TaskLogs {
+    fn has_complete(&self, try_number: u32) -> bool {
+        self.tries
+            .iter()
+            .any(|stored| stored.try_number == try_number && stored.complete)
+    }
+
+    /// Replace the logs of the fetched tries, keeping the others.
+    fn merge(&self, fetched: Vec<(LogTry, Log)>) -> Self {
+        let mut merged: Vec<(LogTry, Log)> = self
+            .tries
+            .iter()
+            .copied()
+            .zip(self.logs.iter().cloned())
+            .filter(|(stored, _)| {
+                !fetched
+                    .iter()
+                    .any(|(log_try, _)| log_try.try_number == stored.try_number)
+            })
+            .collect();
+        merged.extend(fetched);
+        merged.sort_by_key(|(log_try, _)| log_try.try_number);
+        let (tries, logs): (Vec<LogTry>, Vec<Log>) = merged.into_iter().unzip();
+        Self {
+            tries,
+            logs: logs.into(),
+        }
+    }
+}
+
 /// Identifies a fetch: the environment it was started for, and when it was
 /// started, so its result and pending patches can be ordered against each other.
 #[derive(Clone, Debug)]
@@ -147,7 +193,7 @@ pub enum Fetched {
         dag_run_id: DagRunId,
         task_id: TaskId,
         map_index: i64,
-        logs: Vec<Log>,
+        logs: Vec<(LogTry, Log)>,
     },
 }
 
@@ -469,8 +515,14 @@ impl EnvironmentStateContainer {
                 map_index,
                 logs,
             } => {
-                env.task_logs
-                    .insert((dag_id, dag_run_id, task_id, map_index), logs.into());
+                let key = (dag_id, dag_run_id, task_id, map_index);
+                let merged = env
+                    .task_logs
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_default()
+                    .merge(logs);
+                env.task_logs.insert(key, merged);
             }
         }
         env.rebuild_views();
@@ -575,8 +627,52 @@ impl EnvironmentStateContainer {
                     map_index,
                 ))
             })
-            .cloned()
+            .map(|logs| Arc::clone(&logs.logs))
             .unwrap_or_default()
+    }
+
+    /// The tries, up to `latest_try`, of a task instance in `environment`
+    /// whose logs still need fetching: every try but those whose log was
+    /// complete when it was fetched. A try's log is complete once a later try
+    /// exists, or once the task instance has finished.
+    pub fn log_tries_to_fetch(
+        &self,
+        environment: &str,
+        dag_id: &DagId,
+        dag_run_id: &DagRunId,
+        task_id: &TaskId,
+        map_index: i64,
+        latest_try: u32,
+    ) -> Vec<LogTry> {
+        let env = self.environments.get(environment);
+        let stored = env.and_then(|env| {
+            env.task_logs.get(&(
+                dag_id.clone(),
+                dag_run_id.clone(),
+                task_id.clone(),
+                map_index,
+            ))
+        });
+        // The server's view, not one with the user's pending changes on top.
+        let finished = env
+            .and_then(|env| {
+                env.fetched_task_instances
+                    .get(&(dag_id.clone(), dag_run_id.clone()))
+            })
+            .and_then(|instances| {
+                instances.iter().find(|instance| {
+                    instance.task_id == *task_id && instance.map_index == map_index
+                })
+            })
+            .and_then(|instance| instance.state.as_ref())
+            .is_some_and(TaskInstanceState::is_finished);
+        (1..=latest_try)
+            .filter(|&try_number| !stored.is_some_and(|logs| logs.has_complete(try_number)))
+            .map(|try_number| LogTry {
+                try_number,
+                complete: try_number < latest_try || finished,
+            })
+            .collect()
     }
 
     pub fn get_active_environment(&self) -> Option<&EnvironmentData> {
@@ -1148,5 +1244,133 @@ mod tests {
         cache.settle("prod", failed, true);
 
         assert_eq!(monday_state(&cache), DagRunState::Failed);
+    }
+
+    fn extract_logs(cache: &EnvironmentStateContainer) -> Vec<String> {
+        cache
+            .task_logs(&"a".into(), &"monday".into(), &"extract".into(), -1)
+            .iter()
+            .map(|log| log.content.clone())
+            .collect()
+    }
+
+    fn tries_to_fetch(cache: &EnvironmentStateContainer, latest_try: u32) -> Vec<LogTry> {
+        cache.log_tries_to_fetch(
+            "prod",
+            &"a".into(),
+            &"monday".into(),
+            &"extract".into(),
+            -1,
+            latest_try,
+        )
+    }
+
+    fn fetch_logs(cache: &mut EnvironmentStateContainer, logs: Vec<(LogTry, &str)>) {
+        let ticket = cache.begin_fetch("prod");
+        cache.apply(
+            &ticket,
+            Fetched::TaskLogs {
+                dag_id: "a".into(),
+                dag_run_id: "monday".into(),
+                task_id: "extract".into(),
+                map_index: -1,
+                logs: logs
+                    .into_iter()
+                    .map(|(log_try, content)| {
+                        (
+                            log_try,
+                            Log {
+                                continuation_token: None,
+                                content: content.to_string(),
+                            },
+                        )
+                    })
+                    .collect(),
+            },
+        );
+    }
+
+    fn extract_is(cache: &mut EnvironmentStateContainer, state: TaskInstanceState) {
+        let ticket = cache.begin_fetch("prod");
+        cache.apply(
+            &ticket,
+            Fetched::TaskInstances {
+                dag_id: "a".into(),
+                dag_run_id: "monday".into(),
+                task_instances: vec![TaskInstance {
+                    state: Some(state),
+                    ..task_instance("extract")
+                }],
+            },
+        );
+    }
+
+    const fn complete(try_number: u32) -> LogTry {
+        LogTry {
+            try_number,
+            complete: true,
+        }
+    }
+
+    const fn growing(try_number: u32) -> LogTry {
+        LogTry {
+            try_number,
+            complete: false,
+        }
+    }
+
+    #[test]
+    fn a_try_with_a_newer_try_after_it_is_fetched_once() {
+        let mut cache = cache();
+        assert_eq!(tries_to_fetch(&cache, 2), [complete(1), growing(2)]);
+
+        fetch_logs(
+            &mut cache,
+            vec![(complete(1), "first"), (growing(2), "second")],
+        );
+
+        assert_eq!(tries_to_fetch(&cache, 2), [growing(2)]);
+    }
+
+    #[test]
+    fn the_last_try_of_a_finished_task_is_fetched_once() {
+        let mut cache = cache();
+        extract_is(&mut cache, TaskInstanceState::Success);
+        assert_eq!(tries_to_fetch(&cache, 1), [complete(1)]);
+
+        fetch_logs(&mut cache, vec![(complete(1), "done")]);
+
+        assert_eq!(tries_to_fetch(&cache, 1), []);
+    }
+
+    #[test]
+    fn the_last_try_of_a_running_task_is_fetched_every_time() {
+        let mut cache = cache();
+        extract_is(&mut cache, TaskInstanceState::Running);
+
+        fetch_logs(&mut cache, vec![(growing(1), "started")]);
+
+        assert_eq!(tries_to_fetch(&cache, 1), [growing(1)]);
+    }
+
+    #[test]
+    fn a_task_waiting_to_retry_has_not_finished_its_tries() {
+        let mut cache = cache();
+        extract_is(&mut cache, TaskInstanceState::UpForRetry);
+
+        assert_eq!(tries_to_fetch(&cache, 1), [growing(1)]);
+    }
+
+    #[test]
+    fn refetched_tries_replace_their_log_and_keep_the_others() {
+        let mut cache = cache();
+        fetch_logs(
+            &mut cache,
+            vec![(complete(1), "first"), (growing(2), "sec")],
+        );
+
+        fetch_logs(&mut cache, vec![(growing(2), "second")]);
+
+        assert_eq!(extract_logs(&cache), ["first", "second"]);
     }
 }

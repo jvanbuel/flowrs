@@ -9,7 +9,8 @@ use crate::app::model::popup::error::ErrorPopup;
 use crate::app::state::environment_state::{FetchTicket, Fetched};
 use crate::app::state::App;
 
-/// Handle fetching task logs for all attempts of a task instance.
+/// Handle fetching the logs of a task instance, for every try whose log may
+/// still change.
 ///
 /// The ticket names the environment that initiated this request, so results
 /// are written there even if the active environment changes meanwhile.
@@ -27,20 +28,32 @@ pub async fn handle_update_task_logs(
     task_try: u32,
     ticket: &FetchTicket,
 ) {
-    debug!("Getting logs for task: {task_id}[{map_index}], try number {task_try}");
-    let logs = join_all(
-        (1..=task_try).map(|i| client.get_task_logs(dag_id, dag_run_id, task_id, map_index, i)),
-    )
+    let tries = app.lock().unwrap().environment_state.log_tries_to_fetch(
+        ticket.environment(),
+        dag_id,
+        dag_run_id,
+        task_id,
+        map_index,
+        task_try,
+    );
+    if tries.is_empty() {
+        debug!("Logs of {task_id}[{map_index}] are complete up to try {task_try}");
+        return;
+    }
+    debug!("Getting logs for task: {task_id}[{map_index}], tries {tries:?}");
+    let logs = join_all(tries.iter().map(|log_try| {
+        client.get_task_logs(dag_id, dag_run_id, task_id, map_index, log_try.try_number)
+    }))
     .await;
 
     // Collect logs and errors outside the lock
     let mut collected_logs = Vec::new();
     let mut errors = Vec::new();
-    for log in logs {
+    for (log_try, log) in tries.into_iter().zip(logs) {
         match log {
             Ok(log) => {
                 debug!("Got log: {log:?}");
-                collected_logs.push(log);
+                collected_logs.push((log_try, log));
             }
             Err(e) => {
                 debug!("Error getting logs: {e}");

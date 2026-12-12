@@ -28,6 +28,17 @@ pub enum TaskInstanceState {
     Unknown,
 }
 
+impl TaskInstanceState {
+    /// Whether the task instance is done and will not run again on its own.
+    /// An unknown state counts as not finished.
+    pub const fn is_finished(&self) -> bool {
+        matches!(
+            self,
+            Self::Success | Self::Failed | Self::Skipped | Self::UpstreamFailed | Self::Removed
+        )
+    }
+}
+
 impl fmt::Display for TaskInstanceState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
