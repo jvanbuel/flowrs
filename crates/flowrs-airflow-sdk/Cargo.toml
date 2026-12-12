@@ -1,0 +1,39 @@
+[package]
+name = "flowrs-airflow-sdk"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.87.0"
+description = "Airflow REST API clients generated from Airflow's OpenAPI documents"
+license = "MIT"
+repository = "https://github.com/jvanbuel/flowrs"
+publish = false
+
+# Doc comments are copied from Airflow's OpenAPI documents; their code samples
+# are not Rust.
+[lib]
+doctest = false
+
+# One feature per Airflow minor version; each compiles one generated client.
+[features]
+default = []
+v2_11 = []
+v3_0 = []
+v3_1 = []
+v3_2 = []
+v3_3 = []
+v3_4 = []
+
+# The union of the REQUIRED_DEPS.toml fragments the generator writes next to
+# each client.
+[dependencies]
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["query", "rustls", "stream"] }
+reqwest-middleware = { version = "0.5", features = ["query"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
+uuid = { version = "1", features = ["serde"] }
+
+[dev-dependencies]
+tokio = { workspace = true }

@@ -33,7 +33,7 @@ Flowrs is a Terminal User Interface (TUI) application for Apache Airflow built w
 
 ## Workspace Structure
 
-The project is a Cargo workspace with three crates:
+The project is a Cargo workspace. Three crates make up the application:
 
 ```
 flowrs-airflow  (self-contained Airflow HTTP client library, zero workspace deps)
@@ -60,6 +60,12 @@ TUI-specific configuration management. Depends on `flowrs-airflow` for auth/serv
 - `src/lib.rs`: `FlowrsConfig` struct (servers, managed_services, poll_interval, etc.), TOML parsing/writing
 - `src/paths.rs`: `ConfigPaths` for XDG-compliant config file resolution
 - Auth and server config types are owned by `flowrs-airflow` and re-exported from `src/lib.rs`
+
+### flowrs-airflow-sdk (`crates/flowrs-airflow-sdk/`)
+Airflow REST API clients generated from Airflow's OpenAPI documents with `openapi-to-rust`. Not used by the other crates yet, and not published.
+- `src/v2_11/`, `src/v3_0/` … `src/v3_4/`: one generated module per Airflow minor version, each behind a feature of the same name. Do not edit by hand.
+- `codegen/generate.sh`: regenerates every module (`make generate-sdk`); `--check` fails if the committed code is stale
+- `tests/smoke.rs`: drives each client against a local canned response
 
 ### flowrs-tui (root crate, `src/`)
 The TUI binary. Depends on both `flowrs-airflow` and `flowrs-config`.

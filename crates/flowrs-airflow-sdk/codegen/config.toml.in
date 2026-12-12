@@ -1,0 +1,21 @@
+# Template for the per-version openapi-to-rust configuration; generate.sh fills
+# in the placeholders. Paths are relative to the generated file in specs/.
+[generator]
+spec_path = "@SPEC@"
+output_dir = "../../src/@MODULE@"
+module_name = "@MODULE@"
+
+# Operations with more than three optional values also get a `*_builder()`.
+[generator.builders]
+enabled = true
+threshold = 3
+
+# The rest of the workspace uses `time`, not `chrono`.
+[generator.types]
+date_time = "time"
+
+[features]
+enable_async_client = true
+
+[http_client.tracing]
+enabled = false

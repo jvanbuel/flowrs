@@ -20,3 +20,5 @@ rotating_logo:
 
 run:
 	FLOWRS_LOG=debug cargo run
+generate-sdk:
+	crates/flowrs-airflow-sdk/codegen/generate.sh

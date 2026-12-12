@@ -3,6 +3,7 @@ members = [
     ".",
     "crates/flowrs-config",
     "crates/flowrs-airflow",
+    "crates/flowrs-airflow-sdk",
 ]
 resolver = "2"
 
