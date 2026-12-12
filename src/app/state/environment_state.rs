@@ -42,8 +42,8 @@ pub struct EnvironmentData {
     /// `fetched_task_instances` with pending patches applied; what panels show.
     task_instances: HashMap<(DagId, DagRunId), Arc<[TaskInstance]>>,
 
-    /// Result of `get_task_logs(dag_id, dag_run_id, task_id, try)` — flat composite key.
-    task_logs: HashMap<(DagId, DagRunId, TaskId), Arc<[Log]>>,
+    /// Result of `get_task_logs(dag_id, dag_run_id, task_id, map_index, try)` — flat composite key.
+    task_logs: HashMap<(DagId, DagRunId, TaskId, i64), Arc<[Log]>>,
 
     /// Result of `get_dag_params(dag_id)` — cached param schemas for trigger popup.
     /// `Arc` so the per-sync copies into the panel models are pointer bumps,
@@ -139,6 +139,7 @@ pub enum Fetched {
         dag_id: DagId,
         dag_run_id: DagRunId,
         task_id: TaskId,
+        map_index: i64,
         logs: Vec<Log>,
     },
 }
@@ -173,6 +174,8 @@ pub enum Patch {
         dag_id: DagId,
         dag_run_id: DagRunId,
         task_id: TaskId,
+        /// `-1` for unmapped tasks, as in the Airflow API.
+        map_index: i64,
         state: TaskInstanceState,
     },
 }
@@ -233,13 +236,14 @@ impl Patch {
                 dag_id,
                 dag_run_id,
                 task_id,
+                map_index,
                 state,
             } => {
                 let key = (dag_id.clone(), dag_run_id.clone());
                 if let Some(instances) = env.task_instances.get_mut(&key) {
                     *instances = patched(
                         instances,
-                        |ti| ti.task_id == *task_id,
+                        |ti| ti.task_id == *task_id && ti.map_index == *map_index,
                         |ti| {
                             ti.state = Some(state.clone());
                         },
@@ -349,10 +353,11 @@ impl EnvironmentStateContainer {
                 dag_id,
                 dag_run_id,
                 task_id,
+                map_index,
                 logs,
             } => {
                 env.task_logs
-                    .insert((dag_id, dag_run_id, task_id), logs.into());
+                    .insert((dag_id, dag_run_id, task_id, map_index), logs.into());
             }
         }
         env.rebuild_views();
@@ -434,11 +439,21 @@ impl EnvironmentStateContainer {
     }
 
     /// The active environment's logs of a task instance, one per try.
-    pub fn task_logs(&self, dag_id: &DagId, dag_run_id: &DagRunId, task_id: &TaskId) -> Arc<[Log]> {
+    pub fn task_logs(
+        &self,
+        dag_id: &DagId,
+        dag_run_id: &DagRunId,
+        task_id: &TaskId,
+        map_index: i64,
+    ) -> Arc<[Log]> {
         self.get_active_environment()
             .and_then(|env| {
-                env.task_logs
-                    .get(&(dag_id.clone(), dag_run_id.clone(), task_id.clone()))
+                env.task_logs.get(&(
+                    dag_id.clone(),
+                    dag_run_id.clone(),
+                    task_id.clone(),
+                    map_index,
+                ))
             })
             .cloned()
             .unwrap_or_default()
@@ -697,6 +712,7 @@ mod tests {
             dag_id: "a".into(),
             dag_run_id: "monday".into(),
             task_id: task_id.into(),
+            map_index: -1,
             ..Default::default()
         }
     }
@@ -720,6 +736,7 @@ mod tests {
                 dag_id: "a".into(),
                 dag_run_id: "monday".into(),
                 task_id: "extract".into(),
+                map_index: -1,
                 state: TaskInstanceState::Failed,
             },
         );

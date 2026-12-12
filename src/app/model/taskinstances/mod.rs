@@ -35,6 +35,8 @@ pub struct TaskInstanceModel {
     event_buffer: Vec<KeyCode>,
     /// The DAG's task graph, shared with the environment cache.
     pub task_graph: Option<Arc<TaskGraph>>,
+    /// Whether the active API clears only the selected map index of a mapped task.
+    pub clears_single_map_index: bool,
 }
 
 impl Default for TaskInstanceModel {
@@ -47,6 +49,7 @@ impl Default for TaskInstanceModel {
             poll_tick_multiplier: 10,
             event_buffer: Vec::new(),
             task_graph: None,
+            clears_single_map_index: true,
         }
     }
 }
@@ -70,13 +73,15 @@ impl TaskInstanceModel {
     pub fn selection(&self) -> Option<Selection> {
         self.table.current().map(|ti| Selection::TaskInstance {
             task_id: ti.task_id.clone(),
+            map_index: ti.map_index,
             try_number: ti.try_number,
         })
     }
 
-    /// Returns selected task IDs for passing to mark/clear popups
-    fn selected_task_ids(&self) -> Vec<TaskId> {
-        self.table.selected_ids(|item| item.task_id.clone())
+    /// Returns selected `(task_id, map_index)` pairs for passing to mark/clear popups
+    fn selected_task_ids(&self) -> Vec<(TaskId, i64)> {
+        self.table
+            .selected_ids(|item| (item.task_id.clone(), item.map_index))
     }
 }
 
@@ -126,7 +131,12 @@ impl TaskInstanceModel {
                 if let (Some(dag_id), Some(dag_run_id)) = (ctx.dag_id(), ctx.dag_run_id()) {
                     if !task_ids.is_empty() {
                         self.popup.show_custom(TaskInstancePopUp::Clear(
-                            ClearTaskInstancePopup::new(dag_run_id, dag_id, task_ids),
+                            ClearTaskInstancePopup::new(
+                                dag_run_id,
+                                dag_id,
+                                task_ids,
+                                self.clears_single_map_index,
+                            ),
                         ));
                     }
                 }

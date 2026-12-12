@@ -66,6 +66,8 @@ pub enum Path {
         dag_id: DagId,
         dag_run_id: DagRunId,
         task_id: TaskId,
+        /// `-1` for unmapped tasks, as in the Airflow API.
+        map_index: i64,
         /// The task instance's latest try when it was selected; logs are
         /// fetched for every try up to this one.
         try_number: u32,
@@ -108,6 +110,13 @@ impl Path {
         }
     }
 
+    pub fn map_index(&self) -> Option<i64> {
+        match self {
+            Path::TaskInstance { map_index, .. } => Some(*map_index),
+            _ => Option::None,
+        }
+    }
+
     pub fn try_number(&self) -> Option<u32> {
         match self {
             Path::TaskInstance { try_number, .. } => Some(*try_number),
@@ -123,6 +132,7 @@ impl Path {
             Level::DagRuns => self.dag_run_id().cloned().map(Selection::DagRun),
             Level::TaskInstances => Some(Selection::TaskInstance {
                 task_id: self.task_id()?.clone(),
+                map_index: self.map_index()?,
                 try_number: self.try_number()?,
             }),
             Level::Logs => Option::None,
@@ -147,12 +157,14 @@ impl Path {
             },
             Selection::TaskInstance {
                 task_id,
+                map_index,
                 try_number,
             } => Path::TaskInstance {
                 environment: environment()?,
                 dag_id: dag_id()?,
                 dag_run_id: self.dag_run_id()?.clone(),
                 task_id,
+                map_index,
                 try_number,
             },
         })
@@ -165,7 +177,11 @@ pub enum Selection {
     Environment(String),
     Dag(DagId),
     DagRun(DagRunId),
-    TaskInstance { task_id: TaskId, try_number: u32 },
+    TaskInstance {
+        task_id: TaskId,
+        map_index: i64,
+        try_number: u32,
+    },
 }
 
 impl Selection {
@@ -281,6 +297,7 @@ impl Navigation {
                 dag_id: path.dag_id()?.clone(),
                 dag_run_id: path.dag_run_id()?.clone(),
                 task_id: path.task_id()?.clone(),
+                map_index: path.map_index()?,
                 task_try: path.try_number()?,
             }],
         })
@@ -301,6 +318,7 @@ mod tests {
     fn task(task_id: &str, try_number: u32) -> Selection {
         Selection::TaskInstance {
             task_id: task_id.into(),
+            map_index: -1,
             try_number,
         }
     }
@@ -335,7 +353,7 @@ mod tests {
             (
                 task("extract", 2),
                 Level::Logs,
-                vec!["UpdateTaskLogs:dag_a:run_1:extract"],
+                vec!["UpdateTaskLogs:dag_a:run_1:extract:-1"],
             ),
         ];
 

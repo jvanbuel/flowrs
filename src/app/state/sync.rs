@@ -73,6 +73,10 @@ impl App {
             }
             Level::TaskInstances => {
                 if let (Some(dag_id), Some(dag_run_id)) = (path.dag_id(), path.dag_run_id()) {
+                    self.task_instances.clears_single_map_index = self
+                        .environment_state
+                        .get_active_environment()
+                        .is_some_and(|env| env.client.clears_single_map_index());
                     self.task_instances
                         .table
                         .set_items(self.environment_state.task_instances(dag_id, dag_run_id));
@@ -104,12 +108,15 @@ impl App {
                 }
             }
             Level::Logs => {
-                if let (Some(dag_id), Some(dag_run_id), Some(task_id)) =
-                    (path.dag_id(), path.dag_run_id(), path.task_id())
-                {
+                if let (Some(dag_id), Some(dag_run_id), Some(task_id), Some(map_index)) = (
+                    path.dag_id(),
+                    path.dag_run_id(),
+                    path.task_id(),
+                    path.map_index(),
+                ) {
                     self.logs.update_logs(
                         self.environment_state
-                            .task_logs(dag_id, dag_run_id, task_id),
+                            .task_logs(dag_id, dag_run_id, task_id, map_index),
                     );
                 } else {
                     // Go through update_logs so the selected try is clamped and

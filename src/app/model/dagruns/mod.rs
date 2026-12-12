@@ -258,16 +258,17 @@ impl Model for DagRunModel {
                 (Some(FlowrsEvent::Tick), worker_messages)
             }
             FlowrsEvent::Key(key_event) => {
+                // An open popup gets keys first, so e.g. `/` typed into a
+                // trigger parameter is not taken as "open the table filter".
+                if let Some(messages) = self.handle_popup(event, ctx) {
+                    return (None, messages);
+                }
+
                 if matches!(
                     self.table.handle_filter_key(key_event),
                     KeyResult::Consumed | KeyResult::ConsumedWith(_)
                 ) {
                     return (None, vec![]);
-                }
-
-                // Popup handling (has its own update method)
-                if let Some(messages) = self.handle_popup(event, ctx) {
-                    return (None, messages);
                 }
 
                 // Chain the remaining handlers
@@ -319,5 +320,26 @@ mod tests {
         let gauge =
             DagRunModel::create_duration_gauge(150.0, 100.0, ratatui::style::Color::Green, 10);
         assert_eq!(gauge.spans[0].content.chars().count(), 10);
+    }
+
+    #[test]
+    fn a_slash_typed_into_a_trigger_parameter_goes_into_the_parameter() {
+        use crate::app::model::dagruns::popup::trigger::TriggerDagRunPopUp;
+        use crate::app::model::dagruns::popup::DagRunPopUp;
+        use crossterm::event::{KeyEvent, KeyModifiers};
+
+        let schema = serde_json::json!({ "path": { "value": "", "schema": { "type": "string" } } });
+        let mut trigger = TriggerDagRunPopUp::new("dag".into(), Some(&schema));
+        trigger.editing = true;
+        let mut model = DagRunModel::default();
+        model.popup.show_custom(DagRunPopUp::Trigger(trigger));
+
+        let slash = FlowrsEvent::Key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        model.update(&slash, &crate::app::navigation::Path::None);
+
+        let Some(DagRunPopUp::Trigger(trigger)) = model.popup.custom_mut() else {
+            panic!("the trigger popup must stay open");
+        };
+        assert_eq!(trigger.params[0].value, "/");
     }
 }
