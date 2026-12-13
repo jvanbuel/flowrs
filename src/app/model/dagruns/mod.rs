@@ -21,6 +21,7 @@ use popup::mark::MarkDagRunPopup;
 use popup::DagRunPopUp;
 
 pub use dag_code_view::DagCodeView;
+pub(crate) use render::ROW_TIME_FORMAT;
 
 /// Model for the DAG Run panel, managing the list of DAG runs and their filtering.
 #[derive(Debug)]

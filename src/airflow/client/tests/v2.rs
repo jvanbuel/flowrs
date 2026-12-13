@@ -586,7 +586,12 @@ async fn list_task_instances_reads_past_a_server_page_limit() {
 }
 
 #[tokio::test]
-async fn health_counts_runs_over_all_dags_and_import_errors() {
+async fn health_lists_failed_runs_and_counts_runs_and_import_errors() {
     let airflow = Airflow::v2().await;
-    super::health_reads_the_three_counts(&airflow, "/api/v2").await;
+    let mut failed = [
+        dag_run("etl", "run_2", "failed"),
+        dag_run("load", "run_1", "failed"),
+    ];
+    failed[0]["end_date"] = json!("2026-01-01T10:00:00Z");
+    super::health_reads_the_failed_runs_and_the_counts(&airflow, "/api/v2", &failed).await;
 }

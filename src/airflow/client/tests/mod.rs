@@ -18,7 +18,7 @@ use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::FlowrsClient;
-use crate::airflow::model::common::Health;
+use crate::airflow::model::common::{DagRunState, Health};
 
 /// A fake Airflow server and a client pointed at it.
 struct Airflow {
@@ -99,14 +99,24 @@ impl Airflow {
 }
 
 /// Answer the three health requests under `api` (`/api/v1` or `/api/v2`),
-/// and check what `health` makes of them.
-async fn health_reads_the_three_counts(airflow: &Airflow, api: &str) {
+/// the failed runs request with the two runs `failed` of three in all, and
+/// check what `health` makes of them.
+async fn health_reads_the_failed_runs_and_the_counts(
+    airflow: &Airflow,
+    api: &str,
+    failed: &[Value],
+) {
     let runs = format!("{api}/dags/~/dagRuns");
+    // One request gives the rows, cut at the cap, and the count of them all.
     airflow
         .get_with_query(
             &runs,
-            &[("state", "failed"), ("limit", "1")],
-            json!({ "dag_runs": [], "total_entries": 3 }),
+            &[
+                ("state", "failed"),
+                ("order_by", "-end_date"),
+                ("limit", "50"),
+            ],
+            json!({ "dag_runs": failed, "total_entries": 3 }),
         )
         .await;
     airflow
@@ -124,7 +134,7 @@ async fn health_reads_the_three_counts(airflow: &Airflow, api: &str) {
         )
         .await;
 
-    let health = airflow.client.health(Duration::from_secs(5)).await;
+    let (health, failed_runs) = airflow.client.health(Duration::from_secs(5)).await;
 
     assert_eq!(
         health,
@@ -133,6 +143,16 @@ async fn health_reads_the_three_counts(airflow: &Airflow, api: &str) {
             running_runs: Some(2),
             import_errors: Some(1),
         }
+    );
+    let listed: Vec<(&str, &str)> = failed_runs
+        .iter()
+        .map(|run| (&*run.dag_id, &*run.dag_run_id))
+        .collect();
+    assert_eq!(listed, [("etl", "run_2"), ("load", "run_1")]);
+    assert_eq!(failed_runs[0].state, DagRunState::Failed);
+    assert_eq!(
+        failed_runs[0].end_date,
+        Some(time::macros::datetime!(2026-01-01 10:00 UTC))
     );
     // Failed runs are those that ended in the last 24 hours; running runs
     // have no end date to filter on.
@@ -170,7 +190,7 @@ async fn an_environment_slower_than_the_timeout_is_unreachable() {
 
     let health = airflow.client.health(Duration::from_millis(50)).await;
 
-    assert_eq!(health, Health::Unreachable);
+    assert_eq!(health, (Health::Unreachable, vec![]));
 }
 
 #[tokio::test]
@@ -183,14 +203,17 @@ async fn an_environment_that_answers_only_errors_is_unreachable() {
 
     let health = airflow.client.health(Duration::from_secs(5)).await;
 
-    assert_eq!(health, Health::Unreachable);
+    assert_eq!(health, (Health::Unreachable, vec![]));
 }
 
 #[tokio::test]
 async fn a_count_the_user_may_not_read_is_left_out() {
     let airflow = Airflow::v2().await;
     airflow
-        .get("/api/v2/dags/~/dagRuns", json!({ "total_entries": 4 }))
+        .get(
+            "/api/v2/dags/~/dagRuns",
+            json!({ "dag_runs": [], "total_entries": 4 }),
+        )
         .await;
     Mock::given(method("GET"))
         .and(path("/api/v2/importErrors"))
@@ -198,7 +221,7 @@ async fn a_count_the_user_may_not_read_is_left_out() {
         .mount(&airflow.server)
         .await;
 
-    let health = airflow.client.health(Duration::from_secs(5)).await;
+    let (health, _) = airflow.client.health(Duration::from_secs(5)).await;
 
     assert_eq!(
         health,
@@ -207,5 +230,32 @@ async fn a_count_the_user_may_not_read_is_left_out() {
             running_runs: Some(4),
             import_errors: None,
         }
+    );
+}
+
+#[tokio::test]
+async fn failed_runs_are_not_listed_when_their_request_fails() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get("/api/v2/importErrors", json!({ "total_entries": 0 }))
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/dags/~/dagRuns"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&airflow.server)
+        .await;
+
+    let health = airflow.client.health(Duration::from_secs(5)).await;
+
+    assert_eq!(
+        health,
+        (
+            Health::Reachable {
+                failed_runs: None,
+                running_runs: None,
+                import_errors: Some(0),
+            },
+            vec![]
+        )
     );
 }

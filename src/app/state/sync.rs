@@ -1,6 +1,8 @@
+use std::cmp::Reverse;
 use std::sync::Arc;
 
 use super::App;
+use crate::app::model::config::FailedRun;
 use crate::app::navigation::Level;
 
 /// Collect autocomplete candidates: sorted, de-duplicated, blanks dropped.
@@ -131,6 +133,38 @@ impl App {
                     .iter()
                     .map(|(name, env)| (name.to_string(), env.health))
                     .collect();
+                // Latest first. The full tie-break keeps rows that ended at
+                // the same time in one order, whatever order the map gives.
+                let mut failed_runs: Vec<FailedRun> = self
+                    .environment_state
+                    .environments
+                    .iter()
+                    .flat_map(|(name, env)| {
+                        env.failed_runs.iter().map(|run| FailedRun {
+                            environment: name.to_string(),
+                            run: run.clone(),
+                        })
+                    })
+                    .collect();
+                failed_runs.sort_by_cached_key(|failed| {
+                    (
+                        Reverse(failed.run.end_date),
+                        failed.environment.clone(),
+                        failed.run.dag_id.to_string(),
+                        failed.run.dag_run_id.to_string(),
+                    )
+                });
+                let dag_ids = distinct(failed_runs.iter().map(|f| f.run.dag_id.to_string()));
+                let environments = distinct(failed_runs.iter().map(|f| f.environment.clone()));
+                // An emptied list has no cursor; put it on the first row once
+                // runs come back.
+                if failed_runs.is_empty() {
+                    self.configs.failed_runs.reset_cursor();
+                }
+                self.configs.failed_runs.set_items(failed_runs);
+                let filter = self.configs.failed_runs.filter_mut();
+                filter.set_primary_values("dag_id", dag_ids);
+                filter.set_field_values("environment", environments);
                 let config_names: Vec<String> = self
                     .configs
                     .table

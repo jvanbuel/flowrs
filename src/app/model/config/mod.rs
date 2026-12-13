@@ -15,7 +15,12 @@ use crate::ui::theme::theme;
 use flowrs_config::AirflowConfig;
 
 mod commands;
+mod failed_runs;
 
+pub use failed_runs::FailedRun;
+use failed_runs::FailedRunsPanel;
+
+use super::filter::FilterStateMachine;
 use super::table_panel::{self, TablePanel};
 use super::{FilterableTable, KeyResult, Model, Popup};
 use crate::ui::common::create_headers;
@@ -28,6 +33,10 @@ pub struct ConfigModel {
     /// Health per environment name. An environment without an entry has no
     /// client, and shows as down.
     pub health: HashMap<String, Health>,
+    /// The failed DAG runs of every environment, latest first.
+    pub failed_runs: FilterableTable<FailedRun>,
+    /// Whether the failed runs are on screen in place of the environments.
+    pub showing_failed_runs: bool,
     /// Unified popup state (error, commands, or none for this model)
     pub popup: Popup,
 }
@@ -39,9 +48,14 @@ impl ConfigModel {
         let config_names: Vec<String> = configs.iter().map(|c| c.name.clone()).collect();
         table.filter_mut().set_primary_values("name", config_names);
 
+        let mut failed_runs = FilterableTable::new();
+        failed_runs.reset_cursor();
+
         Self {
             table,
             health: HashMap::new(),
+            failed_runs,
+            showing_failed_runs: false,
             popup: Popup::None,
         }
     }
@@ -54,11 +68,31 @@ impl ConfigModel {
         model
     }
 
-    /// The environment under the cursor, as a navigation selection.
+    /// The environment under the cursor, as a navigation selection. `None`
+    /// while the failed runs are on screen; see [`Self::failed_run`].
     pub fn selection(&self) -> Option<Selection> {
+        if self.showing_failed_runs {
+            return None;
+        }
         self.table
             .current()
             .map(|config| Selection::Environment(config.name.clone()))
+    }
+
+    /// The failed run under the cursor, while the failed runs are on screen.
+    pub fn failed_run(&self) -> Option<&FailedRun> {
+        self.failed_runs
+            .current()
+            .filter(|_| self.showing_failed_runs)
+    }
+
+    /// The filter of the view on screen.
+    pub fn filter(&self) -> &FilterStateMachine {
+        if self.showing_failed_runs {
+            self.failed_runs.filter()
+        } else {
+            self.table.filter()
+        }
     }
 
     /// Handle model-specific keys
@@ -71,6 +105,10 @@ impl ConfigModel {
                     ))]);
                 }
                 KeyResult::PassThrough
+            }
+            KeyCode::Char('f') => {
+                self.showing_failed_runs = true;
+                KeyResult::Consumed
             }
             KeyCode::Char('?') => {
                 self.popup.show_commands(&CONFIG_COMMAND_POP_UP);
@@ -101,6 +139,14 @@ impl Model for ConfigModel {
         event: &FlowrsEvent,
         ctx: &Path,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
+        if self.showing_failed_runs {
+            let mut panel = FailedRunsPanel {
+                table: &mut self.failed_runs,
+                popup: &mut self.popup,
+                showing: &mut self.showing_failed_runs,
+            };
+            return table_panel::update(&mut panel, event, ctx);
+        }
         table_panel::update(self, event, ctx)
     }
 }
@@ -137,8 +183,14 @@ fn count_cell(count: Option<u64>, alert: Color) -> Line<'static> {
 
 impl Widget for &mut ConfigModel {
     fn render(self, area: Rect, buf: &mut Buffer) {
+        if self.showing_failed_runs {
+            self.render_failed_runs(area, buf);
+            (&self.popup).render(area, buf);
+            return;
+        }
         let content_area = self.table.render_with_filter(area, buf);
         let t = theme();
+        let failed_total = self.failed_total();
 
         // Endpoint needs room first: a narrow area drops Version, then Managed.
         let managed = area.width >= MANAGED_MIN_WIDTH;
@@ -219,7 +271,9 @@ impl Widget for &mut ConfigModel {
                     .border_type(BorderType::Rounded)
                     .borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM)
                     .border_style(t.border_style)
-                    .title(" Press <?> to see available commands ");
+                    .title(format!(
+                        " Environments | <f> failed runs: {failed_total} | <?> commands "
+                    ));
                 if let Some(title) = self.table.status_title() {
                     block.title_bottom(title)
                 } else {
@@ -283,6 +337,117 @@ mod tests {
         (0..area.height)
             .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect())
             .collect()
+    }
+
+    fn press(model: &mut ConfigModel, key: char) {
+        use crossterm::event::{KeyEvent, KeyModifiers};
+        let key = FlowrsEvent::Key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
+        model.update(&key, &Path::None);
+    }
+
+    #[test]
+    fn f_switches_between_the_environments_and_their_failed_runs() {
+        let config = FlowrsConfig::parse_toml(CONFIG).unwrap();
+        let mut model = ConfigModel::new(&config.servers);
+        model.table.state_mut().select(Some(0));
+        model.failed_runs.set_items(vec![failed_run()]);
+        assert!(model.selection().is_some());
+        assert_eq!(model.failed_run(), None);
+
+        press(&mut model, 'f');
+        assert!(model.showing_failed_runs);
+        assert_eq!(model.selection(), None);
+        assert_eq!(model.failed_run(), Some(&failed_run()));
+        // The commands popup opens over this view too, and takes the key.
+        press(&mut model, '?');
+        press(&mut model, 'f');
+        assert!(model.showing_failed_runs);
+        press(&mut model, 'q');
+
+        press(&mut model, 'f');
+        assert!(!model.showing_failed_runs);
+
+        // An `f` typed into the filter is text.
+        press(&mut model, '/');
+        press(&mut model, 'f');
+        assert!(!model.showing_failed_runs);
+    }
+
+    #[test]
+    fn the_failed_runs_view_filters_on_dag_id() {
+        let config = FlowrsConfig::parse_toml(CONFIG).unwrap();
+        let mut model = ConfigModel::new(&config.servers);
+        let mut other = failed_run();
+        other.run.dag_id = "export".into();
+        model.failed_runs.set_items(vec![failed_run(), other]);
+        press(&mut model, 'f');
+
+        press(&mut model, '/');
+        for key in "ware".chars() {
+            press(&mut model, key);
+        }
+
+        assert!(model.filter().is_active());
+        assert_eq!(model.failed_runs.len(), 1);
+        assert_eq!(model.failed_run(), Some(&failed_run()));
+        assert!(model.showing_failed_runs);
+    }
+
+    const DAG_ID: &str = "warehouse_daily_load_v2";
+    const RUN_ID: &str = "scheduled__2026-01-01T09:55:00+00:00";
+
+    fn failed_run() -> FailedRun {
+        use time::macros::datetime;
+        FailedRun {
+            environment: "prod".to_string(),
+            run: crate::airflow::model::common::DagRun {
+                dag_id: DAG_ID.into(),
+                dag_run_id: RUN_ID.into(),
+                start_date: Some(datetime!(2026-01-01 09:55 UTC)),
+                end_date: Some(datetime!(2026-01-01 10:00 UTC)),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn the_failed_runs_view_shows_each_run_and_how_many_are_left_out() {
+        for width in [80, 120] {
+            let config = FlowrsConfig::parse_toml(CONFIG).unwrap();
+            let mut model = ConfigModel::new(&config.servers);
+            model.health.insert(
+                "prod".to_string(),
+                Health::Reachable {
+                    failed_runs: Some(212),
+                    running_runs: None,
+                    import_errors: None,
+                },
+            );
+            model.failed_runs.set_items(vec![failed_run()]);
+            model.showing_failed_runs = true;
+
+            let area = Rect::new(0, 0, width, 8);
+            let mut buf = Buffer::empty(area);
+            model.render(area, &mut buf);
+            let lines: Vec<String> = (0..area.height)
+                .map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect())
+                .collect();
+
+            assert!(
+                lines[0].contains("Failed runs, last 24h: 1 of 212"),
+                "{lines:#?}"
+            );
+            for header in ["Environment", "DAG", "Run id", "Ended", "Duration"] {
+                assert!(lines[1].contains(header), "{header} in {lines:#?}");
+            }
+            let row = &lines[2];
+            for cell in ["prod", DAG_ID, "2026-01-01 10:00:00", "5m"] {
+                assert!(row.contains(cell), "{cell} in {lines:#?}");
+            }
+            // The run id is cut on a narrow panel, and whole on a wide one.
+            assert!(row.contains("scheduled"), "{lines:#?}");
+            assert_eq!(row.contains(RUN_ID), width == 120, "{lines:#?}");
+        }
     }
 
     /// The health cells of the row that shows `endpoint` in full.

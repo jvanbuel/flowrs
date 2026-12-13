@@ -347,8 +347,8 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
             browser::handle_open_item(&app, &client, item, &env_name);
         }
         WorkerMessage::CheckHealth => {
-            let health = client.health(HEALTH_TIMEOUT).await;
-            report(&app, &env_name, Outcome::Health(health));
+            let (health, failed_runs) = client.health(HEALTH_TIMEOUT).await;
+            report(&app, &env_name, Outcome::Health(health, failed_runs));
         }
     }
 
