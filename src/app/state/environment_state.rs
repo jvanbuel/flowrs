@@ -22,6 +22,8 @@ pub struct EnvironmentData {
 
     /// Result of the last health check, kept while the next one runs.
     pub health: Health,
+    /// The failed DAG runs the last health check found, latest first.
+    pub failed_runs: Vec<DagRun>,
 
     /// Result of `list_dags()` — sorted alphabetically by `dag_id` on write.
     fetched_dags: Arc<[Dag]>,
@@ -67,6 +69,7 @@ impl EnvironmentData {
         Self {
             client,
             health: Health::default(),
+            failed_runs: Vec::new(),
             fetched_dags: Arc::default(),
             dags: Arc::default(),
             dag_stats: Arc::default(),

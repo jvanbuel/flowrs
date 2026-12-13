@@ -18,6 +18,7 @@ use environment_state::{EnvironmentStateContainer, FetchTicket, Fetched, Patch, 
 use flowrs_config::FlowrsConfig;
 use throbber_widgets_tui::ThrobberState;
 
+use super::model::config::FailedRun;
 use super::model::{config::ConfigModel, logs::LogModel, taskinstances::TaskInstanceModel};
 
 /// Ticks between two health checks of every environment: 30 seconds at the
@@ -161,6 +162,11 @@ impl App {
     /// Move forward onto the item under the active panel's cursor, and
     /// return the refreshes the new level needs.
     pub fn go_forward(&mut self) -> Vec<WorkerMessage> {
+        if self.navigation.level() == Level::Environments {
+            if let Some(failed) = self.configs.failed_run().cloned() {
+                return self.go_to_failed_run(&failed);
+            }
+        }
         let selection = match self.navigation.level() {
             Level::Environments => self.configs.selection(),
             Level::Dags => self.dags.selection(),
@@ -182,6 +188,28 @@ impl App {
         let step = self.navigation.select(&selection);
         self.apply(&step);
         step.messages
+    }
+
+    /// Move from the failed runs of all environments onto one of them: walk
+    /// down its environment, DAG and DAG run, as the user would, and return
+    /// the refreshes of every level passed. Stays put, with an error, if the
+    /// environment cannot be activated.
+    fn go_to_failed_run(&mut self, failed: &FailedRun) -> Vec<WorkerMessage> {
+        if let Err(e) = self.activate_environment(&failed.environment) {
+            self.configs.popup.show_error(vec![e.to_string()]);
+            return vec![];
+        }
+        let mut messages = vec![];
+        for selection in [
+            Selection::Environment(failed.environment.clone()),
+            Selection::Dag(failed.run.dag_id.clone()),
+            Selection::DagRun(failed.run.dag_run_id.clone()),
+        ] {
+            let step = self.navigation.select(&selection);
+            self.apply(&step);
+            messages.extend(step.messages);
+        }
+        messages
     }
 
     /// Move back one level.
@@ -471,13 +499,169 @@ mod tests {
         app.environment_state.activate(&dev).unwrap();
         app.environment_state.set_active_environment("prod".into());
 
-        app.receive("dev", Outcome::Health(Health::Unreachable));
+        app.receive("dev", Outcome::Health(Health::Unreachable, vec![]));
 
         assert_eq!(app.configs.health.get("dev"), Some(&Health::Unreachable));
         assert_eq!(app.configs.health.get("prod"), Some(&Health::Loading));
         // "broken" has no client, so it has no entry and shows as down.
         assert_eq!(app.configs.health.get("broken"), None);
         assert_eq!(shown_error(&app), None);
+    }
+
+    /// A run of `dag_id` that failed at `hour` o'clock.
+    fn failed(dag_id: &str, dag_run_id: &str, hour: u8) -> DagRun {
+        DagRun {
+            end_date: Some(
+                time::macros::datetime!(2026-01-01 0:00 UTC)
+                    .replace_hour(hour)
+                    .unwrap(),
+            ),
+            state: DagRunState::Failed,
+            ..dag_run(dag_id, dag_run_id)
+        }
+    }
+
+    /// An app on the environment list, where health checks found failed
+    /// runs `r2` and `r1` of DAG `a` in `prod` and `r3` of DAG `b` in `dev`.
+    fn app_with_failed_runs() -> App {
+        use crate::airflow::model::common::Health;
+
+        let mut app = app_on_dag_list();
+        let dev = app.configs.table.all()[1].clone();
+        app.environment_state.activate(&dev).unwrap();
+        app.environment_state.set_active_environment("prod".into());
+        app.go_back();
+        let found = |count| Health::Reachable {
+            failed_runs: Some(count),
+            running_runs: Some(0),
+            import_errors: Some(0),
+        };
+        app.receive(
+            "prod",
+            Outcome::Health(found(2), vec![failed("a", "r2", 10), failed("a", "r1", 8)]),
+        );
+        app.receive("dev", Outcome::Health(found(1), vec![failed("b", "r3", 9)]));
+        app
+    }
+
+    fn listed_failed_runs(app: &App) -> Vec<(String, String)> {
+        app.configs
+            .failed_runs
+            .all()
+            .iter()
+            .map(|failed| {
+                (
+                    failed.environment.clone(),
+                    failed.run.dag_run_id.to_string(),
+                )
+            })
+            .collect()
+    }
+
+    fn row(environment: &str, dag_run_id: &str) -> (String, String) {
+        (environment.to_string(), dag_run_id.to_string())
+    }
+
+    #[test]
+    fn failed_runs_of_all_environments_are_listed_latest_first() {
+        let app = app_with_failed_runs();
+        assert_eq!(
+            listed_failed_runs(&app),
+            [row("prod", "r2"), row("dev", "r3"), row("prod", "r1")]
+        );
+    }
+
+    #[test]
+    fn an_unreachable_environment_lists_nothing_and_leaves_the_others() {
+        use crate::airflow::model::common::Health;
+
+        let mut app = app_with_failed_runs();
+        app.receive("dev", Outcome::Health(Health::Unreachable, vec![]));
+
+        assert_eq!(
+            listed_failed_runs(&app),
+            [row("prod", "r2"), row("prod", "r1")]
+        );
+    }
+
+    #[test]
+    fn the_cursor_returns_when_the_failed_runs_come_back() {
+        use crate::airflow::model::common::Health;
+
+        let mut app = app_with_failed_runs();
+        app.configs.showing_failed_runs = true;
+        assert!(app.configs.failed_run().is_some());
+
+        for environment in ["prod", "dev"] {
+            app.receive(environment, Outcome::Health(Health::Unreachable, vec![]));
+        }
+        assert_eq!(app.configs.failed_run(), None);
+        app.receive(
+            "dev",
+            Outcome::Health(Health::Loading, vec![failed("b", "r3", 9)]),
+        );
+
+        assert!(app.configs.failed_run().is_some());
+    }
+
+    #[test]
+    fn entering_a_failed_run_walks_down_to_its_task_instances() {
+        let mut app = app_with_failed_runs();
+        app.configs.showing_failed_runs = true;
+        app.configs.failed_runs.state_mut().select(Some(1));
+
+        let messages: Vec<String> = app.go_forward().iter().map(|m| format!("{m:?}")).collect();
+
+        assert_eq!(app.navigation.level(), Level::TaskInstances);
+        let path = app.navigation.path();
+        assert_eq!(path.environment().map(String::as_str), Some("dev"));
+        assert_eq!(path.dag_id().map(|id| &**id), Some("b"));
+        assert_eq!(path.dag_run_id().map(|id| &**id), Some("r3"));
+        assert!(app.is_showing("dev"));
+        assert_eq!(app.config.active_server.as_deref(), Some("dev"));
+        // Every level passed is refreshed, as if the user had walked there.
+        let kinds: Vec<&str> = messages
+            .iter()
+            .map(|m| m.split([' ', '{']).next().unwrap())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "UpdateDagsAndStats",
+                "UpdateDagRuns",
+                "UpdateTasks",
+                "UpdateTaskInstances"
+            ]
+        );
+
+        // Esc walks back up the normal way, to the view the user left.
+        app.go_back();
+        assert_eq!(app.navigation.level(), Level::DagRuns);
+        app.go_back();
+        assert_eq!(app.navigation.level(), Level::Dags);
+        app.go_back();
+        assert_eq!(app.navigation.level(), Level::Environments);
+        assert!(app.configs.showing_failed_runs);
+    }
+
+    #[test]
+    fn a_failed_run_of_an_environment_that_cannot_be_activated_is_not_entered() {
+        use crate::app::model::config::FailedRun;
+
+        let mut app = app_with_failed_runs();
+        app.configs.showing_failed_runs = true;
+        // "broken" has no client, so only a row put here can name it.
+        app.configs.failed_runs.set_items(vec![FailedRun {
+            environment: "broken".to_string(),
+            run: failed("a", "r1", 8),
+        }]);
+
+        let messages = app.go_forward();
+
+        assert!(messages.is_empty());
+        assert_eq!(app.navigation.level(), Level::Environments);
+        assert!(app.is_showing("prod"));
+        assert!(matches!(app.configs.popup, Popup::Error(_)));
     }
 
     /// The messages the next poll of the level on screen sends.

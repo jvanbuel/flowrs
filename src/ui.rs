@@ -99,8 +99,8 @@ pub fn draw_ui(f: &mut Frame, app: &Arc<Mutex<App>>) {
     match app.navigation.level() {
         Level::Environments => {
             app.configs.render(panel_area, f.buffer_mut());
-            if app.configs.table.filter().is_active() {
-                f.set_cursor_position(app.configs.table.filter().cursor_position);
+            if app.configs.filter().is_active() {
+                f.set_cursor_position(app.configs.filter().cursor_position);
             }
         }
         Level::Dags => {

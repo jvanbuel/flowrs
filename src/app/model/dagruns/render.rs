@@ -16,10 +16,11 @@ use super::popup::DagRunPopUp;
 use super::DagRunModel;
 
 // Parse the row time format once rather than on every row of every frame.
-static ROW_TIME_FORMAT: LazyLock<format_description::OwnedFormatItem> = LazyLock::new(|| {
-    format_description::parse_owned::<2>(TIME_FORMAT)
-        .expect("TIME_FORMAT constant should be a valid time format")
-});
+pub(crate) static ROW_TIME_FORMAT: LazyLock<format_description::OwnedFormatItem> =
+    LazyLock::new(|| {
+        format_description::parse_owned::<2>(TIME_FORMAT)
+            .expect("TIME_FORMAT constant should be a valid time format")
+    });
 
 impl Widget for &mut DagRunModel {
     fn render(self, area: Rect, buf: &mut ratatui::prelude::Buffer) {

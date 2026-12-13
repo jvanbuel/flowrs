@@ -266,15 +266,35 @@ impl AirflowClient {
         Ok(count.total_entries)
     }
 
-    /// How many DAG runs, over all DAGs, are in `state`. With `ended_since`
-    /// (an RFC 3339 time), only runs that ended at or after it are counted.
-    pub async fn count_dag_runs(&self, state: &str, ended_since: Option<&str>) -> Result<u64> {
-        let mut query = vec![("state", state)];
-        if let Some(since) = ended_since {
-            query.push(("end_date_gte", since));
-        }
-        self.count(&["dags", "~", "dagRuns"], &query, "DAG run count response")
-            .await
+    /// How many DAG runs, over all DAGs, are in `state`.
+    pub async fn count_dag_runs(&self, state: &str) -> Result<u64> {
+        self.count(
+            &["dags", "~", "dagRuns"],
+            &[("state", state)],
+            "DAG run count response",
+        )
+        .await
+    }
+
+    /// The failed DAG runs, over all DAGs, that ended at or after
+    /// `ended_since` (an RFC 3339 time): the `limit` that ended last, latest
+    /// first. `total_entries` counts all of them.
+    pub async fn fetch_failed_dag_runs(
+        &self,
+        ended_since: &str,
+        limit: usize,
+    ) -> Result<DagRunList> {
+        let request = self
+            .request(Method::GET, &["dags", "~", "dagRuns"])
+            .await?
+            .query(&[
+                ("state", "failed"),
+                ("end_date_gte", ended_since),
+                ("order_by", "-end_date"),
+                ("limit", &limit.to_string()),
+            ]);
+        let response = self.execute(request).await?;
+        read_json(response, "failed DAG runs response").await
     }
 
     /// How many DAG files failed to import.
