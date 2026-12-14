@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.1](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.0...flowrs-tui-v0.18.1) - 2026-12-14
+
+### Other
+
+- *(deps)* bump aws-config from 1.13.4 to 1.14.0
+- *(deps)* bump serde from 1.0.229 to 1.0.230
+- *(deps)* bump serde_json from 1.0.154 to 1.0.157
+- *(deps)* bump chrono from 0.4.45 to 0.4.46
+
 ## [0.17.1](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.17.0...flowrs-tui-v0.17.1) - 2026-11-30
 
 ### Other
