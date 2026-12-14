@@ -8,12 +8,17 @@
 mod v1;
 mod v2;
 
+use std::time::Duration;
+
 use flowrs_airflow::{AirflowAuth, AirflowConfig, AirflowVersion, BasicAuth};
-use serde_json::Value;
+use serde_json::{json, Value};
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::FlowrsClient;
+use crate::airflow::model::common::Health;
 
 /// A fake Airflow server and a client pointed at it.
 struct Airflow {
@@ -91,4 +96,116 @@ impl Airflow {
         assert_eq!(requests.len(), 1, "expected exactly one request");
         requests.remove(0)
     }
+}
+
+/// Answer the three health requests under `api` (`/api/v1` or `/api/v2`),
+/// and check what `health` makes of them.
+async fn health_reads_the_three_counts(airflow: &Airflow, api: &str) {
+    let runs = format!("{api}/dags/~/dagRuns");
+    airflow
+        .get_with_query(
+            &runs,
+            &[("state", "failed"), ("limit", "1")],
+            json!({ "dag_runs": [], "total_entries": 3 }),
+        )
+        .await;
+    airflow
+        .get_with_query(
+            &runs,
+            &[("state", "running"), ("limit", "1")],
+            json!({ "dag_runs": [], "total_entries": 2 }),
+        )
+        .await;
+    airflow
+        .get_with_query(
+            &format!("{api}/importErrors"),
+            &[("limit", "1")],
+            json!({ "import_errors": [], "total_entries": 1 }),
+        )
+        .await;
+
+    let health = airflow.client.health(Duration::from_secs(5)).await;
+
+    assert_eq!(
+        health,
+        Health::Reachable {
+            failed_runs: Some(3),
+            running_runs: Some(2),
+            import_errors: Some(1),
+        }
+    );
+    // Failed runs are those that ended in the last 24 hours; running runs
+    // have no end date to filter on.
+    let requests = airflow.server.received_requests().await.unwrap();
+    let query_of = |state: &str| {
+        requests
+            .iter()
+            .map(|request| request.url.query_pairs().into_owned().collect::<Vec<_>>())
+            .find(|query| query.contains(&("state".to_string(), state.to_string())))
+            .unwrap()
+    };
+    let since = query_of("failed")
+        .into_iter()
+        .find_map(|(name, value)| (name == "end_date_gte").then_some(value))
+        .expect("failed runs are counted since a time");
+    let since = OffsetDateTime::parse(&since, &Rfc3339).unwrap();
+    let age = OffsetDateTime::now_utc() - since;
+    assert!((age - time::Duration::hours(24)).abs() < time::Duration::minutes(1));
+    assert!(query_of("running")
+        .iter()
+        .all(|(name, _)| name != "end_date_gte"));
+}
+
+#[tokio::test]
+async fn an_environment_slower_than_the_timeout_is_unreachable() {
+    let airflow = Airflow::v2().await;
+    Mock::given(method("GET"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "total_entries": 0 }))
+                .set_delay(Duration::from_secs(5)),
+        )
+        .mount(&airflow.server)
+        .await;
+
+    let health = airflow.client.health(Duration::from_millis(50)).await;
+
+    assert_eq!(health, Health::Unreachable);
+}
+
+#[tokio::test]
+async fn an_environment_that_answers_only_errors_is_unreachable() {
+    let airflow = Airflow::v2().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&airflow.server)
+        .await;
+
+    let health = airflow.client.health(Duration::from_secs(5)).await;
+
+    assert_eq!(health, Health::Unreachable);
+}
+
+#[tokio::test]
+async fn a_count_the_user_may_not_read_is_left_out() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get("/api/v2/dags/~/dagRuns", json!({ "total_entries": 4 }))
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v2/importErrors"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&airflow.server)
+        .await;
+
+    let health = airflow.client.health(Duration::from_secs(5)).await;
+
+    assert_eq!(
+        health,
+        Health::Reachable {
+            failed_runs: Some(4),
+            running_runs: Some(4),
+            import_errors: None,
+        }
+    );
 }

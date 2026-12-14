@@ -434,3 +434,9 @@ async fn list_task_instances_reads_past_a_server_page_limit() {
 
     assert_eq!(list.task_instances.len(), 45);
 }
+
+#[tokio::test]
+async fn health_counts_runs_over_all_dags_and_import_errors() {
+    let airflow = Airflow::v1().await;
+    super::health_reads_the_three_counts(&airflow, "/api/v1").await;
+}

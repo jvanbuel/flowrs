@@ -125,6 +125,12 @@ impl App {
                 }
             }
             Level::Environments => {
+                self.configs.health = self
+                    .environment_state
+                    .environments
+                    .iter()
+                    .map(|(name, env)| (name.to_string(), env.health))
+                    .collect();
                 let config_names: Vec<String> = self
                     .configs
                     .table

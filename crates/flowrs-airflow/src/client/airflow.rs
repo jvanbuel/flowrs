@@ -24,6 +24,12 @@ pub struct AirflowClient {
     version: AirflowVersion,
 }
 
+/// The size of a list, read without its items.
+#[derive(serde::Deserialize)]
+struct Count {
+    total_entries: u64,
+}
+
 /// A list response that Airflow returns page by page.
 trait Page: DeserializeOwned {
     type Item;
@@ -245,6 +251,36 @@ impl AirflowClient {
         };
         let response = self.execute(request).await?;
         read_json(response, "DAG stats response").await
+    }
+
+    /// How many items the list at `segments` holds for `query`, read from the
+    /// `total_entries` of a one-item page.
+    async fn count(&self, segments: &[&str], query: &[(&str, &str)], context: &str) -> Result<u64> {
+        let request = self
+            .request(Method::GET, segments)
+            .await?
+            .query(&[("limit", "1")])
+            .query(query);
+        let response = self.execute(request).await?;
+        let count: Count = read_json(response, context).await?;
+        Ok(count.total_entries)
+    }
+
+    /// How many DAG runs, over all DAGs, are in `state`. With `ended_since`
+    /// (an RFC 3339 time), only runs that ended at or after it are counted.
+    pub async fn count_dag_runs(&self, state: &str, ended_since: Option<&str>) -> Result<u64> {
+        let mut query = vec![("state", state)];
+        if let Some(since) = ended_since {
+            query.push(("end_date_gte", since));
+        }
+        self.count(&["dags", "~", "dagRuns"], &query, "DAG run count response")
+            .await
+    }
+
+    /// How many DAG files failed to import.
+    pub async fn count_import_errors(&self) -> Result<u64> {
+        self.count(&["importErrors"], &[], "import error count response")
+            .await
     }
 
     pub async fn fetch_tasks(&self, dag_id: &str) -> Result<TaskList> {

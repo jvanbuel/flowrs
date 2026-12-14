@@ -17,8 +17,10 @@ use crate::error::{AirflowError, Result};
 /// lifetimes.
 const CREDENTIAL_TTL: Duration = Duration::from_secs(60);
 
-/// Runs a helper command and caches its trimmed stdout for [`CREDENTIAL_TTL`],
-/// single-flighting concurrent refreshes. Shared by the token and cookie
+/// Runs a helper command and caches its trimmed stdout, or its failure, for
+/// [`CREDENTIAL_TTL`], single-flighting concurrent refreshes. A broken command
+/// runs once per window, not once per request, and every request in the
+/// window fails with its error. Shared by the token and cookie
 /// command-based auth providers.
 pub(super) struct CachedCommand {
     cmd: String,
@@ -26,9 +28,10 @@ pub(super) struct CachedCommand {
     label: &'static str,
     /// Static provider name passed to [`AirflowError::auth`].
     provider: &'static str,
-    /// Cached `(value, fetched_at)`, refreshed once `CREDENTIAL_TTL` elapses. The
-    /// async mutex also single-flights concurrent refreshes.
-    cached: tokio::sync::Mutex<Option<(String, Instant)>>,
+    /// Cached `(value or error message, fetched_at)`, refreshed once
+    /// `CREDENTIAL_TTL` elapses. The async mutex also single-flights
+    /// concurrent refreshes.
+    cached: tokio::sync::Mutex<Option<(Result<String, String>, Instant)>>,
 }
 
 impl CachedCommand {
@@ -45,8 +48,8 @@ impl CachedCommand {
         &self.cmd
     }
 
-    /// Return the cached credential, refreshing via the helper command once the
-    /// TTL elapses.
+    /// Return the cached credential or failure, refreshing via the helper
+    /// command once the TTL elapses.
     pub async fn value(&self) -> Result<String> {
         let mut cached = self.cached.lock().await;
 
@@ -56,15 +59,15 @@ impl CachedCommand {
 
         if !fresh {
             info!("🔑 {} Auth (command): refreshing", self.label);
-            let value = self
-                .fetch()
-                .await
-                .map_err(|e| AirflowError::auth(self.provider, &e))?;
+            let value = self.fetch().await.map_err(|e| format!("{e:#}"));
             *cached = Some((value, Instant::now()));
         }
 
         let (value, _) = cached.as_ref().expect("value cached above");
-        Ok(value.clone())
+        value.clone().map_err(|message| AirflowError::Auth {
+            provider: self.provider,
+            message,
+        })
     }
 
     /// Run the helper command off the async runtime.
@@ -202,6 +205,28 @@ mod tests {
             error.to_string().contains("printed nothing"),
             "got: {error}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_failing_command_runs_once_and_keeps_failing_with_its_error() {
+        let marker = std::env::temp_dir().join(format!(
+            "flowrs-cmd-cache-{}-{}",
+            std::process::id(),
+            "failure"
+        ));
+        let _ = std::fs::remove_file(&marker);
+        let cmd = format!("echo run >> {}; echo broken >&2; exit 3", marker.display());
+        let provider = CommandTokenProvider::new(cmd);
+
+        let first = provider.authenticate(get()).await.unwrap_err().to_string();
+        let second = provider.authenticate(get()).await.unwrap_err().to_string();
+
+        let runs = std::fs::read_to_string(&marker).unwrap().lines().count();
+        let _ = std::fs::remove_file(&marker);
+        assert_eq!(runs, 1, "a failing helper command should not rerun");
+        assert!(first.contains("exit code Some(3)"), "got: {first}");
+        assert!(first.contains("broken"), "got: {first}");
+        assert_eq!(first, second);
     }
 
     #[tokio::test]
