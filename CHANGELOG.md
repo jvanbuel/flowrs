@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.2](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.1...flowrs-tui-v0.18.2) - 2026-12-14
+
+### Other
+
+- Replace the README logo with an SVG
+
 ## [0.18.1](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.0...flowrs-tui-v0.18.1) - 2026-12-14
 
 ### Other
