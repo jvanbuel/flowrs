@@ -1,4 +1,4 @@
-![flowrs_logo](https://media.githubusercontent.com/media/jvanbuel/flowrs/main/image/README/1683789045509.png)
+![flowrs_logo](https://raw.githubusercontent.com/jvanbuel/flowrs/main/image/README/logo.svg)
 
 [![CI](https://github.com/jvanbuel/flowrs/actions/workflows/ci.yml/badge.svg)](https://github.com/jvanbuel/flowrs/actions/workflows/ci.yml)
 [![Crates.io](https://img.shields.io/crates/v/flowrs-tui.svg)](https://crates.io/crates/flowrs-tui)
