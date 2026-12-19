@@ -6,18 +6,33 @@ build-backend = "maturin"
 
 [project]
 name = "flowrs"
-description = "A Terminal User Interface (TUI) for Apache Airflow"
+description = "A terminal UI for Apache Airflow: monitor, inspect and manage DAGs, runs, tasks and logs across self-hosted Airflow, MWAA, Cloud Composer and Astronomer"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.9"
-keywords = ["airflow", "tui", "terminal", "dag", "ratatui"]
+keywords = [
+    "airflow",
+    "apache-airflow",
+    "tui",
+    "terminal",
+    "cli",
+    "dag",
+    "data-engineering",
+    "mwaa",
+    "cloud-composer",
+    "astronomer",
+    "ratatui",
+]
 authors = [{ name = "Jan Vanbuel", email = "jan@lightcone.be" }]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
     "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
     "Intended Audience :: System Administrators",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Rust",
     "Topic :: System :: Monitoring",
     "Topic :: Utilities",

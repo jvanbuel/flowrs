@@ -3,9 +3,11 @@ name = "flowrs-airflow"
 version = "0.15.0"
 edition = "2021"
 rust-version = "1.94.1"
-description = "Airflow API client library"
+description = "Apache Airflow REST API client for Airflow 2 and 3, with discovery of MWAA, Cloud Composer, Astronomer and Conveyor environments"
 license = "MIT"
 repository = "https://github.com/jvanbuel/flowrs"
+keywords = ["airflow", "api", "client", "mwaa", "composer"]
+categories = ["api-bindings", "web-programming::http-client"]
 
 [features]
 default = ["conveyor", "mwaa", "astronomer", "composer"]

@@ -64,9 +64,12 @@ name = "flowrs-tui"
 version = "0.18.1"
 edition = "2021"
 rust-version = "1.94.1"
-description = "Flowrs is a Terminal User Interface (TUI) for Apache Airflow"
+description = "A terminal UI for Apache Airflow: monitor, inspect and manage DAGs, runs, tasks and logs across self-hosted Airflow, MWAA, Cloud Composer and Astronomer"
 license = "MIT"
 repository = "https://github.com/jvanbuel/flowrs"
+readme = "README.md"
+keywords = ["airflow", "tui", "dag", "data-engineering", "terminal"]
+categories = ["command-line-utilities"]
 authors = ["jan@lightcone.be"]
 
 [[bin]]
