@@ -6,7 +6,7 @@ use crate::app::model::dagruns::popup::DagRunPopUp;
 use crate::app::model::dagruns::DagCodeView;
 use crate::app::model::dags::popup::DagPopUp;
 use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
-use crate::app::navigation::Level;
+use crate::app::navigation::{Level, Selection};
 
 use super::environment_state::{FetchTicket, Fetched, PatchId};
 use super::App;
@@ -35,7 +35,11 @@ pub enum Outcome {
     /// Open the trigger form of a DAG, with its cached param schema.
     TriggerForm { dag_id: DagId },
     /// The task graph of a DAG run, shown over the DAG runs panel.
-    DagGraph { dag_id: DagId, graph: DagGraphPopup },
+    DagGraph {
+        dag_id: DagId,
+        dag_run_id: DagRunId,
+        graph: DagGraphPopup,
+    },
     /// A request failed; the user sees the messages.
     Failed(Vec<String>),
 }
@@ -101,8 +105,17 @@ impl App {
                     _ => {}
                 }
             }
-            Outcome::DagGraph { dag_id, graph } => {
-                if self.navigation.level() == Level::DagRuns && self.is_for_dag_on_screen(&dag_id) {
+            Outcome::DagGraph {
+                dag_id,
+                dag_run_id,
+                graph,
+            } => {
+                // The graph opens over the run under the cursor, so it is
+                // shown only while that is still the run it was requested for.
+                if self.navigation.level() == Level::DagRuns
+                    && self.is_for_dag_on_screen(&dag_id)
+                    && self.dagruns.selection() == Some(Selection::DagRun(dag_run_id))
+                {
                     self.dagruns.popup.show_custom(DagRunPopUp::Graph(graph));
                 }
             }

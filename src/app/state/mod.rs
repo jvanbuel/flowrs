@@ -732,6 +732,35 @@ mod tests {
     }
 
     #[test]
+    fn a_graph_shows_only_over_the_run_it_was_requested_for() {
+        use crate::airflow::graph::TaskGraph;
+        use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
+
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        fetch_runs(
+            &mut app,
+            "a",
+            vec![dag_run("a", "run_a"), dag_run("a", "run_b")],
+        );
+        put_cursor_on(&mut app, 0);
+        assert_eq!(app.navigation.level(), Level::DagRuns);
+        let graph_for = |dag_run_id: &str| Outcome::DagGraph {
+            dag_id: "a".into(),
+            dag_run_id: dag_run_id.into(),
+            graph: DagGraphPopup::new(&TaskGraph::from_tasks(&[]), &[]),
+        };
+
+        // The cursor moved off the run the graph was requested for.
+        app.receive("prod", graph_for("run_b"));
+        assert!(matches!(app.dagruns.popup, Popup::None));
+
+        app.receive("prod", graph_for("run_a"));
+        assert!(matches!(app.dagruns.popup, Popup::Custom(_)));
+    }
+
+    #[test]
     fn the_trigger_form_opens_on_the_panel_the_user_is_on() {
         let mut app = app_on_dag_list();
         put_cursor_on(&mut app, 0);
