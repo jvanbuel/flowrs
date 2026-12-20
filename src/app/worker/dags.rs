@@ -143,7 +143,10 @@ pub async fn handle_get_dag_code(
 
     let outcome = match current_dag {
         Some(dag) => match client.get_dag_code(&dag).await {
-            Ok(code) => Outcome::DagCode(code),
+            Ok(code) => Outcome::DagCode {
+                dag_id: dag_id.clone(),
+                code,
+            },
             Err(e) => Outcome::Failed(vec![e.to_string()]),
         },
         None => Outcome::Failed(vec!["DAG not found".to_string()]),

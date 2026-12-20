@@ -6,7 +6,7 @@ use crate::app::model::dagruns::popup::DagRunPopUp;
 use crate::app::model::dagruns::DagCodeView;
 use crate::app::model::dags::popup::DagPopUp;
 use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
-use crate::app::navigation::Level;
+use crate::app::navigation::{Level, Selection};
 
 use super::environment_state::{FetchTicket, Fetched, PatchId};
 use super::App;
@@ -26,7 +26,7 @@ pub enum Outcome {
     /// The server's answer to a patched change.
     Settled { patch: PatchId, accepted: bool },
     /// A DAG's source code, to show on the panel that asked for it.
-    DagCode(String),
+    DagCode { dag_id: DagId, code: String },
     /// A DAG's param schema; `None` when the DAG has no params.
     DagParams {
         dag_id: DagId,
@@ -35,7 +35,11 @@ pub enum Outcome {
     /// Open the trigger form of a DAG, with its cached param schema.
     TriggerForm { dag_id: DagId },
     /// The task graph of a DAG run, shown over the DAG runs panel.
-    DagGraph(DagGraphPopup),
+    DagGraph {
+        dag_id: DagId,
+        dag_run_id: DagRunId,
+        graph: DagGraphPopup,
+    },
     /// A request failed; the user sees the messages.
     Failed(Vec<String>),
 }
@@ -74,7 +78,10 @@ impl App {
                     self.task_instances.gantt_data = gantt;
                 }
             }
-            Outcome::DagCode(code) => {
+            Outcome::DagCode { dag_id, code } => {
+                if !self.is_for_dag_on_screen(&dag_id) {
+                    return;
+                }
                 let view = Some(DagCodeView::new(&code));
                 match self.navigation.level() {
                     Level::Dags => self.dags.dag_code = view,
@@ -83,6 +90,9 @@ impl App {
                 }
             }
             Outcome::TriggerForm { dag_id } => {
+                if !self.is_for_dag_on_screen(&dag_id) {
+                    return;
+                }
                 let params = self
                     .environment_state
                     .environments
@@ -101,8 +111,16 @@ impl App {
                     log::debug!("Not opening the trigger form over a popup the user opened");
                 }
             }
-            Outcome::DagGraph(graph) => {
+            Outcome::DagGraph {
+                dag_id,
+                dag_run_id,
+                graph,
+            } => {
+                // The graph opens over the run under the cursor, so it is
+                // shown only while that is still the run it was requested for.
                 if self.navigation.level() == Level::DagRuns
+                    && self.is_for_dag_on_screen(&dag_id)
+                    && self.dagruns.selection() == Some(Selection::DagRun(dag_run_id))
                     && !self
                         .dagruns
                         .popup
@@ -113,5 +131,18 @@ impl App {
             }
             Outcome::Failed(errors) => self.show_error(errors),
         }
+    }
+
+    /// Whether a result requested for `dag_id` belongs on the panel on
+    /// screen. The DAG list shows results for the row the user asked from;
+    /// the levels below it belong to the selected DAG, so a result for any
+    /// other DAG, requested before the user moved on, is not shown.
+    fn is_for_dag_on_screen(&self, dag_id: &DagId) -> bool {
+        let belongs = self.navigation.level() == Level::Dags
+            || self.navigation.path().dag_id() == Some(dag_id);
+        if !belongs {
+            log::debug!("Not showing a result for {dag_id}, which is not the DAG on screen");
+        }
+        belongs
     }
 }
