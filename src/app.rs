@@ -35,28 +35,29 @@ where
 
         // Clone servers to avoid borrow checker issues
         let servers = app.config.servers.clone();
-        let active_server_name = app.config.active_server.clone();
 
         // Initialize all environments with their clients
+        let mut failures = std::collections::HashMap::new();
         for server_config in servers {
-            if let Ok(client) = FlowrsClient::new(&server_config) {
-                let env_data = state::environment_state::EnvironmentData::new(Arc::new(client));
-                app.environment_state
-                    .environments
-                    .insert(EnvironmentKey::from(server_config.name.clone()), env_data);
-            } else {
-                log::error!(
-                    "Failed to create client for server '{}'; skipping",
-                    server_config.name
-                );
+            match FlowrsClient::new(&server_config) {
+                Ok(client) => {
+                    let env_data = state::environment_state::EnvironmentData::new(Arc::new(client));
+                    app.environment_state
+                        .environments
+                        .insert(EnvironmentKey::from(server_config.name.clone()), env_data);
+                }
+                Err(e) => {
+                    log::error!(
+                        "Failed to create client for server '{}'; skipping: {e}",
+                        server_config.name
+                    );
+                    failures.insert(server_config.name.clone(), e.to_string());
+                }
             }
         }
 
-        // Set the active environment if one was configured
-        if let Some(active_server_name) = active_server_name {
-            app.environment_state
-                .set_active_environment(EnvironmentKey::from(active_server_name));
-        }
+        // Open on the active server if one was configured and it can be used
+        app.enter_active_server(&failures);
     }
 
     log::info!("Spawning dispatcher");

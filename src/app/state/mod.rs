@@ -6,6 +6,9 @@ pub mod environment_state;
 
 pub use outcome::Outcome;
 
+use std::collections::HashMap;
+
+use crate::airflow::model::common::EnvironmentKey;
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::DagRunModel;
 use crate::app::model::dags::DagModel;
@@ -117,6 +120,26 @@ impl App {
             Level::DagRuns => self.dagruns.update(event, path),
             Level::TaskInstances => self.task_instances.update(event, path),
             Level::Logs => self.logs.update(event, path),
+        }
+    }
+
+    /// Open on the configured active server once the clients are built. When
+    /// its client could not be built (`failures` holds why, by server name)
+    /// there is no environment to show, so open the environment list and say
+    /// why, instead of a DAG list that polls with no environment.
+    pub fn enter_active_server(&mut self, failures: &HashMap<String, String>) {
+        let Some(name) = self.config.active_server.clone() else {
+            return;
+        };
+        let key = EnvironmentKey::from(name.clone());
+        if self.environment_state.environments.contains_key(&key) {
+            self.environment_state.set_active_environment(key);
+        } else if self.navigation.level() == Level::Dags {
+            self.navigation = Navigation::new(None);
+            let reason = failures
+                .get(&name)
+                .map_or_else(|| "no client was built".to_string(), Clone::clone);
+            self.show_error(vec![format!("Failed to connect to '{name}': {reason}")]);
         }
     }
 
@@ -561,6 +584,41 @@ mod tests {
 
         app.receive("dev", Outcome::Failed(vec!["dev is down".into()]));
 
+        assert_eq!(shown_error(&app), None);
+    }
+
+    #[test]
+    fn an_active_server_whose_client_cannot_be_built_opens_the_environment_list() {
+        let config = CONFIG.replace("active_server = \"prod\"", "active_server = \"broken\"");
+        let mut app = App::new(FlowrsConfig::parse_toml(&config).unwrap());
+        assert_eq!(app.navigation.level(), Level::Dags);
+        let failures = std::collections::HashMap::from([(
+            "broken".to_string(),
+            "cookie over http".to_string(),
+        )]);
+
+        app.enter_active_server(&failures);
+
+        assert_eq!(app.navigation.level(), Level::Environments);
+        assert_eq!(app.environment_state.active_environment, None);
+        assert_eq!(
+            shown_error(&app),
+            Some(vec![
+                "Failed to connect to 'broken': cookie over http".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn an_active_server_with_a_client_opens_on_its_dag_list() {
+        let mut app = App::new(FlowrsConfig::parse_toml(CONFIG).unwrap());
+        let prod = app.configs.table.all()[0].clone();
+        app.environment_state.activate(&prod).unwrap();
+
+        app.enter_active_server(&std::collections::HashMap::new());
+
+        assert_eq!(app.navigation.level(), Level::Dags);
+        assert!(app.is_showing("prod"));
         assert_eq!(shown_error(&app), None);
     }
 
