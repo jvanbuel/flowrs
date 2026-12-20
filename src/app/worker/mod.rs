@@ -126,6 +126,10 @@ impl WorkerMessage {
                 "UpdateTaskLogs:{dag_id}:{dag_run_id}:{task_id}:{map_index}"
             )),
             Self::UpdateTasks { dag_id } => Some(format!("UpdateTasks:{dag_id}")),
+            // Params are stored without a `FetchTicket`, so two requests for
+            // one DAG must not overlap: the older answer could arrive last
+            // and replace the newer schema.
+            Self::GetDagParams { dag_id } => Some(format!("GetDagParams:{dag_id}")),
             // One-off operations should never be deduplicated
             _ => None,
         }
@@ -369,6 +373,29 @@ mod tests {
         assert_eq!(
             refresh_for("prod").dedup_key(),
             refresh_for("prod").dedup_key()
+        );
+    }
+
+    #[test]
+    fn param_requests_for_one_dag_do_not_overlap() {
+        let params_for = |environment: &str, dag_id: &str| Request {
+            environment: Some(environment.to_string()),
+            message: WorkerMessage::GetDagParams {
+                dag_id: dag_id.into(),
+            },
+        };
+
+        assert_eq!(
+            params_for("prod", "a").dedup_key(),
+            params_for("prod", "a").dedup_key()
+        );
+        assert_ne!(
+            params_for("prod", "a").dedup_key(),
+            params_for("prod", "b").dedup_key()
+        );
+        assert_ne!(
+            params_for("prod", "a").dedup_key(),
+            params_for("dev", "a").dedup_key()
         );
     }
 }
