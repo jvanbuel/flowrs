@@ -73,6 +73,7 @@ pub async fn handle_show_dag_graph(
                 env_name,
                 Outcome::DagGraph {
                     dag_id: dag_id.into(),
+                    dag_run_id: dag_run_id.into(),
                     graph: popup,
                 },
             );
