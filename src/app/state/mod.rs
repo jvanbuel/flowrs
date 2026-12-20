@@ -761,6 +761,29 @@ mod tests {
     }
 
     #[test]
+    fn a_late_graph_does_not_replace_a_popup_the_user_opened() {
+        use crate::airflow::graph::TaskGraph;
+        use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
+
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        put_cursor_on(&mut app, 0);
+        app.receive("prod", Outcome::Failed(vec!["a request failed".into()]));
+
+        app.receive(
+            "prod",
+            Outcome::DagGraph {
+                dag_id: "a".into(),
+                dag_run_id: "run_a".into(),
+                graph: DagGraphPopup::new(&TaskGraph::from_tasks(&[]), &[]),
+            },
+        );
+
+        assert_eq!(shown_error(&app), Some(vec!["a request failed".into()]));
+    }
+
+    #[test]
     fn the_trigger_form_opens_on_the_panel_the_user_is_on() {
         let mut app = app_on_dag_list();
         put_cursor_on(&mut app, 0);
@@ -777,6 +800,25 @@ mod tests {
 
         assert!(matches!(app.dagruns.popup, Popup::Custom(_)));
         assert!(matches!(app.dags.popup, Popup::None));
+    }
+
+    #[test]
+    fn a_late_trigger_form_does_not_replace_a_popup_the_user_opened() {
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        app.receive(
+            "prod",
+            Outcome::DagParams {
+                dag_id: "a".into(),
+                params: Some(serde_json::json!({})),
+            },
+        );
+        app.receive("prod", Outcome::Failed(vec!["a request failed".into()]));
+
+        app.receive("prod", Outcome::TriggerForm { dag_id: "a".into() });
+
+        assert_eq!(shown_error(&app), Some(vec!["a request failed".into()]));
     }
 
     #[test]

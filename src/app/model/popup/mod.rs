@@ -78,6 +78,19 @@ impl<T> Popup<T> {
         *self = Popup::Custom(popup);
     }
 
+    /// Show a custom popup only if no popup is open, for a popup that opens
+    /// when a worker result arrives: the user may have opened another popup
+    /// while waiting, and a late result must not replace it. Returns whether
+    /// the popup was shown.
+    pub fn show_custom_if_free(&mut self, popup: T) -> bool {
+        if matches!(self, Popup::None) {
+            *self = Popup::Custom(popup);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Get mutable reference to custom popup if present
     pub fn custom_mut(&mut self) -> Option<&mut T> {
         match self {
