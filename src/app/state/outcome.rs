@@ -89,15 +89,26 @@ impl App {
                     .get(environment)
                     .and_then(|env| env.dag_params.get(&dag_id).cloned());
                 let form = TriggerDagRunPopUp::new(dag_id, params.as_deref());
-                match self.navigation.level() {
-                    Level::Dags => self.dags.popup.show_custom(DagPopUp::Trigger(form)),
-                    Level::DagRuns => self.dagruns.popup.show_custom(DagRunPopUp::Trigger(form)),
-                    _ => {}
+                let shown = match self.navigation.level() {
+                    Level::Dags => self.dags.popup.show_custom_if_free(DagPopUp::Trigger(form)),
+                    Level::DagRuns => self
+                        .dagruns
+                        .popup
+                        .show_custom_if_free(DagRunPopUp::Trigger(form)),
+                    _ => true,
+                };
+                if !shown {
+                    log::debug!("Not opening the trigger form over a popup the user opened");
                 }
             }
             Outcome::DagGraph(graph) => {
-                if self.navigation.level() == Level::DagRuns {
-                    self.dagruns.popup.show_custom(DagRunPopUp::Graph(graph));
+                if self.navigation.level() == Level::DagRuns
+                    && !self
+                        .dagruns
+                        .popup
+                        .show_custom_if_free(DagRunPopUp::Graph(graph))
+                {
+                    log::debug!("Not opening the graph over a popup the user opened");
                 }
             }
             Outcome::Failed(errors) => self.show_error(errors),

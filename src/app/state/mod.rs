@@ -595,6 +595,25 @@ mod tests {
     }
 
     #[test]
+    fn a_late_trigger_form_does_not_replace_a_popup_the_user_opened() {
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        app.receive(
+            "prod",
+            Outcome::DagParams {
+                dag_id: "a".into(),
+                params: Some(serde_json::json!({})),
+            },
+        );
+        app.receive("prod", Outcome::Failed(vec!["a request failed".into()]));
+
+        app.receive("prod", Outcome::TriggerForm { dag_id: "a".into() });
+
+        assert_eq!(shown_error(&app), Some(vec!["a request failed".into()]));
+    }
+
+    #[test]
     fn params_of_an_environment_the_user_left_are_still_cached() {
         let mut app = app_on_dag_list();
         let dev = app.configs.table.all()[1].clone();
