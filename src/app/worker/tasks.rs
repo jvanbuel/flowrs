@@ -68,7 +68,14 @@ pub async fn handle_show_dag_graph(
                 return;
             }
             let popup = DagGraphPopup::new(&graph, &instance_list.task_instances);
-            report(app, env_name, Outcome::DagGraph(popup));
+            report(
+                app,
+                env_name,
+                Outcome::DagGraph {
+                    dag_id: dag_id.into(),
+                    graph: popup,
+                },
+            );
         }
         (Err(e), _) | (_, Err(e)) => {
             log::warn!("Failed to fetch data for DAG graph: {e}");

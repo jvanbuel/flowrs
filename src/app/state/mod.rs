@@ -568,11 +568,61 @@ mod tests {
     fn dag_code_shows_only_while_its_environment_is_on_screen() {
         let mut app = app_on_dag_list();
 
-        app.receive("dev", Outcome::DagCode("from dev".into()));
+        app.receive(
+            "dev",
+            Outcome::DagCode {
+                dag_id: "a".into(),
+                code: "from dev".into(),
+            },
+        );
         assert!(app.dags.dag_code.is_none());
 
-        app.receive("prod", Outcome::DagCode("from prod".into()));
+        app.receive(
+            "prod",
+            Outcome::DagCode {
+                dag_id: "a".into(),
+                code: "from prod".into(),
+            },
+        );
         assert!(app.dags.dag_code.is_some());
+    }
+
+    #[test]
+    fn a_result_for_another_dag_is_not_shown_on_the_dag_the_user_moved_to() {
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 1);
+        app.go_forward();
+        assert_eq!(app.navigation.level(), Level::DagRuns);
+        assert_eq!(app.navigation.path().dag_id(), Some(&"b".into()));
+        app.receive(
+            "prod",
+            Outcome::DagParams {
+                dag_id: "a".into(),
+                params: Some(serde_json::json!({})),
+            },
+        );
+
+        // Both were requested on DAG `a` before the user moved to `b`.
+        app.receive(
+            "prod",
+            Outcome::DagCode {
+                dag_id: "a".into(),
+                code: "dag a".into(),
+            },
+        );
+        app.receive("prod", Outcome::TriggerForm { dag_id: "a".into() });
+
+        assert!(app.dagruns.dag_code.is_none());
+        assert!(matches!(app.dagruns.popup, Popup::None));
+
+        app.receive(
+            "prod",
+            Outcome::DagCode {
+                dag_id: "b".into(),
+                code: "dag b".into(),
+            },
+        );
+        assert!(app.dagruns.dag_code.is_some());
     }
 
     #[test]
