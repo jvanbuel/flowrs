@@ -123,6 +123,32 @@ impl App {
         }
     }
 
+    /// `text` with the credentials of any URL in it hidden, so that an error
+    /// quoting a configured endpoint such as `http://user:secret@host/` can be
+    /// logged and shown without the secret.
+    pub fn redact_url_credentials(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find("://") {
+            let (head, tail) = rest.split_at(at + 3);
+            out.push_str(head);
+            let end = tail
+                .find(|c: char| c.is_whitespace() || c == '\'' || c == '"')
+                .unwrap_or(tail.len());
+            let (url, after) = tail.split_at(end);
+            match url.rfind('@') {
+                Some(at_sign) => {
+                    out.push_str("***@");
+                    out.push_str(&url[at_sign + 1..]);
+                }
+                None => out.push_str(url),
+            }
+            rest = after;
+        }
+        out.push_str(rest);
+        out
+    }
+
     /// Open on the configured active server once the clients are built. When
     /// its client could not be built (`failures` holds why, by server name)
     /// there is no environment to show, so open the environment list and say
@@ -610,10 +636,32 @@ mod tests {
     }
 
     #[test]
+    fn url_credentials_are_hidden_in_a_message() {
+        let redact = App::redact_url_credentials;
+
+        assert_eq!(
+            redact("refusing to send a session credential over plaintext http to 'http://alice:s3cret@airflow.example/x'; use https"),
+            "refusing to send a session credential over plaintext http to 'http://***@airflow.example/x'; use https"
+        );
+        assert_eq!(
+            redact("see http://a:p@one and https://b:q@two/"),
+            "see http://***@one and https://***@two/"
+        );
+        // Nothing to hide: the message is unchanged.
+        assert_eq!(
+            redact("to 'http://airflow.example/' ok"),
+            "to 'http://airflow.example/' ok"
+        );
+        assert_eq!(redact("no url here"), "no url here");
+    }
+
+    #[test]
     fn an_active_server_with_a_client_opens_on_its_dag_list() {
         let mut app = App::new(FlowrsConfig::parse_toml(CONFIG).unwrap());
         let prod = app.configs.table.all()[0].clone();
         app.environment_state.activate(&prod).unwrap();
+        // Only `enter_active_server` may make it the active environment.
+        app.environment_state.active_environment = None;
 
         app.enter_active_server(&std::collections::HashMap::new());
 

@@ -47,11 +47,13 @@ where
                         .insert(EnvironmentKey::from(server_config.name.clone()), env_data);
                 }
                 Err(e) => {
+                    // The error can quote the endpoint, which may carry credentials.
+                    let reason = App::redact_url_credentials(&e.to_string());
                     log::error!(
-                        "Failed to create client for server '{}'; skipping: {e}",
+                        "Failed to create client for server '{}'; skipping: {reason}",
                         server_config.name
                     );
-                    failures.insert(server_config.name.clone(), e.to_string());
+                    failures.insert(server_config.name.clone(), reason);
                 }
             }
         }
