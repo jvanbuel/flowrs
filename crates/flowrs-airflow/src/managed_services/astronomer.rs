@@ -36,7 +36,6 @@ impl AstronomerClient {
         headers.insert(USER_AGENT, HeaderValue::from_static(&FLOWRS_USER_AGENT));
 
         let client = reqwest::Client::builder()
-            .use_rustls_tls()
             .timeout(Duration::from_secs(5))
             .connect_timeout(Duration::from_secs(3))
             .default_headers(headers)
