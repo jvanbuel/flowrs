@@ -61,7 +61,7 @@ useless_let_if_seq = "allow"
 
 [package]
 name = "flowrs-tui"
-version = "0.18.1"
+version = "0.18.2"
 edition = "2021"
 rust-version = "1.94.1"
 description = "A terminal UI for Apache Airflow: monitor, inspect and manage DAGs, runs, tasks and logs across self-hosted Airflow, MWAA, Cloud Composer and Astronomer"

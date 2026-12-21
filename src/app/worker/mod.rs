@@ -96,12 +96,12 @@ pub struct Request {
 impl Request {
     /// Refreshes for the same data in the same environment are duplicates;
     /// the same refresh for another environment is not.
-    fn dedup_key(&self) -> Option<String> {
+    ///
+    /// The environment and the message's key stay separate fields, so no
+    /// environment name can make one request look like another.
+    fn dedup_key(&self) -> Option<(String, String)> {
         let key = self.message.dedup_key()?;
-        Some(format!(
-            "{}:{key}",
-            self.environment.as_deref().unwrap_or_default()
-        ))
+        Some((self.environment.clone().unwrap_or_default(), key))
     }
 }
 
@@ -126,6 +126,10 @@ impl WorkerMessage {
                 "UpdateTaskLogs:{dag_id}:{dag_run_id}:{task_id}:{map_index}"
             )),
             Self::UpdateTasks { dag_id } => Some(format!("UpdateTasks:{dag_id}")),
+            // Params are stored without a `FetchTicket`, so two requests for
+            // one DAG must not overlap: the older answer could arrive last
+            // and replace the newer schema.
+            Self::GetDagParams { dag_id } => Some(format!("GetDagParams:{dag_id}")),
             // One-off operations should never be deduplicated
             _ => None,
         }
@@ -139,7 +143,7 @@ impl Dispatcher {
 
     pub async fn run(self, mut rx: Receiver<Request>) -> Result<()> {
         let mut tasks = JoinSet::new();
-        let in_flight: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+        let in_flight: Arc<Mutex<HashSet<(String, String)>>> = Arc::new(Mutex::new(HashSet::new()));
 
         // Process messages until the channel is closed (recv returns None)
         while let Some(request) = rx.recv().await {
@@ -149,7 +153,7 @@ impl Dispatcher {
             if let Some(ref key) = dedup_key {
                 let mut set = in_flight.lock().unwrap();
                 if set.contains(key) {
-                    log::debug!("Skipping duplicate in-flight message: {key}");
+                    log::debug!("Skipping duplicate in-flight message: {key:?}");
                     continue;
                 }
                 set.insert(key.clone());
@@ -370,5 +374,47 @@ mod tests {
             refresh_for("prod").dedup_key(),
             refresh_for("prod").dedup_key()
         );
+    }
+
+    #[test]
+    fn param_requests_for_one_dag_do_not_overlap() {
+        let params_for = |environment: &str, dag_id: &str| Request {
+            environment: Some(environment.to_string()),
+            message: WorkerMessage::GetDagParams {
+                dag_id: dag_id.into(),
+            },
+        };
+
+        assert_eq!(
+            params_for("prod", "a").dedup_key(),
+            params_for("prod", "a").dedup_key()
+        );
+        assert_ne!(
+            params_for("prod", "a").dedup_key(),
+            params_for("prod", "b").dedup_key()
+        );
+        assert_ne!(
+            params_for("prod", "a").dedup_key(),
+            params_for("dev", "a").dedup_key()
+        );
+    }
+
+    #[test]
+    fn an_environment_name_cannot_make_two_requests_look_alike() {
+        let params = Request {
+            environment: Some("e".to_string()),
+            message: WorkerMessage::GetDagParams { dag_id: "d".into() },
+        };
+        let tasks = Request {
+            environment: Some("e:GetDagParams".to_string()),
+            message: WorkerMessage::UpdateTasks { dag_id: "d".into() },
+        };
+        let colliding = Request {
+            environment: Some("e".to_string()),
+            message: WorkerMessage::UpdateTasks { dag_id: "x".into() },
+        };
+
+        assert_ne!(params.dedup_key(), tasks.dedup_key());
+        assert_ne!(params.dedup_key(), colliding.dedup_key());
     }
 }

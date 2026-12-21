@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.2](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.1...flowrs-tui-v0.18.2) - 2026-12-20
+
+### Other
+
+- Do not let a late trigger form or graph replace an open popup ([#802](https://github.com/jvanbuel/flowrs/pull/802))
+- Keep the environment and the request key apart in the dedup key
+- Dedup in-flight GetDagParams requests per DAG
+- Show a DAG graph only over the run it was requested for
+- Show DAG code, trigger form and graph only for the DAG on screen
+- Open the environment list when the active server's client cannot be built ([#804](https://github.com/jvanbuel/flowrs/pull/804))
+- Replace the README logo with an SVG
+
 ## [0.18.1](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.0...flowrs-tui-v0.18.1) - 2026-12-14
 
 ### Other

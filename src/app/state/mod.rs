@@ -6,6 +6,9 @@ pub mod environment_state;
 
 pub use outcome::Outcome;
 
+use std::collections::HashMap;
+
+use crate::airflow::model::common::EnvironmentKey;
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::DagRunModel;
 use crate::app::model::dags::DagModel;
@@ -117,6 +120,52 @@ impl App {
             Level::DagRuns => self.dagruns.update(event, path),
             Level::TaskInstances => self.task_instances.update(event, path),
             Level::Logs => self.logs.update(event, path),
+        }
+    }
+
+    /// `text` with the credentials of any URL in it hidden, so that an error
+    /// quoting a configured endpoint such as `http://user:secret@host/` can be
+    /// logged and shown without the secret.
+    pub fn redact_url_credentials(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find("://") {
+            let (head, tail) = rest.split_at(at + 3);
+            out.push_str(head);
+            let end = tail
+                .find(|c: char| c.is_whitespace() || c == '\'' || c == '"')
+                .unwrap_or(tail.len());
+            let (url, after) = tail.split_at(end);
+            match url.rfind('@') {
+                Some(at_sign) => {
+                    out.push_str("***@");
+                    out.push_str(&url[at_sign + 1..]);
+                }
+                None => out.push_str(url),
+            }
+            rest = after;
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// Open on the configured active server once the clients are built. When
+    /// its client could not be built (`failures` holds why, by server name)
+    /// there is no environment to show, so open the environment list and say
+    /// why, instead of a DAG list that polls with no environment.
+    pub fn enter_active_server(&mut self, failures: &HashMap<String, String>) {
+        let Some(name) = self.config.active_server.clone() else {
+            return;
+        };
+        let key = EnvironmentKey::from(name.clone());
+        if self.environment_state.environments.contains_key(&key) {
+            self.environment_state.set_active_environment(key);
+        } else if self.navigation.level() == Level::Dags {
+            self.navigation = Navigation::new(None);
+            let reason = failures
+                .get(&name)
+                .map_or_else(|| "no client was built".to_string(), Clone::clone);
+            self.show_error(vec![format!("Failed to connect to '{name}': {reason}")]);
         }
     }
 
@@ -565,14 +614,173 @@ mod tests {
     }
 
     #[test]
+    fn an_active_server_whose_client_cannot_be_built_opens_the_environment_list() {
+        let config = CONFIG.replace("active_server = \"prod\"", "active_server = \"broken\"");
+        let mut app = App::new(FlowrsConfig::parse_toml(&config).unwrap());
+        assert_eq!(app.navigation.level(), Level::Dags);
+        let failures = std::collections::HashMap::from([(
+            "broken".to_string(),
+            "cookie over http".to_string(),
+        )]);
+
+        app.enter_active_server(&failures);
+
+        assert_eq!(app.navigation.level(), Level::Environments);
+        assert_eq!(app.environment_state.active_environment, None);
+        assert_eq!(
+            shown_error(&app),
+            Some(vec![
+                "Failed to connect to 'broken': cookie over http".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn url_credentials_are_hidden_in_a_message() {
+        let redact = App::redact_url_credentials;
+
+        assert_eq!(
+            redact("refusing to send a session credential over plaintext http to 'http://alice:s3cret@airflow.example/x'; use https"),
+            "refusing to send a session credential over plaintext http to 'http://***@airflow.example/x'; use https"
+        );
+        assert_eq!(
+            redact("see http://a:p@one and https://b:q@two/"),
+            "see http://***@one and https://***@two/"
+        );
+        // Nothing to hide: the message is unchanged.
+        assert_eq!(
+            redact("to 'http://airflow.example/' ok"),
+            "to 'http://airflow.example/' ok"
+        );
+        assert_eq!(redact("no url here"), "no url here");
+    }
+
+    #[test]
+    fn an_active_server_with_a_client_opens_on_its_dag_list() {
+        let mut app = App::new(FlowrsConfig::parse_toml(CONFIG).unwrap());
+        let prod = app.configs.table.all()[0].clone();
+        app.environment_state.activate(&prod).unwrap();
+        // Only `enter_active_server` may make it the active environment.
+        app.environment_state.active_environment = None;
+
+        app.enter_active_server(&std::collections::HashMap::new());
+
+        assert_eq!(app.navigation.level(), Level::Dags);
+        assert!(app.is_showing("prod"));
+        assert_eq!(shown_error(&app), None);
+    }
+
+    #[test]
     fn dag_code_shows_only_while_its_environment_is_on_screen() {
         let mut app = app_on_dag_list();
 
-        app.receive("dev", Outcome::DagCode("from dev".into()));
+        app.receive(
+            "dev",
+            Outcome::DagCode {
+                dag_id: "a".into(),
+                code: "from dev".into(),
+            },
+        );
         assert!(app.dags.dag_code.is_none());
 
-        app.receive("prod", Outcome::DagCode("from prod".into()));
+        app.receive(
+            "prod",
+            Outcome::DagCode {
+                dag_id: "a".into(),
+                code: "from prod".into(),
+            },
+        );
         assert!(app.dags.dag_code.is_some());
+    }
+
+    #[test]
+    fn a_result_for_another_dag_is_not_shown_on_the_dag_the_user_moved_to() {
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 1);
+        app.go_forward();
+        assert_eq!(app.navigation.level(), Level::DagRuns);
+        assert_eq!(app.navigation.path().dag_id(), Some(&"b".into()));
+        app.receive(
+            "prod",
+            Outcome::DagParams {
+                dag_id: "a".into(),
+                params: Some(serde_json::json!({})),
+            },
+        );
+
+        // Both were requested on DAG `a` before the user moved to `b`.
+        app.receive(
+            "prod",
+            Outcome::DagCode {
+                dag_id: "a".into(),
+                code: "dag a".into(),
+            },
+        );
+        app.receive("prod", Outcome::TriggerForm { dag_id: "a".into() });
+
+        assert!(app.dagruns.dag_code.is_none());
+        assert!(matches!(app.dagruns.popup, Popup::None));
+
+        app.receive(
+            "prod",
+            Outcome::DagCode {
+                dag_id: "b".into(),
+                code: "dag b".into(),
+            },
+        );
+        assert!(app.dagruns.dag_code.is_some());
+    }
+
+    #[test]
+    fn a_graph_shows_only_over_the_run_it_was_requested_for() {
+        use crate::airflow::graph::TaskGraph;
+        use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
+
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        fetch_runs(
+            &mut app,
+            "a",
+            vec![dag_run("a", "run_a"), dag_run("a", "run_b")],
+        );
+        put_cursor_on(&mut app, 0);
+        assert_eq!(app.navigation.level(), Level::DagRuns);
+        let graph_for = |dag_run_id: &str| Outcome::DagGraph {
+            dag_id: "a".into(),
+            dag_run_id: dag_run_id.into(),
+            graph: DagGraphPopup::new(&TaskGraph::from_tasks(&[]), &[]),
+        };
+
+        // The cursor moved off the run the graph was requested for.
+        app.receive("prod", graph_for("run_b"));
+        assert!(matches!(app.dagruns.popup, Popup::None));
+
+        app.receive("prod", graph_for("run_a"));
+        assert!(matches!(app.dagruns.popup, Popup::Custom(_)));
+    }
+
+    #[test]
+    fn a_late_graph_does_not_replace_a_popup_the_user_opened() {
+        use crate::airflow::graph::TaskGraph;
+        use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
+
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        put_cursor_on(&mut app, 0);
+        app.receive("prod", Outcome::Failed(vec!["a request failed".into()]));
+
+        app.receive(
+            "prod",
+            Outcome::DagGraph {
+                dag_id: "a".into(),
+                dag_run_id: "run_a".into(),
+                graph: DagGraphPopup::new(&TaskGraph::from_tasks(&[]), &[]),
+            },
+        );
+
+        assert_eq!(shown_error(&app), Some(vec!["a request failed".into()]));
     }
 
     #[test]
@@ -592,6 +800,25 @@ mod tests {
 
         assert!(matches!(app.dagruns.popup, Popup::Custom(_)));
         assert!(matches!(app.dags.popup, Popup::None));
+    }
+
+    #[test]
+    fn a_late_trigger_form_does_not_replace_a_popup_the_user_opened() {
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        app.receive(
+            "prod",
+            Outcome::DagParams {
+                dag_id: "a".into(),
+                params: Some(serde_json::json!({})),
+            },
+        );
+        app.receive("prod", Outcome::Failed(vec!["a request failed".into()]));
+
+        app.receive("prod", Outcome::TriggerForm { dag_id: "a".into() });
+
+        assert_eq!(shown_error(&app), Some(vec!["a request failed".into()]));
     }
 
     #[test]
