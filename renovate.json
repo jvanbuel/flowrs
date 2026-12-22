@@ -3,6 +3,7 @@
   "extends": ["config:recommended"],
   "minimumReleaseAge": "3 days",
   "automerge": true,
+  "branchPrefix": "renovate-",
   "packageRules": [
     {
       "description": "The MSRV job pins the toolchain to rust-version in Cargo.toml, and @stable is a branch",
