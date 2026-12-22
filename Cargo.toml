@@ -14,11 +14,8 @@ chrono = "0.4.43"
 clap = { version = "^4.5", features = ["derive", "env"] }
 dirs = "7.0.0"
 log = { version = "0.4.32", features = ["std"] }
-# `default-features = false` drops only reqwest's `default-tls`, which pulls in
-# native-tls/openssl-sys. The clients already select rustls explicitly, and
-# OpenSSL has no headers to link against in the manylinux images used to build
-# the PyPI wheels. The other three reqwest defaults are re-added by hand.
-reqwest = { version = "0.12.28", default-features = false, features = ["charset", "http2", "json", "macos-system-configuration", "rustls-tls", "rustls-tls-native-roots"] }
+# Since 0.13 reqwest's default TLS is rustls (no OpenSSL), with the OS trust store.
+reqwest = { version = "0.13.5", features = ["form", "json", "query"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 strum = { version = "0.28.0", features = ["derive"] }
@@ -61,7 +58,7 @@ useless_let_if_seq = "allow"
 
 [package]
 name = "flowrs-tui"
-version = "0.18.2"
+version = "0.18.3"
 edition = "2021"
 rust-version = "1.94.1"
 description = "A terminal UI for Apache Airflow: monitor, inspect and manage DAGs, runs, tasks and logs across self-hosted Airflow, MWAA, Cloud Composer and Astronomer"
@@ -84,8 +81,8 @@ formula = "flowrs"
 ansi-to-tui = { version = "9.0.0" }
 anyhow = { workspace = true }
 catppuccin = { workspace = true }
-flowrs-config = { path = "crates/flowrs-config", version = "0.15.0" }
-flowrs-airflow = { path = "crates/flowrs-airflow", version = "0.15.0" }
+flowrs-config = { path = "crates/flowrs-config", version = "0.15.1" }
+flowrs-airflow = { path = "crates/flowrs-airflow", version = "0.15.1" }
 chrono = { workspace = true }
 clap = { workspace = true }
 crossterm = { version = "0.29.0", features = ["event-stream"] }
@@ -106,6 +103,7 @@ terminal-colorsaurus = "1.0.3"
 time = { workspace = true }
 throbber-widgets-tui = "0.11.0"
 tokio = { workspace = true }
+unicode-segmentation = "1.12.0"
 unicode-width = "0.2.0"
 url = "2.5.7"
 webbrowser = "1.2.0"
