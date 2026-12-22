@@ -474,6 +474,47 @@ async fn get_task_logs_of_a_mapped_task_passes_the_map_index_as_a_query() {
 }
 
 #[tokio::test]
+async fn get_task_logs_shows_time_level_and_message_and_keeps_the_traceback() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get_with_query(
+            &format!("{TASK}/logs/1"),
+            &[("full_content", "true")],
+            json!({ "content": [
+                {
+                    "timestamp": "2026-12-17T00:02:07Z", "level": "info", "event": "loaded",
+                    "logger": "root", "filename": "load.py", "lineno": 54, "dag_id": "etl",
+                    "task_id": "load", "run_id": "run_1", "ti_id": "x", "try_number": 1,
+                    "map_index": -1, "rows": 5
+                },
+                {
+                    "timestamp": "2026-12-17T00:02:08Z", "level": "error", "event": "Task failed",
+                    "error_detail": [{
+                        "exc_type": "ValueError", "exc_value": "bad row", "is_cause": false,
+                        "frames": [{ "filename": "/dags/load.py", "lineno": 7, "name": "load" }]
+                    }]
+                }
+            ], "continuation_token": null }),
+        )
+        .await;
+
+    let log = airflow
+        .client
+        .get_task_logs("etl", "run_1", "load", -1, 1)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        log.content,
+        "2026-12-17T00:02:07Z \x1b[32mINFO\x1b[0m loaded rows=5\n\
+         2026-12-17T00:02:08Z \x1b[31mERROR\x1b[0m Task failed\n\
+         Traceback (most recent call last):\n  \
+         File \"/dags/load.py\", line 7, in load\n\
+         ValueError: bad row\n"
+    );
+}
+
+#[tokio::test]
 async fn an_error_status_carries_airflows_detail() {
     let airflow = Airflow::v2().await;
     wiremock::Mock::given(wiremock::matchers::method("PATCH"))

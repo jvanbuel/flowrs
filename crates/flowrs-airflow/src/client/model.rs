@@ -6,7 +6,6 @@
 //! type reads both names and its `From` conversion keeps whichever was sent.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -184,6 +183,8 @@ pub(crate) struct DagSource {
 
 /// Field names and shapes as each Airflow version sends them.
 mod wire {
+    use std::fmt::{self, Write as _};
+
     use super::{BTreeMap, Deserialize, OffsetDateTime, Tag};
 
     #[derive(Debug, Deserialize)]
@@ -342,9 +343,87 @@ mod wire {
     #[derive(Debug, Deserialize)]
     struct StructuredLogMessage {
         timestamp: Option<String>,
+        level: Option<String>,
         event: String,
         #[serde(flatten)]
-        additional_fields: BTreeMap<String, serde_json::Value>,
+        fields: BTreeMap<String, serde_json::Value>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct ErrorDetail {
+        exc_type: String,
+        exc_value: String,
+        frames: Vec<Frame>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Frame {
+        filename: String,
+        lineno: i64,
+        name: String,
+    }
+
+    /// Fields Airflow adds to nearly every message, left out so the message
+    /// itself stands out. Airflow's web UI leaves most of them out too.
+    const REPEATED_FIELDS: [&str; 11] = [
+        "chan",
+        "dag_id",
+        "filename",
+        "lineno",
+        "loc",
+        "logger",
+        "map_index",
+        "run_id",
+        "task_id",
+        "ti_id",
+        "try_number",
+    ];
+
+    /// The time, the level in color, the message, any other fields, and the
+    /// traceback if there is one.
+    impl fmt::Display for StructuredLogMessage {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            if let Some(timestamp) = &self.timestamp {
+                write!(f, "{timestamp} ")?;
+            }
+            if let Some(level) = &self.level {
+                // ANSI colors: gray, green, yellow, red, bold red
+                let color = match level.as_str() {
+                    "debug" => "90",
+                    "info" => "32",
+                    "warning" => "33",
+                    "error" => "31",
+                    "critical" => "1;31",
+                    _ => "0",
+                };
+                write!(f, "\x1b[{color}m{}\x1b[0m ", level.to_uppercase())?;
+            }
+            f.write_str(&self.event)?;
+
+            let errors = self
+                .fields
+                .get("error_detail")
+                .and_then(|detail| Vec::<ErrorDetail>::deserialize(detail).ok());
+            for (key, value) in &self.fields {
+                let shown_below = key == "error_detail" && errors.is_some();
+                if !shown_below && !value.is_null() && !REPEATED_FIELDS.contains(&key.as_str()) {
+                    write!(f, " {key}={value}")?;
+                }
+            }
+            for error in errors.iter().flatten() {
+                write!(f, "\nTraceback (most recent call last):")?;
+                for Frame {
+                    filename,
+                    lineno,
+                    name,
+                } in &error.frames
+                {
+                    write!(f, "\n  File \"{filename}\", line {lineno}, in {name}")?;
+                }
+                write!(f, "\n{}: {}", error.exc_type, error.exc_value)?;
+            }
+            Ok(())
+        }
     }
 
     impl From<Log> for super::Log {
@@ -352,9 +431,10 @@ mod wire {
             let content = match log.content {
                 LogContent::Text(text) => super::parse_python_log_tuples(&text),
                 LogContent::Structured(messages) => {
-                    super::structured_log_text(messages.into_iter().map(|message| {
-                        (message.timestamp, message.additional_fields, message.event)
-                    }))
+                    messages.iter().fold(String::new(), |mut text, message| {
+                        let _ = writeln!(text, "{message}");
+                        text
+                    })
                 }
                 LogContent::Plain(lines) => {
                     lines.into_iter().fold(String::new(), |mut text, line| {
@@ -370,23 +450,6 @@ mod wire {
             }
         }
     }
-}
-
-/// One line per message: its timestamp, its other fields, then its event.
-fn structured_log_text(
-    messages: impl Iterator<Item = (Option<String>, BTreeMap<String, serde_json::Value>, String)>,
-) -> String {
-    let mut text = String::new();
-    for (timestamp, fields, event) in messages {
-        if let Some(timestamp) = timestamp {
-            let _ = write!(text, "{timestamp} | ");
-        }
-        for (key, value) in fields {
-            let _ = write!(text, "{key}: {value} | ");
-        }
-        let _ = writeln!(text, "{event} | ");
-    }
-    text
 }
 
 /// Matches tuples like `('hostname', 'log content')` or
