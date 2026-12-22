@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.3](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.2...flowrs-tui-v0.18.3) - 2026-12-22
+
+### Other
+
+- Update Terraform google to v8 ([#819](https://github.com/jvanbuel/flowrs/pull/819))
+- Update redis Docker tag to v8 ([#818](https://github.com/jvanbuel/flowrs/pull/818))
+- Update postgres Docker tag to v14 ([#817](https://github.com/jvanbuel/flowrs/pull/817))
+- Update GitHub Artifact Actions ([#816](https://github.com/jvanbuel/flowrs/pull/816))
+- Update dependency ubuntu to v26 ([#815](https://github.com/jvanbuel/flowrs/pull/815))
+- Update astral-sh/setup-uv action to v10 ([#814](https://github.com/jvanbuel/flowrs/pull/814))
+- Update apache/airflow Docker tag to v3 ([#813](https://github.com/jvanbuel/flowrs/pull/813))
+- Update apache/airflow Docker tag to v2.11.2 ([#811](https://github.com/jvanbuel/flowrs/pull/811))
+- Update actions/checkout action to v7 ([#812](https://github.com/jvanbuel/flowrs/pull/812))
+- Let Renovate open PRs at any time instead of Monday mornings only
+- Move to reqwest 0.13
+- Replace Dependabot with Renovate and automerge green PRs
+
 ## [0.18.2](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.1...flowrs-tui-v0.18.2) - 2026-12-20
 
 ### Other
