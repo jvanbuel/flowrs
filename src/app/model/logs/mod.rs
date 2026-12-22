@@ -1,5 +1,6 @@
 mod render;
 mod search;
+mod text;
 
 use std::sync::Arc;
 
@@ -12,6 +13,7 @@ use crate::app::events::custom::FlowrsEvent;
 use crate::app::worker::WorkerMessage;
 
 use search::{Search, SearchData};
+use text::LogText;
 
 use super::popup::error::ErrorPopup;
 use super::Model;
@@ -55,6 +57,9 @@ pub struct LogModel {
     /// Logs per try, shared with the environment cache.
     all: Arc<[Log]>,
     current: usize,
+    /// The selected try's log, prepared for display. Kept in step with `all`
+    /// and `current` by `refresh_text`.
+    text: LogText,
     pub error_popup: Option<ErrorPopup>,
     /// Terminal cursor position for the search bar; set during render while
     /// the search bar is open so `draw_ui` can place the cursor.
@@ -72,7 +77,7 @@ impl LogModel {
     /// Forget view state tied to the previous task instance: show the first
     /// try and follow the end of the log.
     pub fn reset_view(&mut self) {
-        self.current = 0;
+        self.select_try(0);
         self.scroll_mode = ScrollMode::Following;
     }
 
@@ -82,8 +87,29 @@ impl LogModel {
     /// valid index, so readers can use it directly. When in follow mode, the
     /// scroll position tracks the bottom at render time.
     pub fn update_logs(&mut self, logs: impl Into<Arc<[Log]>>) {
-        self.all = logs.into();
-        self.current = self.current.min(self.all.len().saturating_sub(1));
+        let shown = std::mem::replace(&mut self.all, logs.into());
+        let previous = self.current;
+        self.current = previous.min(self.all.len().saturating_sub(1));
+        // A poll usually brings back the log already on screen.
+        let before = shown.get(previous).map(|log| &log.content);
+        if before != self.current_log().map(|log| &log.content) {
+            self.refresh_text();
+        }
+    }
+
+    /// Show another try.
+    fn select_try(&mut self, index: usize) {
+        if self.current != index {
+            self.current = index;
+            self.refresh_text();
+        }
+    }
+
+    /// Prepare the selected try's log for display and search it again.
+    fn refresh_text(&mut self) {
+        self.text = self
+            .current_log()
+            .map_or_else(LogText::default, |log| LogText::new(&log.content));
         self.refresh_search();
     }
 
@@ -95,11 +121,7 @@ impl LogModel {
 
     /// Recompute search matches against the current log tab's content.
     fn refresh_search(&mut self) {
-        let content = self
-            .all
-            .get(self.current)
-            .map_or("", |log| log.content.as_str());
-        self.search.refresh(content);
+        self.search.refresh(self.text.plain());
     }
 
     /// Apply an edit to the query while the search bar is open, then jump to
@@ -187,8 +209,7 @@ impl Model for LogModel {
                     }
                     KeyCode::Char('l') | KeyCode::Right => {
                         if !self.all.is_empty() && self.current < self.all.len() - 1 {
-                            self.current += 1;
-                            self.refresh_search();
+                            self.select_try(self.current + 1);
                         }
                     }
                     KeyCode::Char('h') | KeyCode::Left => {
@@ -196,8 +217,7 @@ impl Model for LogModel {
                             // Navigate back to previous panel
                             return (Some(FlowrsEvent::Key(*key)), vec![]);
                         }
-                        self.current -= 1;
-                        self.refresh_search();
+                        self.select_try(self.current - 1);
                     }
                     KeyCode::Down | KeyCode::Char('j') => {
                         let new_pos = self.scroll_mode.position(self.max_scroll) + 1;
@@ -465,6 +485,24 @@ mod tests {
 
         assert_eq!(model.current, 2); // clamped to last; wrapping would give 1
         assert!(model.current_log().is_some());
+    }
+
+    #[test]
+    fn text_follows_the_selected_try() {
+        let mut model = model_with_logs(&["first", "second"]);
+        press(&mut model, KeyCode::Char('l'));
+        assert_eq!(model.text.plain(), "second\n");
+
+        // Same content for this try: nothing to do, and still in step
+        model.update_logs(vec![log("first"), log("second")]);
+        assert_eq!(model.text.plain(), "second\n");
+        model.update_logs(vec![log("first"), log("second, longer")]);
+        assert_eq!(model.text.plain(), "second, longer\n");
+
+        model.reset_view();
+        assert_eq!(model.text.plain(), "first\n");
+        model.update_logs(vec![]);
+        assert_eq!(model.text.plain(), "");
     }
 
     #[test]
