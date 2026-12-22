@@ -1320,6 +1320,7 @@ dependencies = [
  "throbber-widgets-tui",
  "time",
  "tokio",
+ "unicode-segmentation",
  "unicode-width",
  "url",
  "webbrowser",

@@ -100,6 +100,7 @@ terminal-colorsaurus = "1.0.3"
 time = { workspace = true }
 throbber-widgets-tui = "0.11.0"
 tokio = { workspace = true }
+unicode-segmentation = "1.12.0"
 unicode-width = "0.2.0"
 url = "2.5.7"
 webbrowser = "1.2.0"

@@ -12,6 +12,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
+use unicode_segmentation::GraphemeCursor;
 
 use crate::ui::theme::theme;
 
@@ -142,34 +143,94 @@ impl LogText {
     /// One line with its own styles, and the search matches on top of them.
     fn line(&self, index: usize, search: Option<&SearchData>) -> Line<'_> {
         let text = &self.plain[self.lines[index].clone()];
-        let styles = on_line(&self.styles, index, |run| run.line);
-        let matches = search.map_or(&[][..], |s| on_line(&s.matches, index, |m| m.line));
+        let snap = Snap::new(text);
+        // Both stay in order, and a style run never overlaps the next.
+        let styles: Vec<_> = on_line(&self.styles, index, |run| run.line)
+            .iter()
+            .map(|run| (snap.up(run.range.start)..snap.up(run.range.end), run.style))
+            .collect();
+        let t = theme();
         let current = search.and_then(SearchData::current_match);
+        let matches: Vec<_> = search
+            .map_or(&[][..], |s| on_line(&s.matches, index, |m| m.line))
+            .iter()
+            .map(|m| {
+                let style = if current == Some(*m) {
+                    t.search_current_match_style
+                } else {
+                    t.search_match_style
+                };
+                (snap.down(m.start)..snap.up(m.end), style)
+            })
+            .collect();
 
         // Cut the line wherever a style or a match starts or ends; each piece
         // in between then has a single style.
         let mut cuts = vec![0, text.len()];
-        cuts.extend(styles.iter().flat_map(|r| [r.range.start, r.range.end]));
-        cuts.extend(matches.iter().flat_map(|m| [m.start, m.end]));
+        for (range, _) in styles.iter().chain(&matches) {
+            cuts.extend([range.start, range.end]);
+        }
         cuts.sort_unstable();
         cuts.dedup();
 
-        let t = theme();
         cuts.windows(2)
             .filter_map(|cut| {
                 let (start, end) = (cut[0], cut[1]);
-                let run = styles.iter().find(|r| r.range.contains(&start));
-                let mut style = run.map_or_else(Style::default, |r| r.style);
-                if let Some(hit) = matches.iter().find(|m| (m.start..m.end).contains(&start)) {
-                    style = style.patch(if current == Some(*hit) {
-                        t.search_current_match_style
-                    } else {
-                        t.search_match_style
-                    });
-                }
+                let style = style_at(&styles, start).patch(style_at(&matches, start));
                 Some(Span::styled(text.get(start..end)?, style))
             })
             .collect()
+    }
+}
+
+/// The style of the range that covers `at`, from ranges in order.
+fn style_at(ranges: &[(Range<usize>, Style)], at: usize) -> Style {
+    let next = ranges.partition_point(|(range, _)| range.end <= at);
+    match ranges.get(next) {
+        Some((range, style)) if range.contains(&at) => *style,
+        _ => Style::default(),
+    }
+}
+
+/// Moves offsets in a line to the edges of the characters the user sees.
+///
+/// Cutting an emoji made of several code points in two makes it wider, and the
+/// line would then wrap to more rows than `row_count` found.
+struct Snap<'a> {
+    text: &'a str,
+    /// In ASCII text every offset already is an edge.
+    ascii: bool,
+}
+
+impl<'a> Snap<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            ascii: text.is_ascii(),
+        }
+    }
+
+    /// A cursor at `at`, if that is inside a character.
+    fn inside(&self, at: usize) -> Option<GraphemeCursor> {
+        // Also false past the end, for a match that no longer fits the line.
+        if self.ascii || !self.text.is_char_boundary(at) {
+            return None;
+        }
+        let mut cursor = GraphemeCursor::new(at, self.text.len(), true);
+        let is_edge = cursor.is_boundary(self.text, 0).unwrap_or(true);
+        (!is_edge).then_some(cursor)
+    }
+
+    fn down(&self, at: usize) -> usize {
+        self.inside(at)
+            .and_then(|mut cursor| cursor.prev_boundary(self.text, 0).ok()?)
+            .unwrap_or(at)
+    }
+
+    fn up(&self, at: usize) -> usize {
+        self.inside(at)
+            .and_then(|mut cursor| cursor.next_boundary(self.text, 0).ok()?)
+            .unwrap_or(at)
     }
 }
 
@@ -261,6 +322,32 @@ mod tests {
         let modifier = theme().search_current_match_style.add_modifier;
         assert!(line.spans[1].style.add_modifier.contains(modifier));
         assert!(line.spans[2].style.add_modifier.contains(modifier));
+    }
+
+    #[test]
+    fn cuts_do_not_split_a_character_that_is_several_code_points() {
+        let woman_coder = "\u{1f469}\u{200d}\u{1f4bb}";
+        // Colored from the middle of the first one on
+        let colored = format!("\u{1f469}\u{1b}[31m\u{200d}\u{1f4bb}\u{1b}[0m{woman_coder}");
+        for (content, query) in [
+            (woman_coder.repeat(9), "\u{1f469}"),
+            (woman_coder.repeat(9), "\u{1f4bb}"),
+            (colored, "none"),
+        ] {
+            let mut text = LogText::new(&content);
+            let width = u16::try_from(content.matches('\u{1f469}').count() * 2).unwrap();
+            text.wrap(width);
+            let line = text.line(0, Some(&search(&text, query, 0)));
+            assert!(line
+                .spans
+                .iter()
+                .all(|s| s.content.starts_with('\u{1f469}')));
+            if query != "none" {
+                assert_eq!(line.spans[0].style, theme().search_current_match_style);
+            }
+            let drawn = Paragraph::new(line.clone()).wrap(WRAP).line_count(width);
+            assert_eq!(drawn, text.rows(), "{query:?}");
+        }
     }
 
     #[test]
