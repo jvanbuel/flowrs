@@ -113,7 +113,7 @@ jobs:
           pattern: wheels-*
           merge-multiple: true
           path: dist
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Install from the built wheel and run it
         shell: bash
         # --no-build asserts a matching wheel exists for this platform rather
@@ -141,7 +141,7 @@ jobs:
           pattern: wheels-*
           merge-multiple: true
           path: dist
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Publish
         # `--trusted-publishing always` fails loudly if the OIDC exchange is
         # not configured, rather than silently falling back to looking for a
