@@ -1,0 +1,313 @@
+//! The log on screen, prepared once per content change rather than per frame.
+//!
+//! ANSI escape sequences are taken out of the text and kept as style runs, so
+//! search offsets and wrapping only ever see the text the user sees. The rows
+//! each line wraps to are cached per width.
+
+use std::ops::Range;
+
+use ansi_to_tui::IntoText;
+use ratatui::{
+    style::Style,
+    text::{Line, Span},
+    widgets::{Paragraph, Wrap},
+};
+
+use crate::ui::theme::theme;
+
+use super::search::SearchData;
+
+// `trim: false` keeps leading whitespace on wrapped rows, so indentation in
+// stack traces, JSON and nested log output survives wrapping.
+pub const WRAP: Wrap = Wrap { trim: false };
+
+/// The text of one log, with its styles and its wrapped layout.
+#[derive(Debug, Default)]
+pub struct LogText {
+    /// The log without escape sequences; every line ends in `\n`.
+    plain: String,
+    /// Byte range of each line in `plain`, without its line ending.
+    lines: Vec<Range<usize>>,
+    /// Styles set by escape sequences, ordered by position.
+    styles: Vec<StyleRun>,
+    layout: Layout,
+}
+
+/// A styled part of a line, as byte offsets within that line.
+#[derive(Debug)]
+struct StyleRun {
+    line: usize,
+    range: Range<usize>,
+    style: Style,
+}
+
+/// Where each line starts, in wrapped rows, at one width.
+#[derive(Debug, Default)]
+struct Layout {
+    width: u16,
+    /// First row of each line, then the total. Empty until first wrapped.
+    row_starts: Vec<usize>,
+}
+
+impl LogText {
+    pub fn new(content: &str) -> Self {
+        let mut text = Self {
+            plain: String::with_capacity(content.len() + 1),
+            ..Self::default()
+        };
+        // Parsing copies every span, so only do it when there is one to find.
+        let parsed = content
+            .contains('\u{1b}')
+            .then(|| content.into_text().ok())
+            .flatten();
+        if let Some(parsed) = parsed {
+            for line in &parsed.lines {
+                text.push_line(line.spans.iter().map(|s| (s.content.as_ref(), s.style)));
+            }
+        } else {
+            for line in content.lines() {
+                text.push_line([(line, Style::default())]);
+            }
+        }
+        text
+    }
+
+    fn push_line<'a>(&mut self, spans: impl IntoIterator<Item = (&'a str, Style)>) {
+        let start = self.plain.len();
+        for (content, style) in spans {
+            let from = self.plain.len() - start;
+            self.plain.push_str(content);
+            if style != Style::default() {
+                self.styles.push(StyleRun {
+                    line: self.lines.len(),
+                    range: from..self.plain.len() - start,
+                    style,
+                });
+            }
+        }
+        self.lines.push(start..self.plain.len());
+        self.plain.push('\n');
+    }
+
+    /// The text as shown, which is what a search looks through.
+    pub fn plain(&self) -> &str {
+        &self.plain
+    }
+
+    /// Lay the lines out at `width`, unless they already are.
+    // ponytail: a log that grew is laid out from the top again; keep the rows
+    // of the lines it already had if following very large logs stutters
+    pub fn wrap(&mut self, width: u16) {
+        if self.layout.width == width && !self.layout.row_starts.is_empty() {
+            return;
+        }
+        let mut rows = 0;
+        let mut row_starts = Vec::with_capacity(self.lines.len() + 1);
+        row_starts.push(0);
+        for line in &self.lines {
+            rows += row_count(&self.plain[line.clone()], width);
+            row_starts.push(rows);
+        }
+        self.layout = Layout { width, row_starts };
+    }
+
+    /// Total number of wrapped rows.
+    pub fn rows(&self) -> usize {
+        self.layout.row_starts.last().copied().unwrap_or(0)
+    }
+
+    /// The first wrapped row of `line`, or the end for a line past the last.
+    pub fn row_of(&self, line: usize) -> usize {
+        let start = self.layout.row_starts.get(line).copied();
+        start.unwrap_or_else(|| self.rows())
+    }
+
+    /// The lines that cover `height` rows from `row` on, and how many rows of
+    /// the first one lie above `row`.
+    pub fn visible(
+        &self,
+        row: usize,
+        height: u16,
+        search: Option<&SearchData>,
+    ) -> (Vec<Line<'_>>, usize) {
+        let starts = &self.layout.row_starts;
+        let first = starts.partition_point(|&s| s <= row).saturating_sub(1);
+        let end = starts
+            .partition_point(|&s| s < row + usize::from(height))
+            .min(self.lines.len());
+        let lines = (first..end).map(|line| self.line(line, search)).collect();
+        (lines, row - self.row_of(first).min(row))
+    }
+
+    /// One line with its own styles, and the search matches on top of them.
+    fn line(&self, index: usize, search: Option<&SearchData>) -> Line<'_> {
+        let text = &self.plain[self.lines[index].clone()];
+        let styles = on_line(&self.styles, index, |run| run.line);
+        let matches = search.map_or(&[][..], |s| on_line(&s.matches, index, |m| m.line));
+        let current = search.and_then(SearchData::current_match);
+
+        // Cut the line wherever a style or a match starts or ends; each piece
+        // in between then has a single style.
+        let mut cuts = vec![0, text.len()];
+        cuts.extend(styles.iter().flat_map(|r| [r.range.start, r.range.end]));
+        cuts.extend(matches.iter().flat_map(|m| [m.start, m.end]));
+        cuts.sort_unstable();
+        cuts.dedup();
+
+        let t = theme();
+        cuts.windows(2)
+            .filter_map(|cut| {
+                let (start, end) = (cut[0], cut[1]);
+                let run = styles.iter().find(|r| r.range.contains(&start));
+                let mut style = run.map_or_else(Style::default, |r| r.style);
+                if let Some(hit) = matches.iter().find(|m| (m.start..m.end).contains(&start)) {
+                    style = style.patch(if current == Some(*hit) {
+                        t.search_current_match_style
+                    } else {
+                        t.search_match_style
+                    });
+                }
+                Some(Span::styled(text.get(start..end)?, style))
+            })
+            .collect()
+    }
+}
+
+/// The items of `line`, from a slice ordered by line.
+fn on_line<T>(items: &[T], line: usize, line_of: impl Fn(&T) -> usize) -> &[T] {
+    let start = items.partition_point(|item| line_of(item) < line);
+    let len = items[start..].partition_point(|item| line_of(item) == line);
+    &items[start..start + len]
+}
+
+/// How many rows `line` takes at `width`, as `Paragraph` wraps it.
+fn row_count(line: &str, width: u16) -> usize {
+    // An ASCII line is at most as wide as it is long. Most lines fit, and
+    // running the wrapper on them is what makes a large log slow.
+    if line.is_ascii() && line.len() <= usize::from(width) {
+        return 1;
+    }
+    Paragraph::new(line).wrap(WRAP).line_count(width)
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::style::Color;
+
+    use super::*;
+    use crate::app::model::logs::search::find_matches;
+
+    fn search(text: &LogText, query: &str, current: usize) -> SearchData {
+        SearchData {
+            query: query.to_string(),
+            matches: find_matches(text.plain(), query),
+            current,
+        }
+    }
+
+    fn contents<'a>(line: &'a Line) -> Vec<&'a str> {
+        line.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn highlights_every_occurrence_and_marks_the_current_one() {
+        let text = LogText::new("error and error");
+        for current in [0, 1] {
+            let line = text.line(0, Some(&search(&text, "error", current)));
+            assert_eq!(contents(&line), ["error", " and ", "error"]);
+            let (hit, other) = if current == 0 { (0, 2) } else { (2, 0) };
+            assert_eq!(line.spans[hit].style, theme().search_current_match_style);
+            assert_eq!(line.spans[other].style, theme().search_match_style);
+        }
+    }
+
+    #[test]
+    fn matches_are_highlighted_on_their_own_line_only() {
+        let text = LogText::new("foo\nbar error\nbaz");
+        let data = search(&text, "error", 0);
+        assert_eq!(contents(&text.line(0, Some(&data))), ["foo"]);
+        assert_eq!(contents(&text.line(1, Some(&data))), ["bar ", "error"]);
+        assert_eq!(contents(&text.line(2, Some(&data))), ["baz"]);
+    }
+
+    #[test]
+    fn matches_past_the_end_of_a_line_are_skipped() {
+        let long = LogText::new("a long enough line with error");
+        let data = search(&long, "error", 0);
+        assert_eq!(
+            contents(&LogText::new("short").line(0, Some(&data))),
+            ["short"]
+        );
+    }
+
+    #[test]
+    fn escape_sequences_become_styles() {
+        let text = LogText::new("\u{1b}[31mred\u{1b}[0m plain\n\u{1b}[32mgreen\nstill\u{1b}[0m");
+        assert_eq!(text.plain(), "red plain\ngreen\nstill\n");
+
+        let first = text.line(0, None);
+        assert_eq!(contents(&first), ["red", " plain"]);
+        assert_eq!(first.spans[0].style.fg, Some(Color::Red));
+        assert_eq!(first.spans[1].style, Style::default());
+        // A color stays on until it is reset, also across lines
+        assert_eq!(text.line(2, None).spans[0].style.fg, Some(Color::Green));
+    }
+
+    #[test]
+    fn search_matches_text_that_changes_color_halfway() {
+        let text = LogText::new("an \u{1b}[31mer\u{1b}[34mror\u{1b}[0m");
+        let line = text.line(0, Some(&search(&text, "error", 0)));
+        assert_eq!(contents(&line), ["an ", "er", "ror"]);
+        let modifier = theme().search_current_match_style.add_modifier;
+        assert!(line.spans[1].style.add_modifier.contains(modifier));
+        assert!(line.spans[2].style.add_modifier.contains(modifier));
+    }
+
+    #[test]
+    fn row_counts_match_the_paragraph_that_shows_them() {
+        for line in [
+            "",
+            " ",
+            "short",
+            "exactly 10",
+            "exactly 10 ",
+            "tab\tstop",
+            "some words that wrap around",
+            "    indented",
+            "\u{e9}\u{e9}\u{e9}",
+            "\u{65e5}\u{672c}\u{8a9e}\u{65e5}\u{672c}\u{8a9e}",
+        ] {
+            assert_eq!(
+                row_count(line, 10),
+                Paragraph::new(line).wrap(WRAP).line_count(10),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn visible_lines_cover_the_viewport() {
+        // Rows: 0-2 long, 3 short, 4 target
+        let mut text = LogText::new(&format!("{}\nshort\ntarget", "x".repeat(25)));
+        text.wrap(10);
+        assert_eq!(text.rows(), 5);
+        assert_eq!([0, 1, 2, 9].map(|line| text.row_of(line)), [0, 3, 4, 5]);
+
+        let (lines, above) = text.visible(2, 2, None);
+        assert_eq!((lines.len(), above), (2, 2)); // end of the long line, short
+        let (lines, above) = text.visible(3, 10, None);
+        assert_eq!((lines.len(), above), (2, 0));
+
+        // Another width lays the text out again
+        text.wrap(30);
+        assert_eq!(text.rows(), 3);
+    }
+
+    #[test]
+    fn an_empty_log_has_no_lines() {
+        let mut text = LogText::new("");
+        text.wrap(10);
+        assert_eq!(text.rows(), 0);
+        assert_eq!(text.visible(0, 10, None).0.len(), 0);
+    }
+}
