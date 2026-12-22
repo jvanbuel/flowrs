@@ -397,9 +397,29 @@ static PYTHON_LOG_TUPLE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("log tuple regex pattern should be valid")
 });
 
+/// An escape in a Python string literal, as `repr` writes them.
+static PYTHON_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\\(x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8}|[nrt'"\\])"#)
+        .expect("escape regex pattern should be valid")
+});
+
+/// Undoes the escapes of a Python string literal, such as `\n` and `\x1b`.
+fn unescape_python(text: &str) -> std::borrow::Cow<'_, str> {
+    PYTHON_ESCAPE.replace_all(text, |cap: &regex::Captures| match &cap[1] {
+        "n" => "\n".to_string(),
+        "r" => "\r".to_string(),
+        "t" => "\t".to_string(),
+        quoted @ ("\\" | "'" | "\"") => quoted.to_string(),
+        code => u32::from_str_radix(&code[1..], 16)
+            .ok()
+            .and_then(char::from_u32)
+            .map_or_else(|| cap[0].to_string(), String::from),
+    })
+}
+
 /// Airflow 2 logs come as serialized Python tuples: `[('host', 'log line\nmore')]`.
-/// This extracts the log text, joins multiple tuples, and expands escaped
-/// newlines. Text that holds no tuple is returned as it is.
+/// This extracts the log text, joins multiple tuples, and undoes the
+/// escapes. Text that holds no tuple is returned as it is.
 fn parse_python_log_tuples(content: &str) -> String {
     let fragments: Vec<String> = PYTHON_LOG_TUPLE
         .captures_iter(content)
@@ -417,8 +437,7 @@ fn parse_python_log_tuples(content: &str) -> String {
         fragments
             .into_iter()
             .flat_map(|fragment| {
-                fragment
-                    .replace("\\n", "\n")
+                unescape_python(&fragment)
                     .lines()
                     .map(str::to_string)
                     .collect::<Vec<_>>()
@@ -478,7 +497,21 @@ mod tests {
         let content = r"[('host', 'line with \' escaped quote')]";
         assert_eq!(
             parse_python_log_tuples(content),
-            r"line with \' escaped quote"
+            "line with ' escaped quote"
         );
+    }
+
+    #[test]
+    fn test_parse_v1_escapes_are_undone() {
+        for (escaped, expected) in [
+            (r"\x1b[31mred\x1b[0m", "\x1b[31mred\x1b[0m"),
+            // An escaped backslash does not start another escape
+            (r"C:\\new \\x1b", r"C:\new \x1b"),
+            // Not an escape Python writes, so left as it is
+            (r"\q \é", r"\q \é"),
+        ] {
+            let content = format!("[('host', '{escaped}')]");
+            assert_eq!(parse_python_log_tuples(&content), expected);
+        }
     }
 }
