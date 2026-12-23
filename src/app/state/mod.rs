@@ -936,7 +936,6 @@ mod tests {
                 logs: vec![(
                     complete,
                     Log {
-                        continuation_token: None,
                         content: "*** Could not read served logs".into(),
                     },
                 )],

@@ -1,9 +1,10 @@
 //! The responses flowrs reads from Airflow, for both API versions.
 //!
-//! Each type holds only the fields flowrs uses, so a field Airflow adds,
-//! drops or never documented does not break decoding. Where Airflow 2
-//! (`/api/v1`) and Airflow 3 (`/api/v2`) name a field differently, the wire
-//! type reads both names and its `From` conversion keeps whichever was sent.
+//! The types serve any user of this crate, so they also hold fields the flowrs
+//! TUI does not read. A field Airflow adds is ignored until it is added here.
+//! Where Airflow 2 (`/api/v1`) and Airflow 3 (`/api/v2`) name a field
+//! differently, the wire type reads both names and its `From` conversion keeps
+//! whichever was sent.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;

@@ -98,21 +98,15 @@ pub struct DagRun {
     pub dag_id: DagId,
     pub dag_run_id: DagRunId,
     pub logical_date: Option<OffsetDateTime>,
-    pub data_interval_end: Option<OffsetDateTime>,
-    pub data_interval_start: Option<OffsetDateTime>,
     pub end_date: Option<OffsetDateTime>,
     pub start_date: Option<OffsetDateTime>,
-    pub last_scheduling_decision: Option<OffsetDateTime>,
     pub run_type: RunType,
     pub state: DagRunState,
-    pub note: Option<String>,
-    pub external_trigger: Option<bool>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DagRunList {
     pub dag_runs: Vec<DagRun>,
-    pub total_entries: i64,
 }
 
 impl TimeBounded for DagRun {

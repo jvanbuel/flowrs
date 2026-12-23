@@ -1340,7 +1340,6 @@ mod tests {
                         (
                             log_try,
                             Log {
-                                continuation_token: None,
                                 content: content.to_string(),
                             },
                         )
@@ -1466,7 +1465,6 @@ mod tests {
                 logs: vec![(
                     complete(1),
                     Log {
-                        continuation_token: None,
                         content: "*** Could not read served logs".to_string(),
                     },
                 )],

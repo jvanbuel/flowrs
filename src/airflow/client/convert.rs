@@ -14,20 +14,7 @@ impl From<model::Dag> for Dag {
     fn from(dag: model::Dag) -> Self {
         Self {
             dag_id: dag.dag_id.into(),
-            dag_display_name: dag.dag_display_name,
-            description: dag.description,
-            fileloc: dag.fileloc,
             is_paused: dag.is_paused,
-            is_active: dag.is_active,
-            has_import_errors: dag.has_import_errors,
-            has_task_concurrency_limits: dag.has_task_concurrency_limits,
-            last_parsed_time: dag.last_parsed_time,
-            last_expired: dag.last_expired,
-            max_active_tasks: dag.max_active_tasks,
-            max_active_runs: dag.max_active_runs,
-            next_dagrun_logical_date: dag.next_dagrun_logical_date,
-            next_dagrun_data_interval_start: dag.next_dagrun_data_interval_start,
-            next_dagrun_data_interval_end: dag.next_dagrun_data_interval_end,
             next_dagrun_create_after: dag.next_dagrun_create_after,
             owners: dag.owners,
             tags: dag
@@ -45,7 +32,6 @@ impl From<model::DagList> for DagList {
     fn from(list: model::DagList) -> Self {
         Self {
             dags: list.dags.into_iter().map(Dag::from).collect(),
-            total_entries: list.total_entries,
         }
     }
 }
@@ -62,19 +48,13 @@ impl From<model::DagRunList> for DagRunList {
                         dag_id: run.dag_id.into(),
                         dag_run_id: run.dag_run_id?.into(),
                         logical_date: run.logical_date,
-                        data_interval_end: run.data_interval_end,
-                        data_interval_start: run.data_interval_start,
                         end_date: run.end_date,
                         start_date: run.start_date,
-                        last_scheduling_decision: run.last_scheduling_decision,
                         run_type: RunType::from(run.run_type.as_str()),
                         state: DagRunState::from(run.state.as_str()),
-                        note: run.note,
-                        external_trigger: run.external_trigger,
                     })
                 })
                 .collect(),
-            total_entries: list.total_entries,
         }
     }
 }
@@ -88,25 +68,15 @@ impl From<model::TaskInstance> for TaskInstance {
             logical_date: ti.logical_date,
             start_date: ti.start_date,
             end_date: ti.end_date,
-            duration: ti.duration,
             state: ti
                 .state
                 .map(|state| TaskInstanceState::from(state.as_str())),
             try_number: ti.try_number,
-            max_tries: ti.max_tries,
             map_index: ti.map_index,
             rendered_map_index: ti.rendered_map_index,
-            hostname: ti.hostname,
-            unixname: ti.unixname,
-            pool: ti.pool,
-            pool_slots: ti.pool_slots,
-            queue: ti.queue,
-            priority_weight: ti.priority_weight,
             operator: ti.operator,
             queued_when: ti.queued_when,
             scheduled_when: ti.scheduled_when,
-            pid: ti.pid,
-            note: ti.note,
         }
     }
 }
@@ -119,7 +89,6 @@ impl From<model::TaskInstanceList> for TaskInstanceList {
                 .into_iter()
                 .map(TaskInstance::from)
                 .collect(),
-            total_entries: list.total_entries,
         }
     }
 }
@@ -157,7 +126,6 @@ impl From<model::TaskList> for TaskList {
 impl From<model::Log> for Log {
     fn from(log: model::Log) -> Self {
         Self {
-            continuation_token: log.continuation_token,
             content: log.content,
         }
     }
@@ -181,7 +149,6 @@ impl From<model::DagStats> for DagStatsResponse {
                         .collect(),
                 })
                 .collect(),
-            total_entries: stats.total_entries,
         }
     }
 }
