@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::model::dagruns::popup::mark::MarkState;
@@ -7,7 +7,7 @@ use super::state::{App, Outcome};
 use crate::airflow::model::common::{DagId, DagRunId, OpenItem, TaskId};
 use anyhow::Result;
 use tokio::sync::mpsc::Receiver;
-use tokio::task::JoinSet;
+use tokio::task::{Id, JoinSet};
 
 mod browser;
 mod dagruns;
@@ -148,34 +148,49 @@ impl Dispatcher {
 
     pub async fn run(self, mut rx: Receiver<Request>) -> Result<()> {
         let mut tasks = JoinSet::new();
-        let in_flight: Arc<Mutex<HashSet<(String, String)>>> = Arc::new(Mutex::new(HashSet::new()));
+        // The dedup keys of the running tasks that have one
+        let mut in_flight: HashMap<Id, (String, String)> = HashMap::new();
 
         // Process messages until the channel is closed (recv returns None)
-        while let Some(request) = rx.recv().await {
+        loop {
+            let request = tokio::select! {
+                // Finished tasks go first, so their keys never block a new request
+                biased;
+                // With no tasks this is `None`, and only the channel is awaited
+                Some(result) = tasks.join_next_with_id() => {
+                    let id = match result {
+                        Ok((id, ())) => id,
+                        Err(e) => {
+                            log::error!("Task panicked: {e}");
+                            e.id()
+                        }
+                    };
+                    in_flight.remove(&id);
+                    continue;
+                }
+                request = rx.recv() => request,
+            };
+            let Some(request) = request else { break };
             let dedup_key = request.dedup_key();
 
             // Skip if an identical periodic request is already in flight
             if let Some(ref key) = dedup_key {
-                let mut set = in_flight.lock().unwrap();
-                if set.contains(key) {
+                if in_flight.values().any(|running| running == key) {
                     log::debug!("Skipping duplicate in-flight message: {key:?}");
                     continue;
                 }
-                set.insert(key.clone());
             }
 
             // Spawn each message processing as a concurrent task
             let app = Arc::clone(&self.app);
-            let in_flight = Arc::clone(&in_flight);
-            tasks.spawn(async move {
+            let task = tasks.spawn(async move {
                 if let Err(e) = process_message(app, request).await {
                     log::error!("Error processing message: {e}");
                 }
-                // Remove from in-flight set when done
-                if let Some(key) = dedup_key {
-                    in_flight.lock().unwrap().remove(&key);
-                }
             });
+            if let Some(key) = dedup_key {
+                in_flight.insert(task.id(), key);
+            }
         }
 
         // Channel closed, await all spawned tasks to finish for graceful shutdown
@@ -368,7 +383,15 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use flowrs_config::FlowrsConfig;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::mpsc::channel;
+    use tokio::time::{sleep, timeout};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
 
@@ -447,5 +470,107 @@ mod tests {
 
         assert_ne!(params.dedup_key(), tasks.dedup_key());
         assert_ne!(params.dedup_key(), colliding.dedup_key());
+    }
+
+    /// The answer to `GET /api/v1/dags/{dag_id}/tasks`: one task.
+    const TASKS: &str =
+        r#"{"tasks": [{"task_id": "load", "downstream_task_ids": []}], "total_entries": 1}"#;
+
+    /// Accept the next request, leaving it unanswered.
+    async fn accept(listener: &TcpListener) -> TcpStream {
+        let (mut connection, _) = listener.accept().await.unwrap();
+        let read = connection.read(&mut [0; 4096]).await.unwrap();
+        assert!(read > 0, "the client closed the connection");
+        connection
+    }
+
+    /// Answer an accepted request with `TASKS`.
+    async fn answer(connection: &mut TcpStream) {
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{TASKS}",
+            TASKS.len()
+        );
+        connection.write_all(response.as_bytes()).await.unwrap();
+    }
+
+    /// An app whose active environment, `prod`, is the server at `endpoint`.
+    fn app_for(endpoint: &str) -> Arc<Mutex<App>> {
+        let config = FlowrsConfig::parse_toml(&format!(
+            r#"
+            [[servers]]
+            name = "prod"
+            endpoint = "{endpoint}"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+            "#
+        ))
+        .unwrap();
+        let prod = config.servers[0].clone();
+        let mut app = App::new(config);
+        app.environment_state.activate(&prod).unwrap();
+        Arc::new(Mutex::new(app))
+    }
+
+    fn tasks_of(dag_id: &str) -> Request {
+        Request {
+            environment: Some("prod".to_string()),
+            message: WorkerMessage::UpdateTasks {
+                dag_id: dag_id.into(),
+            },
+        }
+    }
+
+    fn has_tasks(app: &Arc<Mutex<App>>, dag_id: &str) -> bool {
+        let app = app.lock().unwrap();
+        app.environment_state.task_graph(&dag_id.into()).is_some()
+    }
+
+    #[tokio::test]
+    async fn closing_the_channel_waits_for_running_requests() {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let app = app_for(&format!("http://{}", server.local_addr().unwrap()));
+        let (tx, rx) = channel(10);
+        let mut worker = tokio::spawn(Dispatcher::new(Arc::clone(&app)).run(rx));
+
+        let scenario = async {
+            tx.send(tasks_of("slow")).await.unwrap();
+            let mut slow = accept(&server).await;
+            tx.send(tasks_of("fast")).await.unwrap();
+            let mut fast = accept(&server).await;
+            answer(&mut fast).await;
+            while !has_tasks(&app, "fast") {
+                sleep(Duration::from_millis(5)).await;
+            }
+
+            drop(tx);
+            let stopped = timeout(Duration::from_millis(50), &mut worker).await;
+            assert!(stopped.is_err(), "stopped with a request still running");
+
+            answer(&mut slow).await;
+            worker.await.unwrap().unwrap();
+            assert!(has_tasks(&app, "slow"));
+        };
+        timeout(Duration::from_secs(10), scenario).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_refresh_runs_again_once_the_last_one_finished() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/dags/etl/tasks"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(TASKS, "application/json"))
+            .mount(&server)
+            .await;
+        let (tx, rx) = channel(10);
+        tokio::spawn(Dispatcher::new(app_for(&server.uri())).run(rx));
+
+        let sent_twice = async {
+            while server.received_requests().await.unwrap().len() < 2 {
+                tx.send(tasks_of("etl")).await.unwrap();
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        timeout(Duration::from_secs(10), sent_twice).await.unwrap();
     }
 }
