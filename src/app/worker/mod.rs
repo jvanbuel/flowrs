@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::model::dagruns::popup::mark::MarkState;
@@ -7,7 +7,7 @@ use super::state::{App, Outcome};
 use crate::airflow::model::common::{DagId, DagRunId, OpenItem, TaskId};
 use anyhow::Result;
 use tokio::sync::mpsc::Receiver;
-use tokio::task::JoinSet;
+use tokio::task::{Id, JoinSet};
 
 mod browser;
 mod dagruns;
@@ -143,34 +143,49 @@ impl Dispatcher {
 
     pub async fn run(self, mut rx: Receiver<Request>) -> Result<()> {
         let mut tasks = JoinSet::new();
-        let in_flight: Arc<Mutex<HashSet<(String, String)>>> = Arc::new(Mutex::new(HashSet::new()));
+        // The dedup keys of the running tasks that have one
+        let mut in_flight: HashMap<Id, (String, String)> = HashMap::new();
 
         // Process messages until the channel is closed (recv returns None)
-        while let Some(request) = rx.recv().await {
+        loop {
+            let request = tokio::select! {
+                // Finished tasks go first, so their keys never block a new request
+                biased;
+                // With no tasks this is `None`, and only the channel is awaited
+                Some(result) = tasks.join_next_with_id() => {
+                    let id = match result {
+                        Ok((id, ())) => id,
+                        Err(e) => {
+                            log::error!("Task panicked: {e}");
+                            e.id()
+                        }
+                    };
+                    in_flight.remove(&id);
+                    continue;
+                }
+                request = rx.recv() => request,
+            };
+            let Some(request) = request else { break };
             let dedup_key = request.dedup_key();
 
             // Skip if an identical periodic request is already in flight
             if let Some(ref key) = dedup_key {
-                let mut set = in_flight.lock().unwrap();
-                if set.contains(key) {
+                if in_flight.values().any(|running| running == key) {
                     log::debug!("Skipping duplicate in-flight message: {key:?}");
                     continue;
                 }
-                set.insert(key.clone());
             }
 
             // Spawn each message processing as a concurrent task
             let app = Arc::clone(&self.app);
-            let in_flight = Arc::clone(&in_flight);
-            tasks.spawn(async move {
+            let task = tasks.spawn(async move {
                 if let Err(e) = process_message(app, request).await {
                     log::error!("Error processing message: {e}");
                 }
-                // Remove from in-flight set when done
-                if let Some(key) = dedup_key {
-                    in_flight.lock().unwrap().remove(&key);
-                }
             });
+            if let Some(key) = dedup_key {
+                in_flight.insert(task.id(), key);
+            }
         }
 
         // Channel closed, await all spawned tasks to finish for graceful shutdown
@@ -355,6 +370,14 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use flowrs_config::FlowrsConfig;
+    use tokio::sync::mpsc::channel;
+    use tokio::time::{sleep, timeout};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
     use super::*;
 
     fn refresh_for(environment: &str) -> Request {
@@ -416,5 +439,94 @@ mod tests {
 
         assert_ne!(params.dedup_key(), tasks.dedup_key());
         assert_ne!(params.dedup_key(), colliding.dedup_key());
+    }
+
+    /// Answer `GET /api/v1/dags/{dag_id}/tasks` on the fake Airflow server
+    /// with one task after `delay`.
+    async fn serve_tasks(server: &MockServer, dag_id: &str, delay: Duration) {
+        let body = serde_json::json!({
+            "tasks": [{ "task_id": "load", "downstream_task_ids": [] }],
+            "total_entries": 1,
+        });
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/dags/{dag_id}/tasks")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(body)
+                    .set_delay(delay),
+            )
+            .mount(server)
+            .await;
+    }
+
+    /// An app whose active environment, `prod`, is the fake server.
+    fn app_for(server: &MockServer) -> Arc<Mutex<App>> {
+        let config = FlowrsConfig::parse_toml(&format!(
+            r#"
+            [[servers]]
+            name = "prod"
+            endpoint = "{}"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+            "#,
+            server.uri()
+        ))
+        .unwrap();
+        let prod = config.servers[0].clone();
+        let mut app = App::new(config);
+        app.environment_state.activate(&prod).unwrap();
+        Arc::new(Mutex::new(app))
+    }
+
+    fn tasks_of(dag_id: &str) -> Request {
+        Request {
+            environment: Some("prod".to_string()),
+            message: WorkerMessage::UpdateTasks {
+                dag_id: dag_id.into(),
+            },
+        }
+    }
+
+    fn has_tasks(app: &Arc<Mutex<App>>, dag_id: &str) -> bool {
+        let app = app.lock().unwrap();
+        app.environment_state.task_graph(&dag_id.into()).is_some()
+    }
+
+    #[tokio::test]
+    async fn closing_the_channel_waits_for_running_requests() {
+        let server = MockServer::start().await;
+        serve_tasks(&server, "slow", Duration::from_secs(1)).await;
+        serve_tasks(&server, "fast", Duration::ZERO).await;
+        let app = app_for(&server);
+        let (tx, rx) = channel(10);
+        let worker = tokio::spawn(Dispatcher::new(Arc::clone(&app)).run(rx));
+
+        tx.send(tasks_of("slow")).await.unwrap();
+        tx.send(tasks_of("fast")).await.unwrap();
+        while !has_tasks(&app, "fast") {
+            sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!has_tasks(&app, "slow"));
+
+        drop(tx);
+        worker.await.unwrap().unwrap();
+        assert!(has_tasks(&app, "slow"));
+    }
+
+    #[tokio::test]
+    async fn a_refresh_runs_again_once_the_last_one_finished() {
+        let server = MockServer::start().await;
+        serve_tasks(&server, "etl", Duration::ZERO).await;
+        let (tx, rx) = channel(10);
+        tokio::spawn(Dispatcher::new(app_for(&server)).run(rx));
+
+        let sent_twice = async {
+            while server.received_requests().await.unwrap().len() < 2 {
+                tx.send(tasks_of("etl")).await.unwrap();
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        timeout(Duration::from_secs(10), sent_twice).await.unwrap();
     }
 }
