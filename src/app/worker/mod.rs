@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::model::dagruns::popup::mark::MarkState;
 use super::model::taskinstances::popup::mark::MarkState as TaskMarkState;
-use super::state::environment_state::{FetchTicket, Patch};
+use super::state::environment_state::{FetchTicket, Patch, PatchId};
 use super::state::{App, Outcome};
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::model::common::{
@@ -132,6 +132,19 @@ impl Context {
         let _ = self
             .results
             .send((self.ticket.environment().to_string(), outcome));
+    }
+
+    /// Report the server's answer to a change that already shows: a rejected
+    /// change is undone, and the user sees why.
+    fn settle(&self, patch: PatchId, result: anyhow::Result<()>) {
+        self.report(Outcome::Settled {
+            patch,
+            accepted: result.is_ok(),
+        });
+        if let Err(e) = result {
+            log::debug!("The server rejected a change: {e}");
+            self.report(Outcome::Failed(vec![e.to_string()]));
+        }
     }
 }
 

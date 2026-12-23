@@ -47,14 +47,7 @@ pub async fn handle_mark_dag_run(
         .client
         .mark_dag_run(&run.dag_id, &run.dag_run_id, &status.to_string())
         .await;
-    context.report(Outcome::Settled {
-        patch,
-        accepted: result.is_ok(),
-    });
-    if let Err(e) = result {
-        debug!("Error marking dag_run: {e}");
-        context.report(Outcome::Failed(vec![e.to_string()]));
-    }
+    context.settle(patch, result);
 }
 
 /// Handle triggering a new DAG run.

@@ -68,13 +68,7 @@ fn report_dag_stats(context: &Context, result: anyhow::Result<DagStatsResponse>)
 /// already shows, undone if the server rejects it.
 pub async fn handle_toggle_dag(context: Context, dag_id: DagId, is_paused: bool, patch: PatchId) {
     let result = context.client.toggle_dag(&dag_id, is_paused).await;
-    context.report(Outcome::Settled {
-        patch,
-        accepted: result.is_ok(),
-    });
-    if let Err(e) = result {
-        context.report(Outcome::Failed(vec![e.to_string()]));
-    }
+    context.settle(patch, result);
 }
 
 /// Handle fetching the DAG source code.

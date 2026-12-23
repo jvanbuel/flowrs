@@ -118,12 +118,5 @@ pub async fn handle_mark_task_instance(
             &status.to_string(),
         )
         .await;
-    context.report(Outcome::Settled {
-        patch,
-        accepted: result.is_ok(),
-    });
-    if let Err(e) = result {
-        debug!("Error marking task_instance: {e}");
-        context.report(Outcome::Failed(vec![e.to_string()]));
-    }
+    context.settle(patch, result);
 }
