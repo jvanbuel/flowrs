@@ -83,6 +83,8 @@ Flowrs stores configuration in TOML format, following the XDG Base Directory Spe
 
 Config paths are managed via `CONFIG_PATHS` static in `src/main.rs`, which uses `ConfigPaths` from `crates/flowrs-config/src/paths.rs`. Writes always go to the XDG path; reads check XDG first, then legacy. A warning popup is shown if both files exist.
 
+The TUI never writes its in-memory config, which includes discovered servers. When the active server changes, `run_app` calls `FlowrsConfig::save_active_server()`, which reads the file again and changes only `active_server`.
+
 Configuration structure:
 - `servers`: Array of Airflow server configurations
 - `managed_services`: Array of managed service integrations (Conveyor, MWAA, Astronomer, GCC)
