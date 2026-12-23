@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.4](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.3...flowrs-tui-v0.18.4) - 2026-12-23
+
+### Fixed
+
+- stop fetching a finished log again before it is stored ([#844](https://github.com/jvanbuel/flowrs/pull/844))
+- stop overwriting the config file on quit
+
+### Other
+
+- Pass DAG runs and task instances around as typed keys ([#846](https://github.com/jvanbuel/flowrs/pull/846))
+- Remove view model fields that the TUI never reads ([#845](https://github.com/jvanbuel/flowrs/pull/845))
+- Let the event loop own App instead of sharing it behind a lock ([#842](https://github.com/jvanbuel/flowrs/pull/842))
+- Clean up finished worker tasks while flowrs runs ([#840](https://github.com/jvanbuel/flowrs/pull/840))
+- Update Rust crate aws-smithy-mocks to 0.3 ([#843](https://github.com/jvanbuel/flowrs/pull/843))
+- Give discovered environments a name of their own
+- Show a failed environment launch only on the environments panel
+- Load the first level at startup without waiting for a poll interval
+- Fix opening the browser and the loading indicator
+- List MWAA environments beyond the first page
+- Shorten Airflow 3 log lines and color their level
+- Update postgres Docker tag to v19 ([#823](https://github.com/jvanbuel/flowrs/pull/823))
+- Keep highlighting fast and row counts right on long and emoji lines
+- Draw only the visible part of a log, with its colors
+
 ## [0.18.3](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.2...flowrs-tui-v0.18.3) - 2026-12-22
 
 ### Other
