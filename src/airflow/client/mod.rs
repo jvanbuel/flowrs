@@ -6,14 +6,12 @@ mod tests;
 use anyhow::Result;
 
 use flowrs_airflow::client::AirflowClient;
-use flowrs_airflow::{AirflowConfig, AirflowVersion};
+use flowrs_airflow::AirflowConfig;
 
 use crate::airflow::model::common::{
     Dag, DagList, DagRunList, DagStatsResponse, Log, OpenItem, TaskInstanceList, TaskList,
     TaskTryGantt,
 };
-
-use open_url::{build_v1_open_url, build_v2_open_url};
 
 /// The Airflow operations the TUI uses, returning its view models.
 #[derive(Debug)]
@@ -34,10 +32,7 @@ impl FlowrsClient {
     }
 
     pub fn build_open_url(&self, item: &OpenItem) -> Result<String> {
-        match self.client.version() {
-            AirflowVersion::V2 => build_v1_open_url(self.client.endpoint(), item),
-            AirflowVersion::V3 => build_v2_open_url(self.client.endpoint(), item),
-        }
+        open_url::build_open_url(self.client.endpoint(), self.client.version(), item)
     }
 
     pub async fn list_dags(&self) -> Result<DagList> {

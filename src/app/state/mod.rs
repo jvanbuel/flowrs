@@ -38,7 +38,8 @@ pub struct App {
     poll_tick_multiplier: u32,
     /// Ticks since the level on screen was last polled.
     ticks_since_poll: u32,
-    pub loading: bool,
+    /// Worker requests that have not finished yet.
+    pub requests_in_flight: usize,
     pub throbber_state: ThrobberState,
     /// Global warning popup shown on startup (e.g., legacy config conflict)
     pub warning_popup: Option<WarningPopup>,
@@ -82,8 +83,9 @@ impl App {
             logs: LogModel::default(),
             ticks: 0,
             poll_tick_multiplier,
-            ticks_since_poll: 0,
-            loading: true,
+            // Due at once, so the first tick loads the level flowrs opens on.
+            ticks_since_poll: poll_tick_multiplier,
+            requests_in_flight: 0,
             throbber_state: ThrobberState::default(),
             warning_popup,
             focused: true,
@@ -94,6 +96,11 @@ impl App {
             app.show_error(errors);
         }
         app
+    }
+
+    /// Whether any worker request is still running.
+    pub const fn is_loading(&self) -> bool {
+        self.requests_in_flight > 0
     }
 
     /// Route an event to the currently active panel's `update`. Every
@@ -318,6 +325,7 @@ mod tests {
     use crate::app::model::Popup;
     use crate::app::navigation::Level;
     use crate::app::state::environment_state::{Fetched, Patch};
+    use crate::app::worker::WorkerMessage;
 
     const CONFIG: &str = r#"
         active_server = "prod"
@@ -469,6 +477,12 @@ mod tests {
     #[test]
     fn the_level_on_screen_is_polled_once_per_interval() {
         let mut app = app_on_dag_list();
+        let tick = crate::app::events::custom::FlowrsEvent::Tick;
+        let (_, at_startup) = app.update_active_panel(&tick);
+        assert!(
+            matches!(at_startup.as_slice(), [WorkerMessage::UpdateDagsAndStats]),
+            "the first tick does not wait for the interval: {at_startup:?}"
+        );
         assert_eq!(next_poll(&mut app), ["UpdateDagsAndStats"]);
 
         put_cursor_on(&mut app, 0);
@@ -611,6 +625,32 @@ mod tests {
         app.receive("dev", Outcome::Failed(vec!["dev is down".into()]));
 
         assert_eq!(shown_error(&app), None);
+    }
+
+    #[test]
+    fn a_browser_failure_for_an_environment_shows_only_on_the_environments_panel() {
+        let mut app = app_on_dag_list();
+        let failure = || Outcome::EnvironmentNotOpened("no browser".into());
+        app.receive(
+            "prod",
+            Outcome::DagParams {
+                dag_id: "a".into(),
+                params: Some(serde_json::json!({})),
+            },
+        );
+        app.receive("prod", Outcome::TriggerForm { dag_id: "a".into() });
+
+        app.receive("prod", failure());
+        assert!(
+            matches!(app.dags.popup, Popup::Custom(_)),
+            "the trigger form stays open"
+        );
+
+        app.go_back();
+        assert_eq!(app.navigation.level(), Level::Environments);
+        // `broken` has no client and is not the active environment.
+        app.receive("broken", failure());
+        assert_eq!(shown_error(&app), Some(vec!["no browser".to_string()]));
     }
 
     #[test]

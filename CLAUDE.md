@@ -102,7 +102,7 @@ Configuration structure:
 Async worker runs in a separate tokio task, processes messages from the event loop via mpsc channel:
 - Handles all API calls to Airflow via `FlowrsClient`
 - Updates shared app state via `Arc<Mutex<App>>`: each fetch takes a `FetchTicket` (naming the environment it was started for) before the request
-- Handlers report every result as an `Outcome` (`src/app/state/outcome.rs`) to `App::receive()`, and never touch panels or popups. `receive` stores cached data whatever is on screen; anything else (errors, DAG code, the trigger form, the graph, the Gantt chart) shows only while the request's environment is on screen, on the panel the user is on
+- Handlers report every result as an `Outcome` (`src/app/state/outcome.rs`) to `App::receive()`, and never touch panels or popups. `receive` stores cached data whatever is on screen; anything else (errors, DAG code, the trigger form, the graph, the Gantt chart) shows only while the request's environment is on screen, on the panel the user is on. A browser that fails to open an environment is the exception: it shows only on the environments panel
 - Messages defined in `WorkerMessage` enum
 
 ### Panel Architecture
@@ -178,7 +178,7 @@ Feature-gated integrations in `crates/flowrs-airflow/src/managed_services/`:
 - **Astronomer** (`astronomer` feature): Astronomer API via `ASTRO_API_TOKEN`
 - **Cloud Composer** (`composer` feature): GCP Composer via google-cloud-auth
 
-All features are enabled by default. Each `get_*_environment_servers()` returns a `Discovery` with pre-configured auth, recording failures with `Discovery::fail()` rather than returning an error.
+All features are enabled by default. A discovered server whose name is taken is renamed by `FlowrsConfig::extend_servers()`, for example to `prod (MWAA)`, since clients are keyed by name. Each `get_*_environment_servers()` returns a `Discovery` with pre-configured auth, recording failures with `Discovery::fail()` rather than returning an error.
 
 ## Navigation
 

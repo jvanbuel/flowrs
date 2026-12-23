@@ -128,11 +128,29 @@ impl FlowrsConfig {
         Ok(config)
     }
 
+    /// Add discovered servers. One whose name is taken gets its service added
+    /// to the name, such as `prod (MWAA)`: clients are looked up by name, so
+    /// two servers sharing one would send actions to the wrong server.
     pub fn extend_servers<I>(&mut self, new_servers: I)
     where
         I: IntoIterator<Item = AirflowConfig>,
     {
-        self.servers.extend(new_servers);
+        for mut server in new_servers {
+            let name = server.name.clone();
+            let service = server
+                .managed
+                .map_or_else(|| "discovered".to_string(), |service| service.to_string());
+            let mut count = 1;
+            while self.servers.iter().any(|other| other.name == server.name) {
+                server.name = if count == 1 {
+                    format!("{name} ({service})")
+                } else {
+                    format!("{name} ({service} {count})")
+                };
+                count += 1;
+            }
+            self.servers.push(server);
+        }
     }
 
     pub fn to_str(&self) -> Result<String> {
@@ -372,6 +390,20 @@ password = "airflow"
             gcc: None,
             path: Some(path),
         }
+    }
+
+    #[test]
+    fn discovered_servers_do_not_share_a_name_with_another_server() {
+        let mut config = config_with(vec![basic_server("prod", None)], PathBuf::new());
+
+        config.extend_servers([
+            basic_server("prod", Some(ManagedService::Mwaa)),
+            basic_server("prod", Some(ManagedService::Mwaa)),
+            basic_server("dev", Some(ManagedService::Mwaa)),
+        ]);
+
+        let names: Vec<_> = config.servers.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["prod", "prod (MWAA)", "prod (MWAA 2)", "dev"]);
     }
 
     #[test]

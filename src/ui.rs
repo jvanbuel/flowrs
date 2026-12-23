@@ -76,7 +76,7 @@ pub fn draw_ui(f: &mut Frame, app: &Arc<Mutex<App>>) {
     );
 
     // Render throbber only when loading
-    if app.loading {
+    if app.is_loading() {
         let throbber = Throbber::default()
             .label("Fetching data...")
             .style(Style::default().fg(t.header_fg).bg(t.header_bg))
