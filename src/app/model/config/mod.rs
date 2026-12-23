@@ -189,7 +189,8 @@ mod tests {
         assert!(
             matches!(
                 messages.as_slice(),
-                [WorkerMessage::OpenEnvironment { name, endpoint }] if name == "dev" && endpoint == "http://dev:8080"
+                [WorkerMessage::OpenEnvironment { name, endpoint }]
+                    if name == "dev" && endpoint == "http://dev:8080"
             ),
             "{messages:?}"
         );

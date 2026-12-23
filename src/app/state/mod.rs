@@ -620,15 +620,28 @@ mod tests {
     }
 
     #[test]
-    fn a_browser_failure_shows_only_on_the_environment_list() {
+    fn a_browser_failure_for_an_environment_shows_only_on_the_environments_panel() {
         let mut app = app_on_dag_list();
         let failure = || Outcome::EnvironmentNotOpened("no browser".into());
+        app.receive(
+            "prod",
+            Outcome::DagParams {
+                dag_id: "a".into(),
+                params: Some(serde_json::json!({})),
+            },
+        );
+        app.receive("prod", Outcome::TriggerForm { dag_id: "a".into() });
 
-        app.receive("dev", failure());
-        assert_eq!(shown_error(&app), None);
+        app.receive("prod", failure());
+        assert!(
+            matches!(app.dags.popup, Popup::Custom(_)),
+            "the trigger form stays open"
+        );
 
         app.go_back();
-        app.receive("dev", failure());
+        assert_eq!(app.navigation.level(), Level::Environments);
+        // `broken` has no client and is not the active environment.
+        app.receive("broken", failure());
         assert_eq!(shown_error(&app), Some(vec!["no browser".to_string()]));
     }
 

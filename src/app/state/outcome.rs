@@ -31,8 +31,6 @@ pub enum Outcome {
     Settled { patch: PatchId, accepted: bool },
     /// The server accepted a new run of a DAG.
     Triggered { dag_id: DagId },
-    /// The browser could not be launched for an environment.
-    EnvironmentNotOpened(String),
     /// A DAG's source code, to show on the panel that asked for it.
     DagCode { dag_id: DagId, code: String },
     /// A DAG's param schema; `None` when the DAG has no params.
@@ -50,12 +48,16 @@ pub enum Outcome {
     },
     /// A request failed; the user sees the messages.
     Failed(Vec<String>),
+    /// The browser did not open the environment, which need not be the active
+    /// one; shown only while the user is still on the environments panel.
+    EnvironmentNotOpened(String),
 }
 
 impl App {
     /// Apply what a worker request for `environment` produced. Cached data is
     /// stored whatever the user is looking at; everything else is shown only
-    /// while `environment` is on screen, on the panel the user is on. Returns
+    /// while `environment` is on screen, on the panel the user is on. A failure
+    /// to open an environment belongs to the environments panel instead. Returns
     /// the refresh the result calls for, if any.
     pub fn receive(&mut self, environment: &str, outcome: Outcome) -> Option<WorkerMessage> {
         match outcome {
@@ -84,15 +86,6 @@ impl App {
             // The run was triggered whatever is on screen, so its list is
             // refreshed for the environment it was triggered in.
             Outcome::Triggered { dag_id } => return Some(WorkerMessage::UpdateDagRuns { dag_id }),
-            // The user may have moved on, into a trigger form say, which an
-            // error would replace.
-            Outcome::EnvironmentNotOpened(error) => {
-                if self.navigation.level() == Level::Environments {
-                    self.show_error(vec![error]);
-                } else {
-                    log::error!("Failed to open {environment}: {error}");
-                }
-            }
             Outcome::Settled { patch, accepted } => self.settle(environment, patch, accepted),
             Outcome::DagParams { dag_id, params } => {
                 if let Some(env) = self.environment_state.environments.get_mut(environment) {
@@ -103,6 +96,13 @@ impl App {
                             env.dag_params.remove(&dag_id);
                         }
                     }
+                }
+            }
+            Outcome::EnvironmentNotOpened(error) => {
+                if self.navigation.level() == Level::Environments {
+                    self.show_error(vec![error]);
+                } else {
+                    log::error!("Could not open {environment}: {error}");
                 }
             }
             outcome if !self.is_showing(environment) => {

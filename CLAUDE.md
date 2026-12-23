@@ -106,7 +106,7 @@ Configuration structure:
 `Dispatcher` (`mod.rs`) runs each request in a tokio task of its own:
 - `send()` drops a refresh that is already running for the same environment (`WorkerMessage::dedup_key()`), then `start()` reads from `App` all the handler needs: a `Context` (client, `FetchTicket` naming the environment, results channel) plus inputs such as the cached DAG ids or the log tries to fetch. Optimistic changes are applied here, so they show at once. A request with nothing to do is not started
 - Handlers never see `App`. They report every result as an `Outcome` (`src/app/state/outcome.rs`) with `Context::report()`, over an unbounded channel so they never wait for the event loop. Results that must appear in the same frame go in one `Outcome`
-- `App::receive` stores cached data whatever is on screen; anything else (errors, DAG code, the trigger form, the graph, the Gantt chart) shows only while the request's environment is on screen, on the panel the user is on. It may return a refresh the result calls for (after triggering a run), which `Dispatcher::deliver()` starts with a new ticket, without deduplication
+- `App::receive` stores cached data whatever is on screen; anything else (errors, DAG code, the trigger form, the graph, the Gantt chart) shows only while the request's environment is on screen, on the panel the user is on. A browser that fails to open an environment is the exception: it shows only on the environments panel. `receive` may return a refresh the result calls for (after triggering a run), which `Dispatcher::deliver()` starts with a new ticket, without deduplication
 - The loading indicator shows while any task runs, so there is no count to keep
 - Opening a browser may block, so it runs with `spawn_blocking`
 - Messages defined in `WorkerMessage` enum
@@ -185,7 +185,7 @@ Feature-gated integrations in `crates/flowrs-airflow/src/managed_services/`:
 - **Astronomer** (`astronomer` feature): Astronomer API via `ASTRO_API_TOKEN`
 - **Cloud Composer** (`composer` feature): GCP Composer via google-cloud-auth
 
-All features are enabled by default. Each `get_*_environment_servers()` returns a `Discovery` with pre-configured auth, recording failures with `Discovery::fail()` rather than returning an error.
+All features are enabled by default. A discovered server whose name is taken is renamed by `FlowrsConfig::extend_servers()`, for example to `prod (MWAA)`, since clients are keyed by name. Each `get_*_environment_servers()` returns a `Discovery` with pre-configured auth, recording failures with `Discovery::fail()` rather than returning an error.
 
 ## Navigation
 
