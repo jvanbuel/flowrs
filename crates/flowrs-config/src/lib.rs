@@ -12,10 +12,10 @@ pub use theme::Theme;
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use anyhow::Result;
+use anyhow::{anyhow, Context, Result};
 use log::info;
 use serde::{Deserialize, Serialize};
 
@@ -144,7 +144,26 @@ impl FlowrsConfig {
             .path
             .clone()
             .unwrap_or_else(|| config_paths.write_path.clone());
+        self.write_to(&path)
+    }
 
+    /// Set `active_server` in the config file at `path`, keeping whatever else
+    /// the file holds now. A file that cannot be read or parsed, for example
+    /// because it is being edited, is left as it is.
+    pub fn save_active_server(path: &Path, name: &str) -> Result<()> {
+        let contents = std::fs::read_to_string(path)
+            .with_context(|| format!("failed to read config file {}", path.display()))?;
+        // The parse error quotes the file, which may hold credentials.
+        let mut config = Self::parse_toml(&contents)
+            .map_err(|_| anyhow!("config file {} is not valid", path.display()))?;
+        if config.active_server.as_deref() == Some(name) {
+            return Ok(());
+        }
+        config.active_server = Some(name.to_string());
+        config.write_to(path)
+    }
+
+    fn write_to(&self, path: &Path) -> Result<()> {
         // Create parent directory if it doesn't exist (for XDG path)
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -174,7 +193,7 @@ impl FlowrsConfig {
         file.write_all(contents.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        std::fs::rename(&tmp_path, &path)?;
+        std::fs::rename(&tmp_path, path)?;
         Ok(())
     }
 }
@@ -391,6 +410,65 @@ password = "airflow"
         let persisted = FlowrsConfig::from_file(Some(&path), &paths).unwrap();
         assert_eq!(persisted.servers.len(), 1);
         assert_eq!(persisted.servers[0].name, "local");
+    }
+
+    #[test]
+    fn saving_the_active_server_keeps_edits_made_by_another_process() {
+        let path = unique_temp_path("edited");
+        let paths = ConfigPaths::resolve();
+        config_with(vec![basic_server("local", None)], path.clone())
+            .write_to_file(&paths)
+            .unwrap();
+
+        // Another process, such as `flowrs config add`, edits the file.
+        let mut edited = FlowrsConfig::from_file(Some(&path), &paths).unwrap();
+        edited.servers.push(basic_server("added", None));
+        edited.poll_interval_ms = 5000;
+        edited.write_to_file(&paths).unwrap();
+
+        FlowrsConfig::save_active_server(&path, "local").unwrap();
+
+        let saved = FlowrsConfig::from_file(Some(&path), &paths).unwrap();
+        assert_eq!(saved.active_server.as_deref(), Some("local"));
+        assert_eq!(saved.poll_interval_ms, 5000);
+        let names: Vec<_> = saved.servers.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["local", "added"]);
+    }
+
+    #[test]
+    fn the_active_server_can_be_one_that_is_not_in_the_file() {
+        let path = unique_temp_path("discovered");
+        let paths = ConfigPaths::resolve();
+        config_with(vec![basic_server("local", None)], path.clone())
+            .write_to_file(&paths)
+            .unwrap();
+
+        FlowrsConfig::save_active_server(&path, "discovered").unwrap();
+
+        let saved = FlowrsConfig::from_file(Some(&path), &paths).unwrap();
+        assert_eq!(saved.active_server.as_deref(), Some("discovered"));
+        assert_eq!(saved.servers.len(), 1);
+    }
+
+    #[test]
+    fn saving_the_active_server_leaves_an_invalid_file_alone() {
+        let path = unique_temp_path("invalid");
+        let half_edited = "[[servers]]\nname = \"local\"\npassword = \"secret";
+        std::fs::write(&path, half_edited).unwrap();
+
+        let error = FlowrsConfig::save_active_server(&path, "local").unwrap_err();
+
+        assert!(!format!("{error:?}").contains("secret"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), half_edited);
+    }
+
+    #[test]
+    fn saving_the_active_server_does_not_recreate_a_deleted_file() {
+        let path = unique_temp_path("deleted");
+
+        assert!(FlowrsConfig::save_active_server(&path, "local").is_err());
+
+        assert!(!path.exists());
     }
 
     #[cfg(unix)]

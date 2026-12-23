@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyModifiers};
 use events::{custom::FlowrsEvent, generator::EventGenerator};
+use flowrs_config::FlowrsConfig;
 use log::debug;
 use ratatui::{prelude::Backend, Terminal};
 use state::App;
@@ -11,7 +12,7 @@ use worker::{Dispatcher, Request};
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::model::common::EnvironmentKey;
 
-use crate::{ui::draw_ui, CONFIG_PATHS};
+use crate::ui::draw_ui;
 
 pub mod events;
 pub mod model;
@@ -30,7 +31,7 @@ where
     let (tx_worker, rx_worker) = tokio::sync::mpsc::channel::<Request>(100);
 
     log::info!("Initializing environment state");
-    {
+    let (config_path, mut saved_active_server) = {
         let mut app = app.lock().unwrap();
 
         // Clone servers to avoid borrow checker issues
@@ -60,7 +61,8 @@ where
 
         // Open on the active server if one was configured and it can be used
         app.enter_active_server(&failures);
-    }
+        (app.config.path.clone(), app.config.active_server.clone())
+    };
 
     log::info!("Spawning dispatcher");
     tokio::spawn(async move { Dispatcher::new(worker_app).run(rx_worker).await });
@@ -107,7 +109,7 @@ where
 
             // Then handle panel specific events. A navigation key the panel
             // did not consume moves forward or back.
-            let (fall_through_event, messages, environment) = {
+            let (fall_through_event, messages, environment, switched_to) = {
                 let mut app = app.lock().unwrap();
                 let (fall_through_event, mut messages) = app.update_active_panel(&event);
                 if let Some(FlowrsEvent::Key(key)) = &fall_through_event {
@@ -126,8 +128,21 @@ where
                     .active_environment
                     .as_ref()
                     .map(ToString::to_string);
-                (fall_through_event, messages, environment)
+                let active_server = &app.config.active_server;
+                let switched_to = active_server
+                    .clone()
+                    .filter(|_| *active_server != saved_active_server);
+                (fall_through_event, messages, environment, switched_to)
             };
+
+            if let Some(name) = switched_to {
+                if let Some(path) = &config_path {
+                    if let Err(e) = FlowrsConfig::save_active_server(path, &name) {
+                        log::error!("Failed to save the active server: {e:#}");
+                    }
+                }
+                saved_active_server = Some(name);
+            }
 
             // Send messages to the worker for async processing
             for message in messages {
@@ -157,12 +172,6 @@ where
                     }
                 }
                 if key.code == KeyCode::Char('q') {
-                    // Persist config (e.g. active-server selection) on exit, but
-                    // a save failure should not turn a normal quit into an error
-                    // exit.
-                    if let Err(e) = app.config.write_to_file(&CONFIG_PATHS) {
-                        log::error!("Failed to save config on exit: {e}");
-                    }
                     return Ok(());
                 }
             }
