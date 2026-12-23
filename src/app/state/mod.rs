@@ -283,15 +283,8 @@ impl App {
             }
         }
         if self.navigation.level() == Level::Logs {
-            let path = self.navigation.path();
-            if let (Some(dag_id), Some(dag_run_id), Some(task_id), Some(map_index)) = (
-                path.dag_id(),
-                path.dag_run_id(),
-                path.task_id(),
-                path.map_index(),
-            ) {
-                self.environment_state
-                    .open_logs(dag_id, dag_run_id, task_id, map_index);
+            if let Some(task_instance) = self.navigation.path().task_instance_key() {
+                self.environment_state.open_logs(task_instance);
             }
         }
         self.sync_panel(self.navigation.level());
@@ -313,7 +306,7 @@ mod tests {
 
     use super::{App, Outcome};
     use crate::airflow::graph::TaskGraph;
-    use crate::airflow::model::common::{Dag, DagRun, DagRunState};
+    use crate::airflow::model::common::{Dag, DagRun, DagRunKey, DagRunState};
     use crate::app::model::Popup;
     use crate::app::navigation::Level;
     use crate::app::state::environment_state::{Fetched, Patch};
@@ -564,8 +557,7 @@ mod tests {
         app.patch(
             "prod",
             Patch::DagRunState {
-                dag_id: "a".into(),
-                dag_run_id: "run_a".into(),
+                run: DagRunKey::new("a", "run_a"),
                 state: DagRunState::Failed,
             },
         );
@@ -779,8 +771,7 @@ mod tests {
         put_cursor_on(&mut app, 0);
         assert_eq!(app.navigation.level(), Level::DagRuns);
         let graph_for = |dag_run_id: &str| Outcome::DagGraph {
-            dag_id: "a".into(),
-            dag_run_id: dag_run_id.into(),
+            run: DagRunKey::new("a", dag_run_id),
             graph: DagGraphPopup::new(&TaskGraph::from_tasks(&[]), &[]),
         };
 
@@ -806,8 +797,7 @@ mod tests {
         app.receive(
             "prod",
             Outcome::DagGraph {
-                dag_id: "a".into(),
-                dag_run_id: "run_a".into(),
+                run: DagRunKey::new("a", "run_a"),
                 graph: DagGraphPopup::new(&TaskGraph::from_tasks(&[]), &[]),
             },
         );
@@ -883,8 +873,7 @@ mod tests {
         let gantt_for = |dag_run_id: &str| Outcome::TaskInstances {
             ticket: ticket.clone(),
             task_instances: vec![],
-            dag_id: "a".into(),
-            dag_run_id: dag_run_id.into(),
+            run: DagRunKey::new("a", dag_run_id),
             gantt: crate::airflow::model::common::GanttData::from_task_instances(&[
                 crate::airflow::model::common::TaskInstance {
                     task_id: "extract".into(),
@@ -902,15 +891,17 @@ mod tests {
 
     #[test]
     fn opening_a_task_instances_logs_fetches_its_complete_tries_again() {
-        use crate::airflow::model::common::{Log, TaskInstance, TaskInstanceState};
+        use crate::airflow::model::common::{
+            Log, TaskInstance, TaskInstanceKey, TaskInstanceState,
+        };
         use crate::app::state::environment_state::LogTry;
 
         let mut app = app_on_dag_list();
+        let extract = TaskInstanceKey::new(DagRunKey::new("a", "run_a"), "extract", -1);
         fetch(
             &mut app,
             Fetched::TaskInstances {
-                dag_id: "a".into(),
-                dag_run_id: "run_a".into(),
+                run: DagRunKey::new("a", "run_a"),
                 task_instances: vec![TaskInstance {
                     dag_id: "a".into(),
                     dag_run_id: "run_a".into(),
@@ -929,10 +920,7 @@ mod tests {
         fetch(
             &mut app,
             Fetched::TaskLogs {
-                dag_id: "a".into(),
-                dag_run_id: "run_a".into(),
-                task_id: "extract".into(),
-                map_index: -1,
+                task_instance: extract.clone(),
                 logs: vec![(
                     complete,
                     Log {
@@ -942,14 +930,8 @@ mod tests {
             },
         );
         let tries_to_fetch = |app: &App| {
-            app.environment_state.log_tries_to_fetch(
-                "prod",
-                &"a".into(),
-                &"run_a".into(),
-                &"extract".into(),
-                -1,
-                1,
-            )
+            app.environment_state
+                .log_tries_to_fetch("prod", &extract, 1)
         };
         assert_eq!(tries_to_fetch(&app), []);
 

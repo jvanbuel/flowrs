@@ -66,7 +66,7 @@ TUI-specific configuration management. Depends on `flowrs-airflow` for auth/serv
 The TUI binary. Depends on both `flowrs-airflow` and `flowrs-config`.
 - `src/airflow/`: Airflow integration layer (view models, client wrapper)
   - `client/`: `FlowrsClient` wrapping `AirflowClient`, exposes the TUI-facing operations as inherent methods (`mod.rs`), contains From conversions to view models (`convert.rs`) and URL building (`open_url.rs`)
-  - `model/`: Domain/view model types (`Dag`, `DagRun`, `TaskInstance`, `Log`, `Task`, `DagStatistic`, `GanttData`, `OpenItem`, newtype IDs, duration utils)
+  - `model/`: Domain/view model types (`Dag`, `DagRun`, `TaskInstance`, `Log`, `Task`, `DagStatistic`, `GanttData`, `OpenItem`, newtype IDs, `DagRunKey` and `TaskInstanceKey`, duration utils)
   - `graph.rs`: `TaskGraph` for topological sorting of task instances
 - `src/app.rs`: Main event loop
 - `src/app/worker/`: Runs each `WorkerMessage` as a request in its own task and sends the results back over a channel

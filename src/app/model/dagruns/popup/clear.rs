@@ -15,7 +15,7 @@ use crate::app::{
 };
 use crate::ui::theme::theme;
 
-use crate::airflow::model::common::{DagId, DagRunId};
+use crate::airflow::model::common::{DagId, DagRunId, DagRunKey};
 
 #[derive(Debug)]
 pub struct ClearDagRunPopup {
@@ -51,8 +51,7 @@ impl Model for ClearDagRunPopup {
                             self.dag_run_ids
                                 .iter()
                                 .map(|dag_run_id| WorkerMessage::ClearDagRun {
-                                    dag_run_id: dag_run_id.clone(),
-                                    dag_id: self.dag_id.clone(),
+                                    run: DagRunKey::new(self.dag_id.clone(), dag_run_id.clone()),
                                 })
                                 .collect(),
                         );

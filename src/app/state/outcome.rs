@@ -1,6 +1,6 @@
 //! What a worker request produced, and the one place it reaches the screen.
 
-use crate::airflow::model::common::{DagId, DagRunId, GanttData, TaskInstance};
+use crate::airflow::model::common::{DagId, DagRunKey, GanttData, TaskInstance};
 use crate::app::model::dagruns::popup::trigger::TriggerDagRunPopUp;
 use crate::app::model::dagruns::popup::DagRunPopUp;
 use crate::app::model::dagruns::DagCodeView;
@@ -22,8 +22,7 @@ pub enum Outcome {
     /// both change in the same frame.
     TaskInstances {
         ticket: FetchTicket,
-        dag_id: DagId,
-        dag_run_id: DagRunId,
+        run: DagRunKey,
         task_instances: Vec<TaskInstance>,
         gantt: GanttData,
     },
@@ -42,8 +41,7 @@ pub enum Outcome {
     TriggerForm { dag_id: DagId },
     /// The task graph of a DAG run, shown over the DAG runs panel.
     DagGraph {
-        dag_id: DagId,
-        dag_run_id: DagRunId,
+        run: DagRunKey,
         graph: DagGraphPopup,
     },
     /// A request failed; the user sees the messages.
@@ -64,21 +62,17 @@ impl App {
             Outcome::Fetched(ticket, fetched) => self.apply_fetched(&ticket, fetched),
             Outcome::TaskInstances {
                 ticket,
-                dag_id,
-                dag_run_id,
+                run,
                 task_instances,
                 gantt,
             } => {
-                let path = self.navigation.path();
                 if self.is_showing(environment)
-                    && path.dag_id() == Some(&dag_id)
-                    && path.dag_run_id() == Some(&dag_run_id)
+                    && self.navigation.path().dag_run_key() == Some(&run)
                 {
                     self.task_instances.gantt_data = gantt;
                 }
                 let fetched = Fetched::TaskInstances {
-                    dag_id,
-                    dag_run_id,
+                    run,
                     task_instances,
                 };
                 self.apply_fetched(&ticket, fetched);
@@ -143,16 +137,12 @@ impl App {
                     log::debug!("Not opening the trigger form over a popup the user opened");
                 }
             }
-            Outcome::DagGraph {
-                dag_id,
-                dag_run_id,
-                graph,
-            } => {
+            Outcome::DagGraph { run, graph } => {
                 // The graph opens over the run under the cursor, so it is
                 // shown only while that is still the run it was requested for.
                 if self.navigation.level() == Level::DagRuns
-                    && self.is_for_dag_on_screen(&dag_id)
-                    && self.dagruns.selection() == Some(Selection::DagRun(dag_run_id))
+                    && self.is_for_dag_on_screen(&run.dag_id)
+                    && self.dagruns.selection() == Some(Selection::DagRun(run.dag_run_id))
                     && !self
                         .dagruns
                         .popup

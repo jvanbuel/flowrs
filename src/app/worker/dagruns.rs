@@ -1,7 +1,7 @@
 use log::debug;
 
 use super::Context;
-use crate::airflow::model::common::{DagId, DagRunId};
+use crate::airflow::model::common::{DagId, DagRunKey};
 use crate::app::model::dagruns::popup::mark::MarkState;
 use crate::app::state::environment_state::{Fetched, PatchId};
 use crate::app::state::Outcome;
@@ -22,9 +22,13 @@ pub async fn handle_update_dag_runs(context: Context, dag_id: DagId) {
 }
 
 /// Handle clearing a DAG run (resets all task instances).
-pub async fn handle_clear_dag_run(context: Context, dag_id: DagId, dag_run_id: DagRunId) {
-    debug!("Clearing dag_run: {dag_run_id}");
-    if let Err(e) = context.client.clear_dagrun(&dag_id, &dag_run_id).await {
+pub async fn handle_clear_dag_run(context: Context, run: DagRunKey) {
+    debug!("Clearing dag_run: {run}");
+    let result = context
+        .client
+        .clear_dagrun(&run.dag_id, &run.dag_run_id)
+        .await;
+    if let Err(e) = result {
         debug!("Error clearing dag_run: {e}");
         context.report(Outcome::Failed(vec![e.to_string()]));
     }
@@ -34,24 +38,16 @@ pub async fn handle_clear_dag_run(context: Context, dag_id: DagId, dag_run_id: D
 /// change as it already shows, undone if the server rejects it.
 pub async fn handle_mark_dag_run(
     context: Context,
-    dag_id: DagId,
-    dag_run_id: DagRunId,
+    run: DagRunKey,
     status: MarkState,
     patch: PatchId,
 ) {
-    debug!("Marking dag_run: {dag_run_id}");
+    debug!("Marking dag_run: {run}");
     let result = context
         .client
-        .mark_dag_run(&dag_id, &dag_run_id, &status.to_string())
+        .mark_dag_run(&run.dag_id, &run.dag_run_id, &status.to_string())
         .await;
-    context.report(Outcome::Settled {
-        patch,
-        accepted: result.is_ok(),
-    });
-    if let Err(e) = result {
-        debug!("Error marking dag_run: {e}");
-        context.report(Outcome::Failed(vec![e.to_string()]));
-    }
+    context.settle(patch, result);
 }
 
 /// Handle triggering a new DAG run.

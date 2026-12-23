@@ -23,5 +23,6 @@ pub use open_item::OpenItem;
 pub use task::{Task, TaskList};
 pub use taskinstance::{TaskInstance, TaskInstanceList, TaskInstanceState};
 
-// Re-export newtype IDs
+// Re-export newtype IDs and the keys built from them
+pub use super::keys::{DagRunKey, TaskInstanceKey};
 pub use super::newtype_id::{DagId, DagRunId, EnvironmentKey, TaskId};

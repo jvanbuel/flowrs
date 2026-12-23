@@ -6,12 +6,11 @@ use crate::app::{
     worker::WorkerMessage,
 };
 
-use crate::airflow::model::common::{DagId, DagRunId, TaskId};
+use crate::airflow::model::common::{DagRunKey, TaskId, TaskInstanceKey};
 
 #[derive(Debug)]
 pub struct ClearTaskInstancePopup {
-    pub dag_run_id: DagRunId,
-    pub dag_id: DagId,
+    pub run: DagRunKey,
     /// `(task_id, map_index)` pairs to clear.
     pub task_ids: Vec<(TaskId, i64)>,
     /// Shown when the API will clear more map indices than were selected.
@@ -21,8 +20,7 @@ pub struct ClearTaskInstancePopup {
 
 impl ClearTaskInstancePopup {
     pub fn new(
-        dag_run_id: &DagRunId,
-        dag_id: &DagId,
+        run: DagRunKey,
         task_ids: Vec<(TaskId, i64)>,
         clears_single_map_index: bool,
     ) -> Self {
@@ -31,8 +29,7 @@ impl ClearTaskInstancePopup {
             .filter(|names| !names.is_empty())
             .map(|names| format!("Airflow 2 clears all map indices of: {names}"));
         Self {
-            dag_run_id: dag_run_id.clone(),
-            dag_id: dag_id.clone(),
+            run,
             task_ids,
             warning,
             selected_button: SelectedButton::default(),
@@ -69,10 +66,11 @@ impl Model for ClearTaskInstancePopup {
                             self.task_ids
                                 .iter()
                                 .map(|(task_id, map_index)| WorkerMessage::ClearTaskInstance {
-                                    dag_run_id: self.dag_run_id.clone(),
-                                    dag_id: self.dag_id.clone(),
-                                    task_id: task_id.clone(),
-                                    map_index: *map_index,
+                                    task_instance: TaskInstanceKey::new(
+                                        self.run.clone(),
+                                        task_id.clone(),
+                                        *map_index,
+                                    ),
                                 })
                                 .collect(),
                         );
@@ -105,17 +103,17 @@ mod tests {
     #[test]
     fn warns_only_for_mapped_tasks_when_api_clears_all_indices() {
         let ids = vec![("a".into(), 0), ("a".into(), 1), ("b".into(), -1)];
-        let popup = ClearTaskInstancePopup::new(&"r".into(), &"d".into(), ids.clone(), false);
+        let popup = ClearTaskInstancePopup::new(DagRunKey::new("d", "r"), ids.clone(), false);
         assert_eq!(
             popup.warning.as_deref(),
             Some("Airflow 2 clears all map indices of: a")
         );
 
-        let popup = ClearTaskInstancePopup::new(&"r".into(), &"d".into(), ids, true);
+        let popup = ClearTaskInstancePopup::new(DagRunKey::new("d", "r"), ids, true);
         assert!(popup.warning.is_none());
 
         let unmapped = vec![("b".into(), -1)];
-        let popup = ClearTaskInstancePopup::new(&"r".into(), &"d".into(), unmapped, false);
+        let popup = ClearTaskInstancePopup::new(DagRunKey::new("d", "r"), unmapped, false);
         assert!(popup.warning.is_none());
     }
 }
