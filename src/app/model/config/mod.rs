@@ -4,7 +4,6 @@ use ratatui::layout::{Constraint, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Row, StatefulWidget, Table, Widget};
 
-use crate::airflow::model::common::OpenItem;
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::navigation::{Path, Selection};
 use crate::app::worker::WorkerMessage;
@@ -51,9 +50,9 @@ impl ConfigModel {
         match key {
             KeyCode::Char('o') => {
                 if let Some(item) = self.table.current() {
-                    return KeyResult::PassWith(vec![WorkerMessage::OpenItem(OpenItem::Config(
-                        item.endpoint.clone(),
-                    ))]);
+                    return KeyResult::PassWith(vec![WorkerMessage::OpenEnvironment {
+                        endpoint: item.endpoint.clone(),
+                    }]);
                 }
                 KeyResult::PassThrough
             }
@@ -148,5 +147,50 @@ impl Widget for &mut ConfigModel {
 
         // Render any active popup (error or commands)
         (&self.popup).render(area, buf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::{KeyEvent, KeyModifiers};
+    use flowrs_config::FlowrsConfig;
+
+    use super::*;
+
+    #[test]
+    fn o_opens_the_environment_under_the_cursor() {
+        let config = FlowrsConfig::parse_toml(
+            r#"
+            active_server = "prod"
+
+            [[servers]]
+            name = "prod"
+            endpoint = "http://prod:8080"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+
+            [[servers]]
+            name = "dev"
+            endpoint = "http://dev:8080"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+            "#,
+        )
+        .unwrap();
+        let mut model = ConfigModel::new(&config.servers);
+        model.table.state_mut().select(Some(1));
+
+        let key = FlowrsEvent::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE));
+        let (_, messages) = model.update(&key, &Path::None);
+
+        assert!(
+            matches!(
+                messages.as_slice(),
+                [WorkerMessage::OpenEnvironment { endpoint }] if endpoint == "http://dev:8080"
+            ),
+            "{messages:?}"
+        );
     }
 }

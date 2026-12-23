@@ -83,6 +83,10 @@ pub enum WorkerMessage {
         dag_run_id: DagRunId,
     },
     OpenItem(OpenItem),
+    /// Open the web UI of the environment at `endpoint`, active or not.
+    OpenEnvironment {
+        endpoint: String,
+    },
 }
 
 /// A message bound to the environment that was active when it was sent, so a
@@ -190,6 +194,25 @@ fn report(app: &Arc<Mutex<App>>, environment: &str, outcome: Outcome) {
     app.lock().unwrap().receive(environment, outcome);
 }
 
+/// Counts a request as in flight, so the UI shows it is loading, until dropped.
+struct InFlight(Arc<Mutex<App>>);
+
+impl InFlight {
+    fn start(app: &Arc<Mutex<App>>) -> Self {
+        app.lock().unwrap().requests_in_flight += 1;
+        Self(Arc::clone(app))
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        // A poisoned lock means the app is going down; do not panic in a drop.
+        if let Ok(mut app) = self.0.lock() {
+            app.requests_in_flight -= 1;
+        }
+    }
+}
+
 /// Processes a single worker message. This function is spawned as an ephemeral task
 /// by the Dispatcher, allowing multiple API requests to run in parallel.
 async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
@@ -197,11 +220,11 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
         environment,
         message,
     } = request;
-    // Set loading state at the start
-    {
-        let mut app = app.lock().unwrap();
-        app.loading = true;
+    if let WorkerMessage::OpenEnvironment { endpoint } = &message {
+        browser::handle_open_environment(&app, endpoint);
+        return Ok(());
     }
+    let _in_flight = InFlight::start(&app);
 
     // Use the client of the environment the message was sent from, so results
     // and actions go there even if the user has switched environments since.
@@ -213,16 +236,10 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
             .map(|env| Arc::clone(&env.client))
     };
 
-    let Some(client) = client else {
-        let mut app = app.lock().unwrap();
-        app.show_error(vec!["No active environment selected".into()]);
-        app.loading = false;
-        return Ok(());
-    };
-
-    let Some(env_name) = environment else {
-        let mut app = app.lock().unwrap();
-        app.loading = false;
+    let (Some(client), Some(env_name)) = (client, environment) else {
+        app.lock()
+            .unwrap()
+            .show_error(vec!["No active environment selected".into()]);
         return Ok(());
     };
 
@@ -340,14 +357,9 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
         }
         // Browser operations
         WorkerMessage::OpenItem(item) => {
-            browser::handle_open_item(&app, &client, item, &env_name);
+            browser::handle_open_item(&app, &client, &item, &env_name);
         }
-    }
-
-    // Reset loading state at the end
-    {
-        let mut app = app.lock().unwrap();
-        app.loading = false;
+        WorkerMessage::OpenEnvironment { .. } => unreachable!("handled before the client lookup"),
     }
 
     Ok(())
@@ -355,7 +367,25 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use flowrs_config::FlowrsConfig;
+
     use super::*;
+
+    #[test]
+    fn the_app_is_loading_until_the_last_request_finishes() {
+        let app = App::new(FlowrsConfig::parse_toml("").unwrap());
+        let app = Arc::new(Mutex::new(app));
+        let is_loading = || app.lock().unwrap().is_loading();
+        assert!(!is_loading(), "nothing requested yet");
+
+        let slow = InFlight::start(&app);
+        let quick = InFlight::start(&app);
+        drop(quick);
+        assert!(is_loading(), "a request is still running");
+
+        drop(slow);
+        assert!(!is_loading());
+    }
 
     fn refresh_for(environment: &str) -> Request {
         Request {

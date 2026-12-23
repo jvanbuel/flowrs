@@ -2,7 +2,6 @@ use super::{DagId, DagRunId, TaskId};
 
 #[derive(Debug)]
 pub enum OpenItem {
-    Config(String),
     Dag {
         dag_id: DagId,
     },
