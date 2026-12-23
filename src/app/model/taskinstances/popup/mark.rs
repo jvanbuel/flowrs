@@ -2,7 +2,11 @@ use crossterm::event::KeyCode;
 use strum::Display;
 
 use crate::airflow::model::common::{DagRunKey, TaskId, TaskInstanceKey, TaskInstanceState};
-use crate::app::{events::custom::FlowrsEvent, model::Model, worker::WorkerMessage};
+use crate::app::{
+    events::custom::FlowrsEvent,
+    model::Model,
+    worker::{Action, WorkerMessage},
+};
 
 #[derive(Debug)]
 pub struct MarkTaskInstancePopup {
@@ -72,13 +76,16 @@ impl Model for MarkTaskInstancePopup {
                         Some(FlowrsEvent::Key(*key_event)),
                         self.marked
                             .iter()
-                            .map(|(task_id, map_index)| WorkerMessage::MarkTaskInstance {
-                                task_instance: TaskInstanceKey::new(
-                                    self.run.clone(),
-                                    task_id.clone(),
-                                    *map_index,
-                                ),
-                                status: self.status.clone(),
+                            .map(|(task_id, map_index)| {
+                                Action::MarkTaskInstance {
+                                    task_instance: TaskInstanceKey::new(
+                                        self.run.clone(),
+                                        task_id.clone(),
+                                        *map_index,
+                                    ),
+                                    status: self.status.clone(),
+                                }
+                                .into()
                             })
                             .collect(),
                     );

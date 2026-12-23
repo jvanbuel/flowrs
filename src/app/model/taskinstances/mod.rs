@@ -15,7 +15,7 @@ use crate::app::navigation::{Path, Selection};
 use super::table_panel::{self, TablePanel};
 use super::{FilterableTable, KeyResult, Model, Popup};
 use crate::airflow::model::common::OpenItem;
-use crate::app::worker::WorkerMessage;
+use crate::app::worker::{Action, WorkerMessage};
 use popup::clear::ClearTaskInstancePopup;
 use popup::graph::DagGraphPopup;
 use popup::mark::MarkTaskInstancePopup;
@@ -117,11 +117,12 @@ impl TaskInstanceModel {
             }
             KeyCode::Char('o') => {
                 if let Some(task_instance) = self.table.current() {
-                    KeyResult::PassWith(vec![WorkerMessage::OpenItem(OpenItem::TaskInstance {
+                    KeyResult::PassWith(vec![Action::OpenItem(OpenItem::TaskInstance {
                         dag_id: task_instance.dag_id.clone(),
                         dag_run_id: task_instance.dag_run_id.clone(),
                         task_id: task_instance.task_id.clone(),
-                    })])
+                    })
+                    .into()])
                 } else {
                     KeyResult::Consumed
                 }

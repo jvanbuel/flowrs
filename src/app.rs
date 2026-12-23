@@ -110,7 +110,7 @@ where
         if let Some(FlowrsEvent::Key(key)) = &fall_through_event {
             match key.code {
                 KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
-                    messages.extend(app.go_forward());
+                    messages.extend(app.go_forward().into_iter().map(Into::into));
                 }
                 KeyCode::Esc | KeyCode::Left | KeyCode::Char('h') => app.go_back(),
                 _ => {}

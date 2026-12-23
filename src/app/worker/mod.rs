@@ -1,14 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::model::dagruns::popup::mark::MarkState;
-use super::model::taskinstances::popup::mark::MarkState as TaskMarkState;
 use super::state::environment_state::{FetchTicket, Patch, PatchId};
 use super::state::{App, Outcome};
 use crate::airflow::client::FlowrsClient;
-use crate::airflow::model::common::{
-    DagId, DagRunKey, DagRunState, OpenItem, TaskInstanceKey, TaskInstanceState,
-};
+use crate::airflow::model::common::{DagRunState, TaskInstanceState};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::task::{Id, JoinSet};
 
@@ -16,101 +12,11 @@ mod browser;
 mod dagruns;
 mod dags;
 mod logs;
+mod message;
 mod taskinstances;
 mod tasks;
 
-#[derive(Debug)]
-pub enum WorkerMessage {
-    UpdateDagsAndStats,
-    ToggleDag {
-        dag_id: DagId,
-        is_paused: bool,
-    },
-    UpdateDagRuns {
-        dag_id: DagId,
-    },
-    UpdateTaskInstances {
-        run: DagRunKey,
-    },
-    GetDagCode {
-        dag_id: DagId,
-    },
-    GetDagParams {
-        dag_id: DagId,
-    },
-    ClearDagRun {
-        run: DagRunKey,
-    },
-    UpdateTaskLogs {
-        task_instance: TaskInstanceKey,
-        task_try: u32,
-    },
-    MarkDagRun {
-        run: DagRunKey,
-        status: MarkState,
-    },
-    ClearTaskInstance {
-        task_instance: TaskInstanceKey,
-    },
-    MarkTaskInstance {
-        task_instance: TaskInstanceKey,
-        status: TaskMarkState,
-    },
-    TriggerDagRun {
-        dag_id: DagId,
-        conf: Option<serde_json::Value>,
-    },
-    UpdateTasks {
-        dag_id: DagId,
-    },
-    ShowDagGraph {
-        run: DagRunKey,
-    },
-    OpenItem(OpenItem),
-    /// Open the web UI of the environment `name`, active or not.
-    OpenEnvironment {
-        name: String,
-        endpoint: String,
-    },
-}
-
-impl WorkerMessage {
-    /// Returns a dedup key for periodic refresh messages.
-    /// One-off user actions (mark, clear, trigger, toggle, etc.) return `None`
-    /// so they are never deduplicated.
-    pub(crate) fn dedup_key(&self) -> Option<String> {
-        match self {
-            Self::UpdateDagsAndStats => Some("UpdateDagsAndStats".to_string()),
-            Self::UpdateDagRuns { dag_id } => Some(format!("UpdateDagRuns:{dag_id}")),
-            Self::UpdateTaskInstances { run } => Some(format!(
-                "UpdateTaskInstances:{}:{}",
-                run.dag_id, run.dag_run_id
-            )),
-            Self::UpdateTaskLogs {
-                task_instance: key, ..
-            } => Some(format!(
-                "UpdateTaskLogs:{}:{}:{}:{}",
-                key.run.dag_id, key.run.dag_run_id, key.task_id, key.map_index
-            )),
-            Self::UpdateTasks { dag_id } => Some(format!("UpdateTasks:{dag_id}")),
-            // Params are stored without a `FetchTicket`, so two requests for
-            // one DAG must not overlap: the older answer could arrive last
-            // and replace the newer schema.
-            Self::GetDagParams { dag_id } => Some(format!("GetDagParams:{dag_id}")),
-            // One-off operations should never be deduplicated
-            _ => None,
-        }
-    }
-}
-
-/// Refreshes for the same data in the same environment are duplicates; the
-/// same refresh for another environment is not.
-///
-/// The environment and the message's key stay separate fields, so no
-/// environment name can make one request look like another.
-fn dedup_key(environment: &str, message: &WorkerMessage) -> Option<(String, String)> {
-    Some((environment.to_string(), message.dedup_key()?))
-}
+pub use message::{Action, Refresh, WorkerMessage};
 
 /// What a request produced, and the environment it was sent for.
 pub type RequestResult = (String, Outcome);
@@ -153,8 +59,8 @@ impl Context {
 #[derive(Debug)]
 pub struct Dispatcher {
     tasks: JoinSet<()>,
-    /// The environment and dedup key of the running requests that have one.
-    in_flight: HashMap<Id, (String, String)>,
+    /// The running refreshes, and the environment each is for.
+    in_flight: HashMap<Id, (String, Refresh)>,
     /// Unbounded, so a handler never waits for the event loop.
     results_tx: UnboundedSender<RequestResult>,
     results_rx: UnboundedReceiver<RequestResult>,
@@ -175,10 +81,11 @@ impl Default for Dispatcher {
 impl Dispatcher {
     /// Start a request for the active environment, unless the same refresh is
     /// still running.
-    pub fn send(&mut self, app: &mut App, message: WorkerMessage) {
+    pub fn send(&mut self, app: &mut App, message: impl Into<WorkerMessage>) {
+        let message = message.into();
         // This needs no client, so it also works for an environment that is
         // not the active one, or whose client was not built.
-        if let WorkerMessage::OpenEnvironment { name, endpoint } = message {
+        if let WorkerMessage::Action(Action::OpenEnvironment { name, endpoint }) = message {
             let results = self.results_tx.clone();
             self.tasks.spawn_blocking(move || {
                 browser::handle_open_environment(&results, name, &endpoint);
@@ -195,13 +102,20 @@ impl Dispatcher {
         if let Ok(result) = self.results_rx.try_recv() {
             self.deliver(app, result);
         }
-        if let Some(key) = dedup_key(&environment, &message) {
-            if self.in_flight.values().any(|running| *running == key) {
-                log::debug!("Skipping duplicate in-flight message: {key:?}");
+        if let WorkerMessage::Refresh(refresh) = &message {
+            if self.is_running(&environment, refresh) {
+                log::debug!("Already running for {environment}: {refresh:?}");
                 return;
             }
         }
         self.start(app, &environment, message);
+    }
+
+    /// Whether a refresh of the same data is running for `environment`.
+    fn is_running(&self, environment: &str, refresh: &Refresh) -> bool {
+        self.in_flight
+            .values()
+            .any(|(running_for, running)| running_for == environment && refresh.overlaps(running))
     }
 
     /// Whether any request is still running.
@@ -223,7 +137,7 @@ impl Dispatcher {
             if let Some(refresh) = app.receive(&environment, outcome) {
                 // Not deduplicated: a refresh that is already running may
                 // have started before the change this one is to show.
-                self.start(app, &environment, refresh);
+                self.start(app, &environment, refresh.into());
             }
             next = self.results_rx.try_recv().ok();
         }
@@ -254,68 +168,101 @@ impl Dispatcher {
             ticket: app.environment_state.begin_fetch(environment),
             results: self.results_tx.clone(),
         };
-        let dedup_key = dedup_key(environment, &message);
-        let tasks = &mut self.tasks;
+        match message {
+            WorkerMessage::Refresh(refresh) => self.start_refresh(app, context, refresh),
+            WorkerMessage::Action(action) => self.start_action(app, context, action),
+        }
+    }
 
-        let task = match message {
-            // DAG operations
-            WorkerMessage::UpdateDagsAndStats => {
-                let dag_ids = app.environment_state.dag_ids(environment);
+    fn start_refresh(&mut self, app: &App, context: Context, refresh: Refresh) {
+        let environment = context.ticket.environment().to_string();
+        let tasks = &mut self.tasks;
+        let task = match refresh.clone() {
+            Refresh::Dags => {
+                let dag_ids = app.environment_state.dag_ids(&environment);
                 tasks.spawn(dags::handle_update_dags_and_stats(context, dag_ids))
             }
-            WorkerMessage::ToggleDag { dag_id, is_paused } => {
+            Refresh::DagRuns { dag_id } => {
+                tasks.spawn(dagruns::handle_update_dag_runs(context, dag_id))
+            }
+            Refresh::TaskInstances { run } => {
+                tasks.spawn(taskinstances::handle_update_task_instances(context, run))
+            }
+            Refresh::Tasks { dag_id } => tasks.spawn(tasks::handle_update_tasks(context, dag_id)),
+            Refresh::TaskLogs {
+                task_instance,
+                latest_try,
+            } => {
+                let tries = app.environment_state.log_tries_to_fetch(
+                    &environment,
+                    &task_instance,
+                    latest_try,
+                );
+                if tries.is_empty() {
+                    log::debug!("Logs of {task_instance} are complete up to try {latest_try}");
+                    return;
+                }
+                tasks.spawn(logs::handle_update_task_logs(context, task_instance, tries))
+            }
+            Refresh::DagParams { dag_id } => {
+                tasks.spawn(dags::handle_get_dag_params(context, dag_id))
+            }
+        };
+        self.in_flight.insert(task.id(), (environment, refresh));
+    }
+
+    fn start_action(&mut self, app: &mut App, context: Context, action: Action) {
+        let environment = context.ticket.environment().to_string();
+        let tasks = &mut self.tasks;
+        match action {
+            Action::ToggleDag { dag_id, is_paused } => {
                 let patch = app.patch(
-                    environment,
+                    &environment,
                     Patch::DagPaused {
                         dag_id: dag_id.clone(),
                         is_paused: !is_paused,
                     },
                 );
-                tasks.spawn(dags::handle_toggle_dag(context, dag_id, is_paused, patch))
+                tasks.spawn(dags::handle_toggle_dag(context, dag_id, is_paused, patch));
             }
-            WorkerMessage::GetDagCode { dag_id } => {
-                let Some(dag) = app.environment_state.dag(environment, &dag_id) else {
+            Action::ShowDagCode { dag_id } => {
+                let Some(dag) = app.environment_state.dag(&environment, &dag_id) else {
                     app.show_error(vec!["DAG not found".to_string()]);
                     return;
                 };
-                tasks.spawn(dags::handle_get_dag_code(context, dag))
+                tasks.spawn(dags::handle_get_dag_code(context, dag));
             }
-            WorkerMessage::GetDagParams { dag_id } => {
-                tasks.spawn(dags::handle_get_dag_params(context, dag_id))
+            Action::ShowDagGraph { run } => {
+                tasks.spawn(tasks::handle_show_dag_graph(context, run));
             }
-            // DAG run operations
-            WorkerMessage::UpdateDagRuns { dag_id } => {
-                tasks.spawn(dagruns::handle_update_dag_runs(context, dag_id))
+            Action::TriggerDagRun { dag_id, conf } => {
+                tasks.spawn(dagruns::handle_trigger_dag_run(context, dag_id, conf));
             }
-            WorkerMessage::ClearDagRun { run } => {
-                tasks.spawn(dagruns::handle_clear_dag_run(context, run))
+            Action::ClearDagRun { run } => {
+                tasks.spawn(dagruns::handle_clear_dag_run(context, run));
             }
-            WorkerMessage::MarkDagRun { run, status } => {
+            Action::MarkDagRun { run, status } => {
                 let patch = app.patch(
-                    environment,
+                    &environment,
                     Patch::DagRunState {
                         run: run.clone(),
                         state: DagRunState::from(&status),
                     },
                 );
-                tasks.spawn(dagruns::handle_mark_dag_run(context, run, status, patch))
+                tasks.spawn(dagruns::handle_mark_dag_run(context, run, status, patch));
             }
-            WorkerMessage::TriggerDagRun { dag_id, conf } => {
-                tasks.spawn(dagruns::handle_trigger_dag_run(context, dag_id, conf))
+            Action::ClearTaskInstance { task_instance } => {
+                tasks.spawn(taskinstances::handle_clear_task_instance(
+                    context,
+                    task_instance,
+                ));
             }
-            // Task instance operations
-            WorkerMessage::UpdateTaskInstances { run } => {
-                tasks.spawn(taskinstances::handle_update_task_instances(context, run))
-            }
-            WorkerMessage::ClearTaskInstance { task_instance } => tasks.spawn(
-                taskinstances::handle_clear_task_instance(context, task_instance),
-            ),
-            WorkerMessage::MarkTaskInstance {
+            Action::MarkTaskInstance {
                 task_instance,
                 status,
             } => {
                 let patch = app.patch(
-                    environment,
+                    &environment,
                     Patch::TaskInstanceState {
                         task_instance: task_instance.clone(),
                         state: TaskInstanceState::from(&status),
@@ -326,39 +273,15 @@ impl Dispatcher {
                     task_instance,
                     status,
                     patch,
-                ))
+                ));
             }
-            // Log operations
-            WorkerMessage::UpdateTaskLogs {
-                task_instance,
-                task_try,
-            } => {
-                let tries =
-                    app.environment_state
-                        .log_tries_to_fetch(environment, &task_instance, task_try);
-                if tries.is_empty() {
-                    log::debug!("Logs of {task_instance} are complete up to try {task_try}");
-                    return;
-                }
-                tasks.spawn(logs::handle_update_task_logs(context, task_instance, tries))
+            // Opening a browser can block.
+            Action::OpenItem(item) => {
+                tasks.spawn_blocking(move || browser::handle_open_item(&context, &item));
             }
-            // Task operations
-            WorkerMessage::UpdateTasks { dag_id } => {
-                tasks.spawn(tasks::handle_update_tasks(context, dag_id))
-            }
-            WorkerMessage::ShowDagGraph { run } => {
-                tasks.spawn(tasks::handle_show_dag_graph(context, run))
-            }
-            // Browser operations
-            WorkerMessage::OpenItem(item) => {
-                tasks.spawn_blocking(move || browser::handle_open_item(&context, &item))
-            }
-            WorkerMessage::OpenEnvironment { .. } => {
+            Action::OpenEnvironment { .. } => {
                 unreachable!("needs no client, so `send` starts it")
             }
-        };
-        if let Some(key) = dedup_key {
-            self.in_flight.insert(task.id(), key);
         }
     }
 }
@@ -374,41 +297,10 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::airflow::model::common::{Dag, TaskInstance};
+    use crate::airflow::model::common::{Dag, DagId, DagRunKey, TaskInstance, TaskInstanceKey};
     use crate::app::model::Popup;
     use crate::app::navigation::Level;
     use crate::app::state::environment_state::Fetched;
-
-    #[test]
-    fn refreshes_for_different_environments_are_not_duplicates() {
-        let refresh_for =
-            |environment: &str| dedup_key(environment, &WorkerMessage::UpdateDagsAndStats);
-
-        assert_ne!(refresh_for("prod"), refresh_for("dev"));
-        assert_eq!(refresh_for("prod"), refresh_for("prod"));
-    }
-
-    #[test]
-    fn param_requests_for_one_dag_do_not_overlap() {
-        let params_for = |environment: &str, dag_id: &str| {
-            let dag_id = dag_id.into();
-            dedup_key(environment, &WorkerMessage::GetDagParams { dag_id })
-        };
-
-        assert_eq!(params_for("prod", "a"), params_for("prod", "a"));
-        assert_ne!(params_for("prod", "a"), params_for("prod", "b"));
-        assert_ne!(params_for("prod", "a"), params_for("dev", "a"));
-    }
-
-    #[test]
-    fn an_environment_name_cannot_make_two_requests_look_alike() {
-        let params = dedup_key("e", &WorkerMessage::GetDagParams { dag_id: "d".into() });
-        let tasks = dedup_key("e:GetDagParams", &tasks_of("d"));
-        let colliding = dedup_key("e", &tasks_of("x"));
-
-        assert_ne!(params, tasks);
-        assert_ne!(params, colliding);
-    }
 
     /// Answer `verb /api/v1/{at}` on the fake Airflow server after `delay`.
     fn answer(verb: &str, at: &str, status: u16, body: Value, delay: Duration) -> Mock {
@@ -453,8 +345,8 @@ mod tests {
         app
     }
 
-    fn tasks_of(dag_id: &str) -> WorkerMessage {
-        WorkerMessage::UpdateTasks {
+    fn tasks_of(dag_id: &str) -> Refresh {
+        Refresh::Tasks {
             dag_id: dag_id.into(),
         }
     }
@@ -510,6 +402,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_running_refresh_does_not_hold_up_another_environment() {
+        let server = MockServer::start().await;
+        serve_tasks(&server, "etl", Duration::from_millis(500)).await;
+        let mut app = app_for(&server);
+        let mut dispatcher = Dispatcher::default();
+
+        dispatcher.send(&mut app, tasks_of("etl"));
+
+        assert!(dispatcher.is_running("prod", &tasks_of("etl")));
+        assert!(!dispatcher.is_running("dev", &tasks_of("etl")));
+    }
+
+    #[tokio::test]
     async fn a_request_that_panics_does_not_keep_the_app_loading() {
         let mut app = App::new(FlowrsConfig::parse_toml("").unwrap());
         let mut dispatcher = Dispatcher::default();
@@ -551,7 +456,7 @@ mod tests {
 
         dispatcher.send(
             &mut app,
-            WorkerMessage::ToggleDag {
+            Action::ToggleDag {
                 dag_id: "etl".into(),
                 is_paused: false,
             },
@@ -591,7 +496,7 @@ mod tests {
 
         dispatcher.send(
             &mut app,
-            WorkerMessage::UpdateDagRuns {
+            Refresh::DagRuns {
                 dag_id: dag_id.clone(),
             },
         );
@@ -600,7 +505,7 @@ mod tests {
         }
         dispatcher.send(
             &mut app,
-            WorkerMessage::TriggerDagRun {
+            Action::TriggerDagRun {
                 dag_id: dag_id.clone(),
                 conf: None,
             },
@@ -635,9 +540,9 @@ mod tests {
                 }],
             },
         );
-        let refresh = || WorkerMessage::UpdateTaskLogs {
+        let refresh = || Refresh::TaskLogs {
             task_instance: load.clone(),
-            task_try: 1,
+            latest_try: 1,
         };
         let mut dispatcher = Dispatcher::default();
 
@@ -664,7 +569,7 @@ mod tests {
         let mut app = App::new(FlowrsConfig::parse_toml("").unwrap());
         let mut dispatcher = Dispatcher::default();
 
-        dispatcher.send(&mut app, WorkerMessage::UpdateDagsAndStats);
+        dispatcher.send(&mut app, Refresh::Dags);
 
         assert_eq!(app.navigation.level(), Level::Environments);
         assert!(matches!(app.configs.popup, Popup::Error(_)));

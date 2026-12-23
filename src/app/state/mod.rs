@@ -16,7 +16,7 @@ use crate::app::model::popup::error::ErrorPopup;
 use crate::app::model::popup::warning::WarningPopup;
 use crate::app::model::Model;
 use crate::app::navigation::{Level, Move, Navigation, Selection};
-use crate::app::worker::WorkerMessage;
+use crate::app::worker::{Refresh, WorkerMessage};
 use environment_state::{EnvironmentStateContainer, FetchTicket, Fetched, Patch, PatchId};
 use flowrs_config::FlowrsConfig;
 use throbber_widgets_tui::ThrobberState;
@@ -107,7 +107,11 @@ impl App {
                 return (Some(FlowrsEvent::Tick), vec![]);
             }
             self.ticks_since_poll = 0;
-            return (Some(FlowrsEvent::Tick), self.navigation.poll_messages());
+            let refreshes = self.navigation.poll_refreshes();
+            return (
+                Some(FlowrsEvent::Tick),
+                refreshes.into_iter().map(Into::into).collect(),
+            );
         }
 
         // Taking `&mut self` lets the panel field and `navigation` be borrowed
@@ -181,7 +185,7 @@ impl App {
 
     /// Move forward onto the item under the active panel's cursor, and
     /// return the refreshes the new level needs.
-    pub fn go_forward(&mut self) -> Vec<WorkerMessage> {
+    pub fn go_forward(&mut self) -> Vec<Refresh> {
         let selection = match self.navigation.level() {
             Level::Environments => self.configs.selection(),
             Level::Dags => self.dags.selection(),
@@ -202,7 +206,7 @@ impl App {
 
         let step = self.navigation.select(&selection);
         self.apply(&step);
-        step.messages
+        step.refreshes
     }
 
     /// Move back one level.
@@ -310,7 +314,7 @@ mod tests {
     use crate::app::model::Popup;
     use crate::app::navigation::Level;
     use crate::app::state::environment_state::{Fetched, Patch};
-    use crate::app::worker::WorkerMessage;
+    use crate::app::worker::{Refresh, WorkerMessage};
 
     const CONFIG: &str = r#"
         active_server = "prod"
@@ -448,15 +452,21 @@ mod tests {
         assert!(app.is_showing("dev"));
     }
 
-    /// The messages the next poll of the level on screen sends.
-    fn next_poll(app: &mut App) -> Vec<String> {
+    /// The refreshes the next poll of the level on screen sends.
+    fn next_poll(app: &mut App) -> Vec<Refresh> {
         for _ in 1..app.poll_tick_multiplier {
             let (_, messages) =
                 app.update_active_panel(&crate::app::events::custom::FlowrsEvent::Tick);
             assert!(messages.is_empty(), "polled before the interval ended");
         }
         let (_, messages) = app.update_active_panel(&crate::app::events::custom::FlowrsEvent::Tick);
-        messages.iter().map(|m| format!("{m:?}")).collect()
+        messages
+            .into_iter()
+            .map(|message| match message {
+                WorkerMessage::Refresh(refresh) => refresh,
+                WorkerMessage::Action(action) => panic!("polling sent {action:?}"),
+            })
+            .collect()
     }
 
     #[test]
@@ -465,26 +475,35 @@ mod tests {
         let tick = crate::app::events::custom::FlowrsEvent::Tick;
         let (_, at_startup) = app.update_active_panel(&tick);
         assert!(
-            matches!(at_startup.as_slice(), [WorkerMessage::UpdateDagsAndStats]),
+            matches!(
+                at_startup.as_slice(),
+                [WorkerMessage::Refresh(Refresh::Dags)]
+            ),
             "the first tick does not wait for the interval: {at_startup:?}"
         );
-        assert_eq!(next_poll(&mut app), ["UpdateDagsAndStats"]);
+        assert_eq!(next_poll(&mut app), [Refresh::Dags]);
 
         put_cursor_on(&mut app, 0);
         app.go_forward();
         assert_eq!(
             next_poll(&mut app),
-            [r#"UpdateDagRuns { dag_id: DagId("a") }"#]
+            [Refresh::DagRuns { dag_id: "a".into() }]
         );
 
         // The task list changes only with the DAG, so only entering the run
         // fetches it.
         put_cursor_on(&mut app, 0);
-        let entered: Vec<String> = app.go_forward().iter().map(|m| format!("{m:?}")).collect();
-        assert!(entered[0].starts_with("UpdateTasks"), "{entered:?}");
-        let polled = next_poll(&mut app);
-        assert_eq!(polled.len(), 1, "{polled:?}");
-        assert!(polled[0].starts_with("UpdateTaskInstances"), "{polled:?}");
+        let task_instances = Refresh::TaskInstances {
+            run: DagRunKey::new("a", "run_a"),
+        };
+        assert_eq!(
+            app.go_forward(),
+            [
+                Refresh::Tasks { dag_id: "a".into() },
+                task_instances.clone()
+            ]
+        );
+        assert_eq!(next_poll(&mut app), [task_instances]);
     }
 
     #[test]
@@ -511,7 +530,7 @@ mod tests {
         assert_eq!(app.navigation.level(), Level::Environments);
 
         put_cursor_on(&mut app, 1);
-        let messages = app.go_forward();
+        let refreshes = app.go_forward();
 
         assert_eq!(app.navigation.level(), Level::Dags);
         assert_eq!(
@@ -521,13 +540,7 @@ mod tests {
         assert_eq!(app.config.active_server.as_deref(), Some("dev"));
         assert_eq!(app.dags.table.all(), []);
         assert_eq!(app.navigation.path().dag_id(), None);
-        assert_eq!(
-            messages
-                .iter()
-                .map(|m| format!("{m:?}"))
-                .collect::<Vec<_>>(),
-            ["UpdateDagsAndStats"]
-        );
+        assert_eq!(refreshes, [Refresh::Dags]);
     }
 
     #[test]
@@ -536,9 +549,9 @@ mod tests {
         app.go_back();
 
         put_cursor_on(&mut app, 2);
-        let messages = app.go_forward();
+        let refreshes = app.go_forward();
 
-        assert!(messages.is_empty());
+        assert_eq!(refreshes, []);
         assert_eq!(app.navigation.level(), Level::Environments);
         assert_eq!(
             app.environment_state.active_environment.as_deref(),

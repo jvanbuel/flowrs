@@ -10,7 +10,7 @@ use ratatui::widgets::ScrollbarState;
 
 use crate::airflow::model::common::{Log, OpenItem};
 use crate::app::events::custom::FlowrsEvent;
-use crate::app::worker::WorkerMessage;
+use crate::app::worker::{Action, WorkerMessage};
 
 use search::{Search, SearchData};
 use text::LogText;
@@ -238,7 +238,7 @@ impl Model for LogModel {
                             if let Some(task_instance) = ctx.task_instance_key() {
                                 return (
                                     Some(FlowrsEvent::Key(*key)),
-                                    vec![WorkerMessage::OpenItem(OpenItem::Log {
+                                    vec![Action::OpenItem(OpenItem::Log {
                                         dag_id: task_instance.run.dag_id.clone(),
                                         dag_run_id: task_instance.run.dag_run_id.clone(),
                                         task_id: task_instance.task_id.clone(),
@@ -247,7 +247,8 @@ impl Model for LogModel {
                                             reason = "value is bounded by terminal/layout dimensions and stays well within the target integer range"
                                         )]
                                         task_try: (self.current + 1) as u32,
-                                    })],
+                                    })
+                                    .into()],
                                 );
                             }
                         }

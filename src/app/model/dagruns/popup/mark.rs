@@ -10,7 +10,7 @@ use crate::airflow::model::common::{DagId, DagRunId, DagRunKey, DagRunState};
 use crate::app::{
     events::custom::FlowrsEvent,
     model::{popup::popup_area, Model},
-    worker::WorkerMessage,
+    worker::{Action, WorkerMessage},
 };
 use crate::ui::theme::theme;
 
@@ -81,9 +81,12 @@ impl Model for MarkDagRunPopup {
                         Some(FlowrsEvent::Key(*key_event)),
                         self.marked
                             .iter()
-                            .map(|i| WorkerMessage::MarkDagRun {
-                                run: DagRunKey::new(self.dag_id.clone(), i.clone()),
-                                status: self.status.clone(),
+                            .map(|i| {
+                                Action::MarkDagRun {
+                                    run: DagRunKey::new(self.dag_id.clone(), i.clone()),
+                                    status: self.status.clone(),
+                                }
+                                .into()
                             })
                             .collect(),
                     );
