@@ -72,15 +72,15 @@ impl App {
                 }
             }
             Level::TaskInstances => {
-                if let (Some(dag_id), Some(dag_run_id)) = (path.dag_id(), path.dag_run_id()) {
+                if let Some(run) = path.dag_run_key() {
                     self.task_instances.clears_single_map_index = self
                         .environment_state
                         .get_active_environment()
                         .is_some_and(|env| env.client.clears_single_map_index());
                     self.task_instances
                         .table
-                        .set_items(self.environment_state.task_instances(dag_id, dag_run_id));
-                    self.task_instances.task_graph = self.environment_state.task_graph(dag_id);
+                        .set_items(self.environment_state.task_instances(run));
+                    self.task_instances.task_graph = self.environment_state.task_graph(&run.dag_id);
                     let task_ids: Vec<String> = self
                         .task_instances
                         .table
@@ -108,16 +108,9 @@ impl App {
                 }
             }
             Level::Logs => {
-                if let (Some(dag_id), Some(dag_run_id), Some(task_id), Some(map_index)) = (
-                    path.dag_id(),
-                    path.dag_run_id(),
-                    path.task_id(),
-                    path.map_index(),
-                ) {
-                    self.logs.update_logs(
-                        self.environment_state
-                            .task_logs(dag_id, dag_run_id, task_id, map_index),
-                    );
+                if let Some(task_instance) = path.task_instance_key() {
+                    self.logs
+                        .update_logs(self.environment_state.task_logs(task_instance));
                 } else {
                     // Go through update_logs so the selected try is clamped and
                     // the search matches are refreshed, like any other update.

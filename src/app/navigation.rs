@@ -7,7 +7,7 @@
 
 use log::debug;
 
-use crate::airflow::model::common::{DagId, DagRunId, TaskId};
+use crate::airflow::model::common::{DagId, DagRunId, DagRunKey, TaskId, TaskInstanceKey};
 use crate::app::worker::WorkerMessage;
 
 /// Which part of the path the user is looking at, from the outside in.
@@ -58,16 +58,11 @@ pub enum Path {
     },
     DagRun {
         environment: String,
-        dag_id: DagId,
-        dag_run_id: DagRunId,
+        run: DagRunKey,
     },
     TaskInstance {
         environment: String,
-        dag_id: DagId,
-        dag_run_id: DagRunId,
-        task_id: TaskId,
-        /// `-1` for unmapped tasks, as in the Airflow API.
-        map_index: i64,
+        task_instance: TaskInstanceKey,
         /// The task instance's latest try when it was selected; logs are
         /// fetched for every try up to this one.
         try_number: u32,
@@ -88,33 +83,33 @@ impl Path {
     pub fn dag_id(&self) -> Option<&DagId> {
         match self {
             Path::None | Path::Environment { .. } => Option::None,
-            Path::Dag { dag_id, .. }
-            | Path::DagRun { dag_id, .. }
-            | Path::TaskInstance { dag_id, .. } => Some(dag_id),
+            Path::Dag { dag_id, .. } => Some(dag_id),
+            Path::DagRun { run, .. } => Some(&run.dag_id),
+            Path::TaskInstance { task_instance, .. } => Some(&task_instance.run.dag_id),
+        }
+    }
+
+    pub fn dag_run_key(&self) -> Option<&DagRunKey> {
+        match self {
+            Path::None | Path::Environment { .. } | Path::Dag { .. } => Option::None,
+            Path::DagRun { run, .. } => Some(run),
+            Path::TaskInstance { task_instance, .. } => Some(&task_instance.run),
         }
     }
 
     pub fn dag_run_id(&self) -> Option<&DagRunId> {
+        self.dag_run_key().map(|run| &run.dag_run_id)
+    }
+
+    pub fn task_instance_key(&self) -> Option<&TaskInstanceKey> {
         match self {
-            Path::None | Path::Environment { .. } | Path::Dag { .. } => Option::None,
-            Path::DagRun { dag_run_id, .. } | Path::TaskInstance { dag_run_id, .. } => {
-                Some(dag_run_id)
-            }
+            Path::TaskInstance { task_instance, .. } => Some(task_instance),
+            _ => Option::None,
         }
     }
 
     pub fn task_id(&self) -> Option<&TaskId> {
-        match self {
-            Path::TaskInstance { task_id, .. } => Some(task_id),
-            _ => Option::None,
-        }
-    }
-
-    pub fn map_index(&self) -> Option<i64> {
-        match self {
-            Path::TaskInstance { map_index, .. } => Some(*map_index),
-            _ => Option::None,
-        }
+        self.task_instance_key().map(|key| &key.task_id)
     }
 
     pub fn try_number(&self) -> Option<u32> {
@@ -130,11 +125,14 @@ impl Path {
             Level::Environments => self.environment().cloned().map(Selection::Environment),
             Level::Dags => self.dag_id().cloned().map(Selection::Dag),
             Level::DagRuns => self.dag_run_id().cloned().map(Selection::DagRun),
-            Level::TaskInstances => Some(Selection::TaskInstance {
-                task_id: self.task_id()?.clone(),
-                map_index: self.map_index()?,
-                try_number: self.try_number()?,
-            }),
+            Level::TaskInstances => {
+                let key = self.task_instance_key()?;
+                Some(Selection::TaskInstance {
+                    task_id: key.task_id.clone(),
+                    map_index: key.map_index,
+                    try_number: self.try_number()?,
+                })
+            }
             Level::Logs => Option::None,
         }
     }
@@ -143,7 +141,6 @@ impl Path {
     /// `None` if the path lacks an ancestor the selection needs.
     fn with(&self, selection: Selection) -> Option<Path> {
         let environment = || self.environment().cloned();
-        let dag_id = || self.dag_id().cloned();
         Some(match selection {
             Selection::Environment(environment) => Path::Environment { environment },
             Selection::Dag(dag_id) => Path::Dag {
@@ -152,8 +149,7 @@ impl Path {
             },
             Selection::DagRun(dag_run_id) => Path::DagRun {
                 environment: environment()?,
-                dag_id: dag_id()?,
-                dag_run_id,
+                run: DagRunKey::new(self.dag_id()?.clone(), dag_run_id),
             },
             Selection::TaskInstance {
                 task_id,
@@ -161,10 +157,11 @@ impl Path {
                 try_number,
             } => Path::TaskInstance {
                 environment: environment()?,
-                dag_id: dag_id()?,
-                dag_run_id: self.dag_run_id()?.clone(),
-                task_id,
-                map_index,
+                task_instance: TaskInstanceKey::new(
+                    self.dag_run_key()?.clone(),
+                    task_id,
+                    map_index,
+                ),
                 try_number,
             },
         })
@@ -291,22 +288,16 @@ impl Navigation {
                 dag_id: path.dag_id()?.clone(),
             }],
             Level::TaskInstances => {
-                let dag_id = path.dag_id()?;
+                let run = path.dag_run_key()?;
                 vec![
                     WorkerMessage::UpdateTasks {
-                        dag_id: dag_id.clone(),
+                        dag_id: run.dag_id.clone(),
                     },
-                    WorkerMessage::UpdateTaskInstances {
-                        dag_id: dag_id.clone(),
-                        dag_run_id: path.dag_run_id()?.clone(),
-                    },
+                    WorkerMessage::UpdateTaskInstances { run: run.clone() },
                 ]
             }
             Level::Logs => vec![WorkerMessage::UpdateTaskLogs {
-                dag_id: path.dag_id()?.clone(),
-                dag_run_id: path.dag_run_id()?.clone(),
-                task_id: path.task_id()?.clone(),
-                map_index: path.map_index()?,
+                task_instance: path.task_instance_key()?.clone(),
                 task_try: path.try_number()?,
             }],
         })

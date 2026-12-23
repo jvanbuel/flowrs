@@ -1,13 +1,12 @@
 use crossterm::event::KeyCode;
 use strum::Display;
 
-use crate::airflow::model::common::{DagId, DagRunId, TaskId, TaskInstanceState};
+use crate::airflow::model::common::{DagRunKey, TaskId, TaskInstanceKey, TaskInstanceState};
 use crate::app::{events::custom::FlowrsEvent, model::Model, worker::WorkerMessage};
 
 #[derive(Debug)]
 pub struct MarkTaskInstancePopup {
-    pub dag_id: DagId,
-    pub dag_run_id: DagRunId,
+    pub run: DagRunKey,
     pub status: MarkState,
     /// `(task_id, map_index)` pairs to mark.
     pub marked: Vec<(TaskId, i64)>,
@@ -34,12 +33,11 @@ impl From<&MarkState> for TaskInstanceState {
 }
 
 impl MarkTaskInstancePopup {
-    pub fn new(marked: Vec<(TaskId, i64)>, dag_id: &DagId, dag_run_id: &DagRunId) -> Self {
+    pub const fn new(marked: Vec<(TaskId, i64)>, run: DagRunKey) -> Self {
         Self {
-            dag_id: dag_id.clone(),
+            run,
             status: MarkState::Success,
             marked,
-            dag_run_id: dag_run_id.clone(),
         }
     }
 
@@ -75,10 +73,11 @@ impl Model for MarkTaskInstancePopup {
                         self.marked
                             .iter()
                             .map(|(task_id, map_index)| WorkerMessage::MarkTaskInstance {
-                                dag_run_id: self.dag_run_id.clone(),
-                                dag_id: self.dag_id.clone(),
-                                task_id: task_id.clone(),
-                                map_index: *map_index,
+                                task_instance: TaskInstanceKey::new(
+                                    self.run.clone(),
+                                    task_id.clone(),
+                                    *map_index,
+                                ),
                                 status: self.status.clone(),
                             })
                             .collect(),

@@ -6,16 +6,14 @@ use flowrs_config::AirflowConfig;
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::graph::{sort_task_instances, TaskGraph};
 use crate::airflow::model::common::{
-    Dag, DagId, DagRun, DagRunId, DagRunState, DagStatistic, EnvironmentKey, Log, TaskId,
-    TaskInstance, TaskInstanceState,
+    Dag, DagId, DagRun, DagRunKey, DagRunState, DagStatistic, EnvironmentKey, Log, TaskInstance,
+    TaskInstanceKey, TaskInstanceState,
 };
 
 /// Flat, request-keyed cache for a single Airflow environment.
 ///
-/// Each collection is keyed by the parameters of the API request that produced
-/// it. `task_instances` and `task_logs` use composite tuple keys instead of
-/// nested `HashMap`s, giving single-lookup access and eliminating intermediate
-/// allocations.
+/// Each collection is keyed by what the API request that produced it asked
+/// for.
 #[derive(Debug, Clone)]
 pub struct EnvironmentData {
     pub client: Arc<FlowrsClient>,
@@ -36,14 +34,14 @@ pub struct EnvironmentData {
     /// Result of `list_tasks(dag_id)`: the order task instances are shown in.
     task_graphs: HashMap<DagId, Arc<TaskGraph>>,
 
-    /// Result of `list_task_instances(dag_id, dag_run_id)` — flat composite
-    /// key, in task graph order once the DAG's graph is known.
-    fetched_task_instances: HashMap<(DagId, DagRunId), Arc<[TaskInstance]>>,
+    /// Result of `list_task_instances(dag_id, dag_run_id)`, in task graph
+    /// order once the DAG's graph is known.
+    fetched_task_instances: HashMap<DagRunKey, Arc<[TaskInstance]>>,
     /// `fetched_task_instances` with pending patches applied; what panels show.
-    task_instances: HashMap<(DagId, DagRunId), Arc<[TaskInstance]>>,
+    task_instances: HashMap<DagRunKey, Arc<[TaskInstance]>>,
 
-    /// Logs of a task instance, per try — flat composite key.
-    task_logs: HashMap<(DagId, DagRunId, TaskId, i64), TaskLogs>,
+    /// Logs of a task instance, per try.
+    task_logs: HashMap<TaskInstanceKey, TaskLogs>,
 
     /// Result of `get_dag_params(dag_id)` — cached param schemas for trigger popup.
     /// `Arc` so the per-sync copies into the panel models are pointer bumps,
@@ -80,8 +78,8 @@ impl EnvironmentData {
 
     /// Store a DAG's task graph and put its cached task instances in order.
     fn replace_task_graph(&mut self, dag_id: &DagId, graph: TaskGraph) {
-        for ((instances_dag, _), instances) in &mut self.fetched_task_instances {
-            if instances_dag == dag_id {
+        for (run, instances) in &mut self.fetched_task_instances {
+            if run.dag_id == *dag_id {
                 let mut sorted = instances.to_vec();
                 sort_task_instances(&mut sorted, &graph);
                 *instances = sorted.into();
@@ -190,8 +188,7 @@ pub enum Fetched {
         dag_runs: Vec<DagRun>,
     },
     TaskInstances {
-        dag_id: DagId,
-        dag_run_id: DagRunId,
+        run: DagRunKey,
         task_instances: Vec<TaskInstance>,
     },
     TaskGraph {
@@ -199,10 +196,7 @@ pub enum Fetched {
         graph: TaskGraph,
     },
     TaskLogs {
-        dag_id: DagId,
-        dag_run_id: DagRunId,
-        task_id: TaskId,
-        map_index: i64,
+        task_instance: TaskInstanceKey,
         logs: Vec<(LogTry, Log)>,
     },
 }
@@ -213,9 +207,9 @@ pub enum Fetched {
 enum FetchKey {
     Dags,
     DagRuns(DagId),
-    TaskInstances(DagId, DagRunId),
+    TaskInstances(DagRunKey),
     TaskGraph(DagId),
-    TaskLogs(DagId, DagRunId, TaskId, i64),
+    TaskLogs(TaskInstanceKey),
 }
 
 impl Fetched {
@@ -226,22 +220,9 @@ impl Fetched {
             Fetched::Dags(_) => FetchKey::Dags,
             Fetched::DagStats(_) => return None,
             Fetched::DagRuns { dag_id, .. } => FetchKey::DagRuns(dag_id.clone()),
-            Fetched::TaskInstances {
-                dag_id, dag_run_id, ..
-            } => FetchKey::TaskInstances(dag_id.clone(), dag_run_id.clone()),
+            Fetched::TaskInstances { run, .. } => FetchKey::TaskInstances(run.clone()),
             Fetched::TaskGraph { dag_id, .. } => FetchKey::TaskGraph(dag_id.clone()),
-            Fetched::TaskLogs {
-                dag_id,
-                dag_run_id,
-                task_id,
-                map_index,
-                ..
-            } => FetchKey::TaskLogs(
-                dag_id.clone(),
-                dag_run_id.clone(),
-                task_id.clone(),
-                *map_index,
-            ),
+            Fetched::TaskLogs { task_instance, .. } => FetchKey::TaskLogs(task_instance.clone()),
         })
     }
 }
@@ -271,16 +252,11 @@ pub enum Patch {
         is_paused: bool,
     },
     DagRunState {
-        dag_id: DagId,
-        dag_run_id: DagRunId,
+        run: DagRunKey,
         state: DagRunState,
     },
     TaskInstanceState {
-        dag_id: DagId,
-        dag_run_id: DagRunId,
-        task_id: TaskId,
-        /// `-1` for unmapped tasks, as in the Airflow API.
-        map_index: i64,
+        task_instance: TaskInstanceKey,
         state: TaskInstanceState,
     },
 }
@@ -291,22 +267,13 @@ impl Patch {
     fn is_covered_by(&self, fetched: &Fetched) -> bool {
         match (self, fetched) {
             (Patch::DagPaused { .. }, Fetched::Dags(_)) => true,
+            (Patch::DagRunState { run, .. }, Fetched::DagRuns { dag_id, .. }) => {
+                run.dag_id == *dag_id
+            }
             (
-                Patch::DagRunState { dag_id, .. },
-                Fetched::DagRuns {
-                    dag_id: fetched, ..
-                },
-            ) => dag_id == fetched,
-            (
-                Patch::TaskInstanceState {
-                    dag_id, dag_run_id, ..
-                },
-                Fetched::TaskInstances {
-                    dag_id: fetched_dag,
-                    dag_run_id: fetched_run,
-                    ..
-                },
-            ) => dag_id == fetched_dag && dag_run_id == fetched_run,
+                Patch::TaskInstanceState { task_instance, .. },
+                Fetched::TaskInstances { run, .. },
+            ) => task_instance.run == *run,
             _ => false,
         }
     }
@@ -315,34 +282,15 @@ impl Patch {
     fn changes_same_row(&self, other: &Patch) -> bool {
         match (self, other) {
             (Patch::DagPaused { dag_id: a, .. }, Patch::DagPaused { dag_id: b, .. }) => a == b,
-            (
-                Patch::DagRunState {
-                    dag_id: a_dag,
-                    dag_run_id: a_run,
-                    ..
-                },
-                Patch::DagRunState {
-                    dag_id: b_dag,
-                    dag_run_id: b_run,
-                    ..
-                },
-            ) => a_dag == b_dag && a_run == b_run,
+            (Patch::DagRunState { run: a, .. }, Patch::DagRunState { run: b, .. }) => a == b,
             (
                 Patch::TaskInstanceState {
-                    dag_id: a_dag,
-                    dag_run_id: a_run,
-                    task_id: a_task,
-                    map_index: a_index,
-                    ..
+                    task_instance: a, ..
                 },
                 Patch::TaskInstanceState {
-                    dag_id: b_dag,
-                    dag_run_id: b_run,
-                    task_id: b_task,
-                    map_index: b_index,
-                    ..
+                    task_instance: b, ..
                 },
-            ) => a_dag == b_dag && a_run == b_run && a_task == b_task && a_index == b_index,
+            ) => a == b,
             _ => false,
         }
     }
@@ -358,33 +306,25 @@ impl Patch {
                     },
                 );
             }
-            Patch::DagRunState {
-                dag_id,
-                dag_run_id,
-                state,
-            } => {
-                if let Some(runs) = env.dag_runs.get_mut(dag_id) {
+            Patch::DagRunState { run, state } => {
+                if let Some(runs) = env.dag_runs.get_mut(&run.dag_id) {
                     *runs = patched(
                         runs,
-                        |run| run.dag_run_id == *dag_run_id,
-                        |run| {
-                            run.state = state.clone();
+                        |row| row.dag_run_id == run.dag_run_id,
+                        |row| {
+                            row.state = state.clone();
                         },
                     );
                 }
             }
             Patch::TaskInstanceState {
-                dag_id,
-                dag_run_id,
-                task_id,
-                map_index,
+                task_instance: key,
                 state,
             } => {
-                let key = (dag_id.clone(), dag_run_id.clone());
-                if let Some(instances) = env.task_instances.get_mut(&key) {
+                if let Some(instances) = env.task_instances.get_mut(&key.run) {
                     *instances = patched(
                         instances,
-                        |ti| ti.task_id == *task_id && ti.map_index == *map_index,
+                        |ti| ti.task_id == key.task_id && ti.map_index == key.map_index,
                         |ti| {
                             ti.state = Some(state.clone());
                         },
@@ -507,32 +447,27 @@ impl EnvironmentStateContainer {
                 env.fetched_dag_runs.insert(dag_id, dag_runs.into());
             }
             Fetched::TaskInstances {
-                dag_id,
-                dag_run_id,
+                run,
                 mut task_instances,
             } => {
-                if let Some(graph) = env.task_graphs.get(&dag_id) {
+                if let Some(graph) = env.task_graphs.get(&run.dag_id) {
                     sort_task_instances(&mut task_instances, graph);
                 }
                 env.fetched_task_instances
-                    .insert((dag_id, dag_run_id), task_instances.into());
+                    .insert(run, task_instances.into());
             }
             Fetched::TaskGraph { dag_id, graph } => env.replace_task_graph(&dag_id, graph),
             Fetched::TaskLogs {
-                dag_id,
-                dag_run_id,
-                task_id,
-                map_index,
+                task_instance,
                 logs,
             } => {
-                let key = (dag_id, dag_run_id, task_id, map_index);
                 let merged = env
                     .task_logs
-                    .get(&key)
+                    .get(&task_instance)
                     .cloned()
                     .unwrap_or_default()
                     .merge(ticket.started, logs);
-                env.task_logs.insert(key, merged);
+                env.task_logs.insert(task_instance, merged);
             }
         }
         env.rebuild_views();
@@ -603,12 +538,9 @@ impl EnvironmentStateContainer {
 
     /// The active environment's task instances of one DAG run, in task graph
     /// order once the DAG's graph is known.
-    pub fn task_instances(&self, dag_id: &DagId, dag_run_id: &DagRunId) -> Arc<[TaskInstance]> {
+    pub fn task_instances(&self, run: &DagRunKey) -> Arc<[TaskInstance]> {
         self.get_active_environment()
-            .and_then(|env| {
-                env.task_instances
-                    .get(&(dag_id.clone(), dag_run_id.clone()))
-            })
+            .and_then(|env| env.task_instances.get(run))
             .cloned()
             .unwrap_or_default()
     }
@@ -621,22 +553,9 @@ impl EnvironmentStateContainer {
     }
 
     /// The active environment's logs of a task instance, one per try.
-    pub fn task_logs(
-        &self,
-        dag_id: &DagId,
-        dag_run_id: &DagRunId,
-        task_id: &TaskId,
-        map_index: i64,
-    ) -> Arc<[Log]> {
+    pub fn task_logs(&self, task_instance: &TaskInstanceKey) -> Arc<[Log]> {
         self.get_active_environment()
-            .and_then(|env| {
-                env.task_logs.get(&(
-                    dag_id.clone(),
-                    dag_run_id.clone(),
-                    task_id.clone(),
-                    map_index,
-                ))
-            })
+            .and_then(|env| env.task_logs.get(task_instance))
             .map(|logs| Arc::clone(&logs.logs))
             .unwrap_or_default()
     }
@@ -647,13 +566,7 @@ impl EnvironmentStateContainer {
     /// that would otherwise be kept as the complete log. The cached logs stay
     /// on screen until the new ones arrive. A fetch already in flight does not
     /// count: it may have started before the log server recovered.
-    pub fn open_logs(
-        &mut self,
-        dag_id: &DagId,
-        dag_run_id: &DagRunId,
-        task_id: &TaskId,
-        map_index: i64,
-    ) {
+    pub fn open_logs(&mut self, task_instance: &TaskInstanceKey) {
         let opened = self.next_ticket;
         let Some(env) = self
             .active_environment
@@ -662,15 +575,7 @@ impl EnvironmentStateContainer {
         else {
             return;
         };
-        let logs = env
-            .task_logs
-            .entry((
-                dag_id.clone(),
-                dag_run_id.clone(),
-                task_id.clone(),
-                map_index,
-            ))
-            .or_default();
+        let logs = env.task_logs.entry(task_instance.clone()).or_default();
         logs.opened = opened;
         for log_try in &mut logs.tries {
             log_try.complete = false;
@@ -684,30 +589,18 @@ impl EnvironmentStateContainer {
     pub fn log_tries_to_fetch(
         &self,
         environment: &str,
-        dag_id: &DagId,
-        dag_run_id: &DagRunId,
-        task_id: &TaskId,
-        map_index: i64,
+        task_instance: &TaskInstanceKey,
         latest_try: u32,
     ) -> Vec<LogTry> {
         let env = self.environments.get(environment);
-        let stored = env.and_then(|env| {
-            env.task_logs.get(&(
-                dag_id.clone(),
-                dag_run_id.clone(),
-                task_id.clone(),
-                map_index,
-            ))
-        });
+        let stored = env.and_then(|env| env.task_logs.get(task_instance));
         // The server's view, not one with the user's pending changes on top.
         let finished = env
-            .and_then(|env| {
-                env.fetched_task_instances
-                    .get(&(dag_id.clone(), dag_run_id.clone()))
-            })
+            .and_then(|env| env.fetched_task_instances.get(&task_instance.run))
             .and_then(|instances| {
                 instances.iter().find(|instance| {
-                    instance.task_id == *task_id && instance.map_index == map_index
+                    instance.task_id == task_instance.task_id
+                        && instance.map_index == task_instance.map_index
                 })
             })
             .and_then(|instance| instance.state.as_ref())
@@ -805,6 +698,14 @@ mod tests {
         cache
     }
 
+    fn monday() -> DagRunKey {
+        DagRunKey::new("a", "monday")
+    }
+
+    fn extract() -> TaskInstanceKey {
+        TaskInstanceKey::new(monday(), "extract", -1)
+    }
+
     fn run(dag_run_id: &str, logical_date: OffsetDateTime) -> DagRun {
         DagRun {
             dag_id: "a".into(),
@@ -872,8 +773,7 @@ mod tests {
 
     fn mark_monday_failed() -> Patch {
         Patch::DagRunState {
-            dag_id: "a".into(),
-            dag_run_id: "monday".into(),
+            run: monday(),
             state: DagRunState::Failed,
         }
     }
@@ -1000,8 +900,7 @@ mod tests {
         cache.apply(
             &ticket,
             Fetched::TaskInstances {
-                dag_id: "a".into(),
-                dag_run_id: "monday".into(),
+                run: monday(),
                 task_instances: vec![task_instance("extract")],
             },
         );
@@ -1009,15 +908,12 @@ mod tests {
         cache.patch(
             "prod",
             Patch::TaskInstanceState {
-                dag_id: "a".into(),
-                dag_run_id: "monday".into(),
-                task_id: "extract".into(),
-                map_index: -1,
+                task_instance: extract(),
                 state: TaskInstanceState::Failed,
             },
         );
 
-        let instances = cache.task_instances(&"a".into(), &"monday".into());
+        let instances = cache.task_instances(&monday());
         assert_eq!(instances[0].state, Some(TaskInstanceState::Failed));
     }
 
@@ -1028,8 +924,7 @@ mod tests {
         cache.apply(
             &ticket,
             Fetched::TaskInstances {
-                dag_id: "a".into(),
-                dag_run_id: "monday".into(),
+                run: monday(),
                 task_instances: vec![task_instance("load"), task_instance("extract")],
             },
         );
@@ -1054,7 +949,7 @@ mod tests {
         );
 
         let order: Vec<String> = cache
-            .task_instances(&"a".into(), &"monday".into())
+            .task_instances(&monday())
             .iter()
             .map(|ti| ti.task_id.to_string())
             .collect();
@@ -1116,8 +1011,7 @@ mod tests {
         cache.apply(
             &later,
             Fetched::TaskInstances {
-                dag_id: "a".into(),
-                dag_run_id: "monday".into(),
+                run: monday(),
                 task_instances: vec![],
             },
         );
@@ -1158,8 +1052,7 @@ mod tests {
             vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
         );
         let mark_success = Patch::DagRunState {
-            dag_id: "a".into(),
-            dag_run_id: "monday".into(),
+            run: monday(),
             state: DagRunState::Success,
         };
 
@@ -1184,8 +1077,7 @@ mod tests {
             vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
         );
         let mark_success = Patch::DagRunState {
-            dag_id: "a".into(),
-            dag_run_id: "monday".into(),
+            run: monday(),
             state: DagRunState::Success,
         };
         let _failed = cache.patch("prod", mark_monday_failed());
@@ -1259,8 +1151,7 @@ mod tests {
             vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
         );
         let mark_success = Patch::DagRunState {
-            dag_id: "a".into(),
-            dag_run_id: "monday".into(),
+            run: monday(),
             state: DagRunState::Success,
         };
         let failed = cache.patch("prod", mark_monday_failed());
@@ -1287,8 +1178,7 @@ mod tests {
             vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
         );
         let mark_success = Patch::DagRunState {
-            dag_id: "a".into(),
-            dag_run_id: "monday".into(),
+            run: monday(),
             state: DagRunState::Success,
         };
         let failed = cache.patch("prod", mark_monday_failed());
@@ -1308,21 +1198,14 @@ mod tests {
 
     fn extract_logs(cache: &EnvironmentStateContainer) -> Vec<String> {
         cache
-            .task_logs(&"a".into(), &"monday".into(), &"extract".into(), -1)
+            .task_logs(&extract())
             .iter()
             .map(|log| log.content.clone())
             .collect()
     }
 
     fn tries_to_fetch(cache: &EnvironmentStateContainer, latest_try: u32) -> Vec<LogTry> {
-        cache.log_tries_to_fetch(
-            "prod",
-            &"a".into(),
-            &"monday".into(),
-            &"extract".into(),
-            -1,
-            latest_try,
-        )
+        cache.log_tries_to_fetch("prod", &extract(), latest_try)
     }
 
     fn fetch_logs(cache: &mut EnvironmentStateContainer, logs: Vec<(LogTry, &str)>) {
@@ -1330,10 +1213,7 @@ mod tests {
         cache.apply(
             &ticket,
             Fetched::TaskLogs {
-                dag_id: "a".into(),
-                dag_run_id: "monday".into(),
-                task_id: "extract".into(),
-                map_index: -1,
+                task_instance: extract(),
                 logs: logs
                     .into_iter()
                     .map(|(log_try, content)| {
@@ -1354,8 +1234,7 @@ mod tests {
         cache.apply(
             &ticket,
             Fetched::TaskInstances {
-                dag_id: "a".into(),
-                dag_run_id: "monday".into(),
+                run: monday(),
                 task_instances: vec![TaskInstance {
                     state: Some(state),
                     ..task_instance("extract")
@@ -1442,7 +1321,7 @@ mod tests {
             vec![(complete(1), "*** Could not read served logs")],
         );
 
-        cache.open_logs(&"a".into(), &"monday".into(), &"extract".into(), -1);
+        cache.open_logs(&extract());
 
         assert_eq!(tries_to_fetch(&cache, 1), [complete(1)]);
         assert_eq!(extract_logs(&cache), ["*** Could not read served logs"]);
@@ -1454,14 +1333,11 @@ mod tests {
         extract_is(&mut cache, TaskInstanceState::Success);
         let in_flight = cache.begin_fetch("prod");
 
-        cache.open_logs(&"a".into(), &"monday".into(), &"extract".into(), -1);
+        cache.open_logs(&extract());
         cache.apply(
             &in_flight,
             Fetched::TaskLogs {
-                dag_id: "a".into(),
-                dag_run_id: "monday".into(),
-                task_id: "extract".into(),
-                map_index: -1,
+                task_instance: extract(),
                 logs: vec![(
                     complete(1),
                     Log {

@@ -6,7 +6,7 @@ use ratatui::{
 };
 use strum::Display;
 
-use crate::airflow::model::common::{DagId, DagRunId, DagRunState};
+use crate::airflow::model::common::{DagId, DagRunId, DagRunKey, DagRunState};
 use crate::app::{
     events::custom::FlowrsEvent,
     model::{popup::popup_area, Model},
@@ -82,8 +82,7 @@ impl Model for MarkDagRunPopup {
                         self.marked
                             .iter()
                             .map(|i| WorkerMessage::MarkDagRun {
-                                dag_run_id: i.clone(),
-                                dag_id: self.dag_id.clone(),
+                                run: DagRunKey::new(self.dag_id.clone(), i.clone()),
                                 status: self.status.clone(),
                             })
                             .collect(),

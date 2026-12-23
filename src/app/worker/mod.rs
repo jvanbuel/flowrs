@@ -7,7 +7,7 @@ use super::state::environment_state::{FetchTicket, Patch};
 use super::state::{App, Outcome};
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::model::common::{
-    DagId, DagRunId, DagRunState, OpenItem, TaskId, TaskInstanceState,
+    DagId, DagRunKey, DagRunState, OpenItem, TaskInstanceKey, TaskInstanceState,
 };
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::task::{Id, JoinSet};
@@ -30,8 +30,7 @@ pub enum WorkerMessage {
         dag_id: DagId,
     },
     UpdateTaskInstances {
-        dag_id: DagId,
-        dag_run_id: DagRunId,
+        run: DagRunKey,
     },
     GetDagCode {
         dag_id: DagId,
@@ -40,33 +39,21 @@ pub enum WorkerMessage {
         dag_id: DagId,
     },
     ClearDagRun {
-        dag_run_id: DagRunId,
-        dag_id: DagId,
+        run: DagRunKey,
     },
     UpdateTaskLogs {
-        dag_id: DagId,
-        dag_run_id: DagRunId,
-        task_id: TaskId,
-        /// `-1` for unmapped tasks, as in the Airflow API.
-        map_index: i64,
+        task_instance: TaskInstanceKey,
         task_try: u32,
     },
     MarkDagRun {
-        dag_run_id: DagRunId,
-        dag_id: DagId,
+        run: DagRunKey,
         status: MarkState,
     },
     ClearTaskInstance {
-        task_id: TaskId,
-        map_index: i64,
-        dag_id: DagId,
-        dag_run_id: DagRunId,
+        task_instance: TaskInstanceKey,
     },
     MarkTaskInstance {
-        task_id: TaskId,
-        map_index: i64,
-        dag_id: DagId,
-        dag_run_id: DagRunId,
+        task_instance: TaskInstanceKey,
         status: TaskMarkState,
     },
     TriggerDagRun {
@@ -77,8 +64,7 @@ pub enum WorkerMessage {
         dag_id: DagId,
     },
     ShowDagGraph {
-        dag_id: DagId,
-        dag_run_id: DagRunId,
+        run: DagRunKey,
     },
     OpenItem(OpenItem),
     /// Open the web UI of the environment `name`, active or not.
@@ -96,17 +82,15 @@ impl WorkerMessage {
         match self {
             Self::UpdateDagsAndStats => Some("UpdateDagsAndStats".to_string()),
             Self::UpdateDagRuns { dag_id } => Some(format!("UpdateDagRuns:{dag_id}")),
-            Self::UpdateTaskInstances { dag_id, dag_run_id } => {
-                Some(format!("UpdateTaskInstances:{dag_id}:{dag_run_id}"))
-            }
+            Self::UpdateTaskInstances { run } => Some(format!(
+                "UpdateTaskInstances:{}:{}",
+                run.dag_id, run.dag_run_id
+            )),
             Self::UpdateTaskLogs {
-                dag_id,
-                dag_run_id,
-                task_id,
-                map_index,
-                ..
+                task_instance: key, ..
             } => Some(format!(
-                "UpdateTaskLogs:{dag_id}:{dag_run_id}:{task_id}:{map_index}"
+                "UpdateTaskLogs:{}:{}:{}:{}",
+                key.run.dag_id, key.run.dag_run_id, key.task_id, key.map_index
             )),
             Self::UpdateTasks { dag_id } => Some(format!("UpdateTasks:{dag_id}")),
             // Params are stored without a `FetchTicket`, so two requests for
@@ -290,92 +274,67 @@ impl Dispatcher {
             WorkerMessage::UpdateDagRuns { dag_id } => {
                 tasks.spawn(dagruns::handle_update_dag_runs(context, dag_id))
             }
-            WorkerMessage::ClearDagRun { dag_run_id, dag_id } => {
-                tasks.spawn(dagruns::handle_clear_dag_run(context, dag_id, dag_run_id))
+            WorkerMessage::ClearDagRun { run } => {
+                tasks.spawn(dagruns::handle_clear_dag_run(context, run))
             }
-            WorkerMessage::MarkDagRun {
-                dag_run_id,
-                dag_id,
-                status,
-            } => {
+            WorkerMessage::MarkDagRun { run, status } => {
                 let patch = app.patch(
                     environment,
                     Patch::DagRunState {
-                        dag_id: dag_id.clone(),
-                        dag_run_id: dag_run_id.clone(),
+                        run: run.clone(),
                         state: DagRunState::from(&status),
                     },
                 );
-                tasks.spawn(dagruns::handle_mark_dag_run(
-                    context, dag_id, dag_run_id, status, patch,
-                ))
+                tasks.spawn(dagruns::handle_mark_dag_run(context, run, status, patch))
             }
             WorkerMessage::TriggerDagRun { dag_id, conf } => {
                 tasks.spawn(dagruns::handle_trigger_dag_run(context, dag_id, conf))
             }
             // Task instance operations
-            WorkerMessage::UpdateTaskInstances { dag_id, dag_run_id } => tasks.spawn(
-                taskinstances::handle_update_task_instances(context, dag_id, dag_run_id),
+            WorkerMessage::UpdateTaskInstances { run } => {
+                tasks.spawn(taskinstances::handle_update_task_instances(context, run))
+            }
+            WorkerMessage::ClearTaskInstance { task_instance } => tasks.spawn(
+                taskinstances::handle_clear_task_instance(context, task_instance),
             ),
-            WorkerMessage::ClearTaskInstance {
-                task_id,
-                map_index,
-                dag_id,
-                dag_run_id,
-            } => tasks.spawn(taskinstances::handle_clear_task_instance(
-                context, dag_id, dag_run_id, task_id, map_index,
-            )),
             WorkerMessage::MarkTaskInstance {
-                task_id,
-                map_index,
-                dag_id,
-                dag_run_id,
+                task_instance,
                 status,
             } => {
                 let patch = app.patch(
                     environment,
                     Patch::TaskInstanceState {
-                        dag_id: dag_id.clone(),
-                        dag_run_id: dag_run_id.clone(),
-                        task_id: task_id.clone(),
-                        map_index,
+                        task_instance: task_instance.clone(),
                         state: TaskInstanceState::from(&status),
                     },
                 );
                 tasks.spawn(taskinstances::handle_mark_task_instance(
-                    context, dag_id, dag_run_id, task_id, map_index, status, patch,
+                    context,
+                    task_instance,
+                    status,
+                    patch,
                 ))
             }
             // Log operations
             WorkerMessage::UpdateTaskLogs {
-                dag_id,
-                dag_run_id,
-                task_id,
-                map_index,
+                task_instance,
                 task_try,
             } => {
-                let tries = app.environment_state.log_tries_to_fetch(
-                    environment,
-                    &dag_id,
-                    &dag_run_id,
-                    &task_id,
-                    map_index,
-                    task_try,
-                );
+                let tries =
+                    app.environment_state
+                        .log_tries_to_fetch(environment, &task_instance, task_try);
                 if tries.is_empty() {
-                    log::debug!("Logs of {task_id}[{map_index}] are complete up to try {task_try}");
+                    log::debug!("Logs of {task_instance} are complete up to try {task_try}");
                     return;
                 }
-                tasks.spawn(logs::handle_update_task_logs(
-                    context, dag_id, dag_run_id, task_id, map_index, tries,
-                ))
+                tasks.spawn(logs::handle_update_task_logs(context, task_instance, tries))
             }
             // Task operations
             WorkerMessage::UpdateTasks { dag_id } => {
                 tasks.spawn(tasks::handle_update_tasks(context, dag_id))
             }
-            WorkerMessage::ShowDagGraph { dag_id, dag_run_id } => {
-                tasks.spawn(tasks::handle_show_dag_graph(context, dag_id, dag_run_id))
+            WorkerMessage::ShowDagGraph { run } => {
+                tasks.spawn(tasks::handle_show_dag_graph(context, run))
             }
             // Browser operations
             WorkerMessage::OpenItem(item) => {
@@ -648,18 +607,14 @@ mod tests {
             .mount(&server)
             .await;
         let mut app = app_for(&server);
-        let (dag_id, dag_run_id, task_id) = (
-            DagId::from("etl"),
-            DagRunId::from("monday"),
-            TaskId::from("load"),
-        );
+        let run = DagRunKey::new("etl", "monday");
+        let load = TaskInstanceKey::new(run.clone(), "load", -1);
         cache(
             &mut app,
             Fetched::TaskInstances {
-                dag_id: dag_id.clone(),
-                dag_run_id: dag_run_id.clone(),
+                run,
                 task_instances: vec![TaskInstance {
-                    task_id: task_id.clone(),
+                    task_id: load.task_id.clone(),
                     map_index: -1,
                     try_number: 1,
                     state: Some(TaskInstanceState::Success),
@@ -668,17 +623,13 @@ mod tests {
             },
         );
         let refresh = || WorkerMessage::UpdateTaskLogs {
-            dag_id: dag_id.clone(),
-            dag_run_id: dag_run_id.clone(),
-            task_id: task_id.clone(),
-            map_index: -1,
+            task_instance: load.clone(),
             task_try: 1,
         };
         let mut dispatcher = Dispatcher::default();
 
         dispatcher.send(&mut app, refresh());
-        app.environment_state
-            .open_logs(&dag_id, &dag_run_id, &task_id, -1);
+        app.environment_state.open_logs(&load);
         dispatcher.send(&mut app, refresh());
         finish(&mut dispatcher, &mut app).await;
         assert_eq!(requests_received(&server).await, 1);

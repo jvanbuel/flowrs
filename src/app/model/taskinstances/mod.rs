@@ -79,9 +79,9 @@ impl TaskInstanceModel {
             KeyCode::Char('m') => {
                 let task_ids = self.selected_task_ids();
                 if !task_ids.is_empty() {
-                    if let (Some(dag_id), Some(dag_run_id)) = (ctx.dag_id(), ctx.dag_run_id()) {
+                    if let Some(run) = ctx.dag_run_key() {
                         self.popup.show_custom(TaskInstancePopUp::Mark(
-                            MarkTaskInstancePopup::new(task_ids, dag_id, dag_run_id),
+                            MarkTaskInstancePopup::new(task_ids, run.clone()),
                         ));
                     }
                 }
@@ -89,12 +89,11 @@ impl TaskInstanceModel {
             }
             KeyCode::Char('c') => {
                 let task_ids = self.selected_task_ids();
-                if let (Some(dag_id), Some(dag_run_id)) = (ctx.dag_id(), ctx.dag_run_id()) {
+                if let Some(run) = ctx.dag_run_key() {
                     if !task_ids.is_empty() {
                         self.popup.show_custom(TaskInstancePopUp::Clear(
                             ClearTaskInstancePopup::new(
-                                dag_run_id,
-                                dag_id,
+                                run.clone(),
                                 task_ids,
                                 self.clears_single_map_index,
                             ),

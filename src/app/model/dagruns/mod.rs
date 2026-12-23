@@ -7,7 +7,7 @@ use crossterm::event::KeyCode;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use crate::airflow::model::common::{DagRun, DagRunId};
+use crate::airflow::model::common::{DagRun, DagRunId, DagRunKey};
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::navigation::{Path, Selection};
 
@@ -148,8 +148,7 @@ impl DagRunModel {
             KeyCode::Char('d') => {
                 if let (Some(dag_id), Some(dag_run)) = (ctx.dag_id(), &self.current()) {
                     KeyResult::ConsumedWith(vec![WorkerMessage::ShowDagGraph {
-                        dag_id: dag_id.clone(),
-                        dag_run_id: dag_run.dag_run_id.clone(),
+                        run: DagRunKey::new(dag_id.clone(), dag_run.dag_run_id.clone()),
                     }])
                 } else {
                     KeyResult::Consumed

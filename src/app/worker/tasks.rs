@@ -2,7 +2,7 @@ use log::debug;
 
 use super::Context;
 use crate::airflow::graph::TaskGraph;
-use crate::airflow::model::common::{DagId, DagRunId};
+use crate::airflow::model::common::{DagId, DagRunKey};
 use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
 use crate::app::state::environment_state::Fetched;
 use crate::app::state::Outcome;
@@ -32,12 +32,14 @@ pub async fn handle_update_tasks(context: Context, dag_id: DagId) {
 ///
 /// Fetches tasks and task instances (same data as entering a dagrun),
 /// then builds the graph popup and displays it on the dagrun panel.
-pub async fn handle_show_dag_graph(context: Context, dag_id: DagId, dag_run_id: DagRunId) {
-    debug!("Fetching tasks and instances for DAG graph: {dag_id}/{dag_run_id}");
+pub async fn handle_show_dag_graph(context: Context, run: DagRunKey) {
+    debug!("Fetching tasks and instances for DAG graph: {run}");
 
     let (tasks_result, instances_result) = tokio::join!(
-        context.client.list_tasks(&dag_id),
-        context.client.list_task_instances(&dag_id, &dag_run_id),
+        context.client.list_tasks(&run.dag_id),
+        context
+            .client
+            .list_task_instances(&run.dag_id, &run.dag_run_id),
     );
 
     match (tasks_result, instances_result) {
@@ -47,11 +49,7 @@ pub async fn handle_show_dag_graph(context: Context, dag_id: DagId, dag_run_id: 
                 return;
             }
             let popup = DagGraphPopup::new(&graph, &instance_list.task_instances);
-            context.report(Outcome::DagGraph {
-                dag_id,
-                dag_run_id,
-                graph: popup,
-            });
+            context.report(Outcome::DagGraph { run, graph: popup });
         }
         (Err(e), _) | (_, Err(e)) => {
             log::warn!("Failed to fetch data for DAG graph: {e}");

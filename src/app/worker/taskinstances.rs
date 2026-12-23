@@ -4,7 +4,7 @@ use futures::stream::{self, StreamExt};
 use log::debug;
 
 use super::Context;
-use crate::airflow::model::common::{DagId, DagRunId, GanttData, TaskId};
+use crate::airflow::model::common::{DagRunKey, GanttData, TaskId, TaskInstanceKey};
 use crate::app::model::taskinstances::popup::mark::MarkState;
 use crate::app::state::environment_state::PatchId;
 use crate::app::state::Outcome;
@@ -18,11 +18,11 @@ const MAX_CONCURRENT_TRIES_REQUESTS: usize = 8;
 /// Fetches task instances, then fetches detailed try history for any retried
 /// tasks, builds the Gantt chart from complete data, and reports the rows and
 /// the chart as one result, so they show together.
-pub async fn handle_update_task_instances(context: Context, dag_id: DagId, dag_run_id: DagRunId) {
+pub async fn handle_update_task_instances(context: Context, run: DagRunKey) {
     // 1. Fetch task instances
     let task_instances = match context
         .client
-        .list_task_instances(&dag_id, &dag_run_id)
+        .list_task_instances(&run.dag_id, &run.dag_run_id)
         .await
     {
         Ok(list) => list.task_instances,
@@ -47,9 +47,12 @@ pub async fn handle_update_task_instances(context: Context, dag_id: DagId, dag_r
     let requests: Vec<_> = retried
         .iter()
         .map(|(task_id, map_index)| {
-            context
-                .client
-                .list_task_instance_tries(&dag_id, &dag_run_id, task_id, *map_index)
+            context.client.list_task_instance_tries(
+                &run.dag_id,
+                &run.dag_run_id,
+                task_id,
+                *map_index,
+            )
         })
         .collect();
     let tries_results: Vec<_> = stream::iter(requests)
@@ -72,25 +75,23 @@ pub async fn handle_update_task_instances(context: Context, dag_id: DagId, dag_r
 
     context.report(Outcome::TaskInstances {
         ticket: context.ticket.clone(),
-        dag_id,
-        dag_run_id,
+        run,
         task_instances,
         gantt,
     });
 }
 
 /// Handle clearing a task instance (resets it to be re-run).
-pub async fn handle_clear_task_instance(
-    context: Context,
-    dag_id: DagId,
-    dag_run_id: DagRunId,
-    task_id: TaskId,
-    map_index: i64,
-) {
-    debug!("Clearing task_instance: {task_id}[{map_index}]");
+pub async fn handle_clear_task_instance(context: Context, task_instance: TaskInstanceKey) {
+    debug!("Clearing task_instance: {task_instance}");
     let result = context
         .client
-        .clear_task_instance(&dag_id, &dag_run_id, &task_id, map_index)
+        .clear_task_instance(
+            &task_instance.run.dag_id,
+            &task_instance.run.dag_run_id,
+            &task_instance.task_id,
+            task_instance.map_index,
+        )
         .await;
     if let Err(e) = result {
         debug!("Error clearing task_instance: {e}");
@@ -102,21 +103,18 @@ pub async fn handle_clear_task_instance(
 /// the change as it already shows, undone if the server rejects it.
 pub async fn handle_mark_task_instance(
     context: Context,
-    dag_id: DagId,
-    dag_run_id: DagRunId,
-    task_id: TaskId,
-    map_index: i64,
+    task_instance: TaskInstanceKey,
     status: MarkState,
     patch: PatchId,
 ) {
-    debug!("Marking task_instance: {task_id}[{map_index}]");
+    debug!("Marking task_instance: {task_instance}");
     let result = context
         .client
         .mark_task_instance(
-            &dag_id,
-            &dag_run_id,
-            &task_id,
-            map_index,
+            &task_instance.run.dag_id,
+            &task_instance.run.dag_run_id,
+            &task_instance.task_id,
+            task_instance.map_index,
             &status.to_string(),
         )
         .await;

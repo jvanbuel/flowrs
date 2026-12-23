@@ -235,15 +235,13 @@ impl Model for LogModel {
                     }
                     KeyCode::Char('o') => {
                         if self.current_log().is_some() {
-                            if let (Some(dag_id), Some(dag_run_id), Some(task_id)) =
-                                (ctx.dag_id(), ctx.dag_run_id(), ctx.task_id())
-                            {
+                            if let Some(task_instance) = ctx.task_instance_key() {
                                 return (
                                     Some(FlowrsEvent::Key(*key)),
                                     vec![WorkerMessage::OpenItem(OpenItem::Log {
-                                        dag_id: dag_id.clone(),
-                                        dag_run_id: dag_run_id.clone(),
-                                        task_id: task_id.clone(),
+                                        dag_id: task_instance.run.dag_id.clone(),
+                                        dag_run_id: task_instance.run.dag_run_id.clone(),
+                                        task_id: task_instance.task_id.clone(),
                                         #[expect(
                                             clippy::cast_possible_truncation,
                                             reason = "value is bounded by terminal/layout dimensions and stays well within the target integer range"
@@ -291,6 +289,7 @@ impl Model for LogModel {
 mod tests {
     use crossterm::event::{KeyEvent, KeyModifiers};
 
+    use crate::airflow::model::common::{DagRunKey, TaskInstanceKey};
     use crate::app::navigation::Path;
 
     use super::search::SearchMatch;
@@ -455,10 +454,7 @@ mod tests {
 
         let ctx = Path::TaskInstance {
             environment: "env".to_string(),
-            dag_id: "dag".into(),
-            dag_run_id: "run".into(),
-            task_id: "task".into(),
-            map_index: -1,
+            task_instance: TaskInstanceKey::new(DagRunKey::new("dag", "run"), "task", -1),
             try_number: 1,
         };
 

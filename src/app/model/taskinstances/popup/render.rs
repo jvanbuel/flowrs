@@ -315,11 +315,12 @@ impl Widget for &mut DagGraphPopup {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::airflow::model::common::DagRunKey;
 
     #[test]
     fn clear_popup_shows_full_wrapped_warning_at_80_columns() {
         let ids = vec![("some_mapped_task".into(), 0)];
-        let mut popup = ClearTaskInstancePopup::new(&"r".into(), &"d".into(), ids, false);
+        let mut popup = ClearTaskInstancePopup::new(DagRunKey::new("d", "r"), ids, false);
         let area = Rect::new(0, 0, 80, 24);
         let mut buffer = Buffer::empty(area);
         popup.render(area, &mut buffer);
