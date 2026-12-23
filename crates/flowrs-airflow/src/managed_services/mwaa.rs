@@ -26,15 +26,28 @@ impl MwaaClient {
 
     /// Lists all MWAA environments in the current AWS account/region
     pub async fn list_environments(&self) -> Result<Vec<String>> {
+        let (names, error) = self.list_loadable_environments().await;
+        error.map_or(Ok(names), Err)
+    }
+
+    /// Lists environments up to the first page that fails to load, along with
+    /// that page's error.
+    async fn list_loadable_environments(&self) -> (Vec<String>, Option<anyhow::Error>) {
         // AWS returns at most 25 environments per page.
-        self.client
+        let mut items = self
+            .client
             .list_environments()
             .into_paginator()
             .items()
-            .send()
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .await
-            .context("Failed to list MWAA environments")
+            .send();
+        let mut names = Vec::new();
+        while let Some(item) = items.next().await {
+            match item.context("Failed to list MWAA environments") {
+                Ok(name) => names.push(name),
+                Err(e) => return (names, Some(e)),
+            }
+        }
+        (names, None)
     }
 
     /// Gets detailed information about a specific MWAA environment
@@ -213,12 +226,12 @@ pub async fn get_mwaa_environment_servers() -> Discovery {
         Ok(client) => client,
         Err(e) => return Discovery::failed("MWAA", &e),
     };
-    let env_names = match client.list_environments().await {
-        Ok(names) => names,
-        Err(e) => return Discovery::failed("MWAA", &e),
-    };
+    let (env_names, list_error) = client.list_loadable_environments().await;
 
     let mut discovery = Discovery::default();
+    if let Some(e) = list_error {
+        discovery.fail("MWAA", &e);
+    }
     for env_name in env_names {
         match environment_server(&client, &env_name).await {
             Ok(server) => discovery.servers.push(server),
@@ -271,7 +284,10 @@ async fn environment_server(client: &MwaaClient, env_name: &str) -> Result<Airfl
 
 #[cfg(test)]
 mod tests {
-    use aws_sdk_mwaa::operation::list_environments::ListEnvironmentsOutput;
+    use aws_sdk_mwaa::operation::list_environments::{
+        ListEnvironmentsError, ListEnvironmentsOutput,
+    };
+    use aws_sdk_mwaa::types::error::ValidationException;
     use aws_smithy_mocks::{mock, mock_client};
 
     use super::*;
@@ -333,5 +349,32 @@ mod tests {
         };
 
         assert_eq!(client.list_environments().await.unwrap(), ["dev", "prod"]);
+    }
+
+    #[tokio::test]
+    async fn environments_before_a_failed_page_are_kept() {
+        let first = mock!(mwaa::Client::list_environments)
+            .match_requests(|request| request.next_token().is_none())
+            .then_output(|| {
+                ListEnvironmentsOutput::builder()
+                    .environments("dev")
+                    .next_token("page-2")
+                    .build()
+                    .unwrap()
+            });
+        let second = mock!(mwaa::Client::list_environments)
+            .match_requests(|request| request.next_token() == Some("page-2"))
+            .then_error(|| {
+                ListEnvironmentsError::ValidationException(
+                    ValidationException::builder().message("bad token").build(),
+                )
+            });
+        let client = MwaaClient {
+            client: mock_client!(mwaa, [&first, &second]),
+        };
+
+        let (names, error) = client.list_loadable_environments().await;
+        assert_eq!(names, ["dev"]);
+        assert!(error.is_some());
     }
 }
