@@ -38,7 +38,8 @@ pub struct App {
     poll_tick_multiplier: u32,
     /// Ticks since the level on screen was last polled.
     ticks_since_poll: u32,
-    pub loading: bool,
+    /// Worker requests that have not finished yet.
+    pub requests_in_flight: usize,
     pub throbber_state: ThrobberState,
     /// Global warning popup shown on startup (e.g., legacy config conflict)
     pub warning_popup: Option<WarningPopup>,
@@ -83,7 +84,7 @@ impl App {
             ticks: 0,
             poll_tick_multiplier,
             ticks_since_poll: 0,
-            loading: true,
+            requests_in_flight: 0,
             throbber_state: ThrobberState::default(),
             warning_popup,
             focused: true,
@@ -94,6 +95,11 @@ impl App {
             app.show_error(errors);
         }
         app
+    }
+
+    /// Whether any worker request is still running.
+    pub const fn is_loading(&self) -> bool {
+        self.requests_in_flight > 0
     }
 
     /// Route an event to the currently active panel's `update`. Every
