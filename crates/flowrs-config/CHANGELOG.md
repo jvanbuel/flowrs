@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.2](https://github.com/jvanbuel/flowrs/compare/flowrs-config-v0.15.1...flowrs-config-v0.15.2) - 2026-12-23
+
+### Fixed
+
+- stop overwriting the config file on quit
+
+### Other
+
+- Give discovered environments a name of their own
+
 ## [0.15.1](https://github.com/jvanbuel/flowrs/compare/flowrs-config-v0.15.0...flowrs-config-v0.15.1) - 2026-12-22
 
 ### Other

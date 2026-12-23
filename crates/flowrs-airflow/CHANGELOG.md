@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.2](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.15.1...flowrs-airflow-v0.15.2) - 2026-12-23
+
+### Other
+
+- Remove view model fields that the TUI never reads ([#845](https://github.com/jvanbuel/flowrs/pull/845))
+- Update Rust crate aws-smithy-mocks to 0.3 ([#843](https://github.com/jvanbuel/flowrs/pull/843))
+- Keep the MWAA environments listed before a page fails
+- List MWAA environments beyond the first page
+- Shorten Airflow 3 log lines and color their level
+- Show log colors from Airflow 2
+
 ## [0.15.1](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.15.0...flowrs-airflow-v0.15.1) - 2026-12-22
 
 ### Other
