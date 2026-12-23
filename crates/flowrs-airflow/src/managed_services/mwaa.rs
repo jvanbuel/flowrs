@@ -26,14 +26,15 @@ impl MwaaClient {
 
     /// Lists all MWAA environments in the current AWS account/region
     pub async fn list_environments(&self) -> Result<Vec<String>> {
-        let response = self
-            .client
+        // AWS returns at most 25 environments per page.
+        self.client
             .list_environments()
+            .into_paginator()
+            .items()
             .send()
+            .collect::<std::result::Result<Vec<_>, _>>()
             .await
-            .context("Failed to list MWAA environments")?;
-
-        Ok(response.environments().to_vec())
+            .context("Failed to list MWAA environments")
     }
 
     /// Gets detailed information about a specific MWAA environment
@@ -270,6 +271,9 @@ async fn environment_server(client: &MwaaClient, env_name: &str) -> Result<Airfl
 
 #[cfg(test)]
 mod tests {
+    use aws_sdk_mwaa::operation::list_environments::ListEnvironmentsOutput;
+    use aws_smithy_mocks::{mock, mock_client};
+
     use super::*;
 
     fn test_request() -> RequestBuilder {
@@ -303,5 +307,31 @@ mod tests {
             .to_str()
             .unwrap();
         assert_eq!(auth_header, "Bearer jwt-token");
+    }
+
+    #[tokio::test]
+    async fn environments_on_every_page_are_listed() {
+        let first = mock!(mwaa::Client::list_environments)
+            .match_requests(|request| request.next_token().is_none())
+            .then_output(|| {
+                ListEnvironmentsOutput::builder()
+                    .environments("dev")
+                    .next_token("page-2")
+                    .build()
+                    .unwrap()
+            });
+        let second = mock!(mwaa::Client::list_environments)
+            .match_requests(|request| request.next_token() == Some("page-2"))
+            .then_output(|| {
+                ListEnvironmentsOutput::builder()
+                    .environments("prod")
+                    .build()
+                    .unwrap()
+            });
+        let client = MwaaClient {
+            client: mock_client!(mwaa, [&first, &second]),
+        };
+
+        assert_eq!(client.list_environments().await.unwrap(), ["dev", "prod"]);
     }
 }
