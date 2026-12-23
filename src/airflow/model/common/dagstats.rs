@@ -6,7 +6,6 @@ use super::dagrun::DagRunState;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DagStatsResponse {
     pub dags: Vec<DagStatistics>,
-    pub total_entries: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

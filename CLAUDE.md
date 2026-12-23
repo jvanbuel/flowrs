@@ -52,7 +52,7 @@ Self-contained Airflow API client library. Has no dependencies on other workspac
   - `base.rs`: `BaseClient` wrapping reqwest with auth
   - `auth/`: `AuthProvider` trait and implementations (basic, token, managed service providers). `check_helper_command()` runs a token or cookie helper command by the same rules every request applies; `config add`/`update` call it instead of running the command themselves
   - `airflow.rs`: `AirflowClient`, one client for Airflow 2 (`/api/v1`) and Airflow 3 (`/api/v2`); an operation that differs between versions matches on `AirflowVersion` at that spot
-  - `model.rs`: the responses flowrs reads, one type per resource for both versions, holding only the fields flowrs uses; fields renamed between versions are read under both names in private `wire` types
+  - `model.rs`: the responses flowrs reads, one type per resource for both versions; the crate is also meant as a standalone client, so these keep fields the TUI does not read; fields renamed between versions are read under both names in private `wire` types
 - `src/managed_services/`: Managed service discovery (Conveyor, MWAA, Astronomer, Cloud Composer), feature-gated
   - `expand.rs`: `expand_managed_services()` takes `ManagedServiceConfig` and returns a `Discovery`: the discovered `AirflowConfig`s plus one error line per service, account or environment that failed. Discovery never fails as a whole, so one unreachable service does not stop flowrs from starting; the errors show in a popup on the panel flowrs opens on
 
@@ -163,7 +163,7 @@ Each panel has:
 
 ### Adding a New API Operation
 1. Add the HTTP method to `AirflowClient` in `crates/flowrs-airflow/src/client/airflow.rs`, matching on `AirflowVersion` only where the versions differ
-2. Add response model types if needed in `client/model.rs`, with only the fields the TUI reads
+2. Add response model types if needed in `client/model.rs`, with the fields a user of the crate needs; the view models in `src/airflow/model/` hold only the fields the TUI reads
 3. Add the method to `FlowrsClient` in `src/airflow/client/mod.rs`, with a From conversion in `convert.rs`
 4. Add a fake-server test for each API version in `src/airflow/client/tests/v{1,2}.rs`, stating the request sent and the view model returned
 5. Add variant to `WorkerMessage` enum in `src/app/worker/`

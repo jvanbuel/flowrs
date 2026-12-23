@@ -201,7 +201,6 @@ mod tests {
     fn render_with_open_search_bar_shows_query_and_cursor() {
         let mut model = LogModel::default();
         model.update_logs(vec![crate::airflow::model::common::Log {
-            continuation_token: None,
             content: "some error line".to_string(),
         }]);
         model.search = Search::Editing(search_data("some error line", "error", 0));
@@ -232,7 +231,6 @@ mod tests {
     fn escape_sequences_show_as_color_not_as_text() {
         let mut model = LogModel::default();
         model.update_logs(vec![crate::airflow::model::common::Log {
-            continuation_token: None,
             content: "\u{1b}[31mred\u{1b}[0m end".to_string(),
         }]);
 
@@ -251,7 +249,6 @@ mod tests {
         let mut model = LogModel::default();
         let long = "x".repeat(40); // wraps to 3 rows at inner width 18
         model.update_logs(vec![crate::airflow::model::common::Log {
-            continuation_token: None,
             content: format!("{long}\n{long}\n{long}\n{long}\n{long}\nEND"),
         }]);
 
@@ -271,10 +268,7 @@ mod tests {
         let mut model = LogModel::default();
         let mut content = "line\n".repeat(70_000);
         content.push_str("END");
-        model.update_logs(vec![crate::airflow::model::common::Log {
-            continuation_token: None,
-            content,
-        }]);
+        model.update_logs(vec![crate::airflow::model::common::Log { content }]);
 
         let area = Rect::new(0, 0, 20, 12);
         let mut buffer = Buffer::empty(area);
@@ -293,7 +287,6 @@ mod tests {
         let bar = |lines: usize, scroll_mode: ScrollMode| -> String {
             let mut model = LogModel::default();
             model.update_logs(vec![crate::airflow::model::common::Log {
-                continuation_token: None,
                 content: "line\n".repeat(lines),
             }]);
             model.scroll_mode = scroll_mode;
@@ -318,7 +311,6 @@ mod tests {
         // e.g. scrolled far down in a long try, then switched to a short one
         let mut model = LogModel::default();
         model.update_logs(vec![crate::airflow::model::common::Log {
-            continuation_token: None,
             content: "END".to_string(),
         }]);
         model.scroll_mode = ScrollMode::Manual { position: 500 };
@@ -338,7 +330,6 @@ mod tests {
     fn wrapping_keeps_indentation() {
         let mut model = LogModel::default();
         model.update_logs(vec![crate::airflow::model::common::Log {
-            continuation_token: None,
             content: format!("    {}", "x".repeat(40)),
         }]);
 

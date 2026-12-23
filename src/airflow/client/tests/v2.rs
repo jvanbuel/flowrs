@@ -132,7 +132,6 @@ async fn list_dags_reads_every_page() {
     let list = airflow.client.list_dags().await.unwrap();
 
     assert_eq!(list.dags.len(), 51);
-    assert_eq!(list.total_entries, 51);
     let from_second_page = list.dags.last().unwrap();
     assert_eq!(from_second_page.dag_id.as_ref(), "dag_50");
     assert!(from_second_page.is_paused);

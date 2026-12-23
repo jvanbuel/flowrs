@@ -302,7 +302,6 @@ mod tests {
             contents
                 .iter()
                 .map(|content| Log {
-                    continuation_token: None,
                     content: (*content).to_string(),
                 })
                 .collect::<Vec<_>>(),
@@ -414,7 +413,6 @@ mod tests {
         press(&mut model, KeyCode::Enter);
 
         model.update_logs(vec![Log {
-            continuation_token: None,
             content: "error\nnew line with error".to_string(),
         }]);
         assert_eq!(model.search.data().unwrap().matches.len(), 2);
@@ -443,7 +441,6 @@ mod tests {
 
     fn log(content: &str) -> Log {
         Log {
-            continuation_token: None,
             content: content.to_string(),
         }
     }
