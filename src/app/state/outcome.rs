@@ -7,7 +7,7 @@ use crate::app::model::dagruns::DagCodeView;
 use crate::app::model::dags::popup::DagPopUp;
 use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
 use crate::app::navigation::{Level, Selection};
-use crate::app::worker::WorkerMessage;
+use crate::app::worker::Refresh;
 
 use super::environment_state::{FetchTicket, Fetched, PatchId};
 use super::App;
@@ -57,7 +57,7 @@ impl App {
     /// while `environment` is on screen, on the panel the user is on. A failure
     /// to open an environment belongs to the environments panel instead. Returns
     /// the refresh the result calls for, if any.
-    pub fn receive(&mut self, environment: &str, outcome: Outcome) -> Option<WorkerMessage> {
+    pub fn receive(&mut self, environment: &str, outcome: Outcome) -> Option<Refresh> {
         match outcome {
             Outcome::Fetched(ticket, fetched) => self.apply_fetched(&ticket, fetched),
             Outcome::TaskInstances {
@@ -79,7 +79,7 @@ impl App {
             }
             // The run was triggered whatever is on screen, so its list is
             // refreshed for the environment it was triggered in.
-            Outcome::Triggered { dag_id } => return Some(WorkerMessage::UpdateDagRuns { dag_id }),
+            Outcome::Triggered { dag_id } => return Some(Refresh::DagRuns { dag_id }),
             Outcome::Settled { patch, accepted } => self.settle(environment, patch, accepted),
             Outcome::DagParams { dag_id, params } => {
                 if let Some(env) = self.environment_state.environments.get_mut(environment) {

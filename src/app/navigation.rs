@@ -8,7 +8,7 @@
 use log::debug;
 
 use crate::airflow::model::common::{DagId, DagRunId, DagRunKey, TaskId, TaskInstanceKey};
-use crate::app::worker::WorkerMessage;
+use crate::app::worker::Refresh;
 
 /// Which part of the path the user is looking at, from the outside in.
 ///
@@ -200,7 +200,7 @@ pub struct Move {
     /// it must drop what it was showing; `None` means nothing changed.
     pub changed_at: Option<Level>,
     /// Refreshes to request for the level the user arrived at.
-    pub messages: Vec<WorkerMessage>,
+    pub refreshes: Vec<Refresh>,
 }
 
 #[derive(Debug)]
@@ -257,7 +257,7 @@ impl Navigation {
         self.level = self.level.deeper();
         Move {
             changed_at: changed.then_some(self.level),
-            messages: self.refresh_messages().unwrap_or_default(),
+            refreshes: self.refreshes().unwrap_or_default(),
         }
     }
 
@@ -271,34 +271,34 @@ impl Navigation {
     /// The fetches that keep the current level up to date while it is on
     /// screen: its refresh, less the DAG's task list, which changes only when
     /// the DAG does.
-    pub fn poll_messages(&self) -> Vec<WorkerMessage> {
-        let mut messages = self.refresh_messages().unwrap_or_default();
-        messages.retain(|message| !matches!(message, WorkerMessage::UpdateTasks { .. }));
-        messages
+    pub fn poll_refreshes(&self) -> Vec<Refresh> {
+        let mut refreshes = self.refreshes().unwrap_or_default();
+        refreshes.retain(|refresh| !matches!(refresh, Refresh::Tasks { .. }));
+        refreshes
     }
 
     /// The fetches that load the content of the current level. `None` only
     /// if the path does not reach the level, which `select` never allows.
-    fn refresh_messages(&self) -> Option<Vec<WorkerMessage>> {
+    fn refreshes(&self) -> Option<Vec<Refresh>> {
         let path = &self.path;
         Some(match self.level {
             Level::Environments => vec![],
-            Level::Dags => vec![WorkerMessage::UpdateDagsAndStats],
-            Level::DagRuns => vec![WorkerMessage::UpdateDagRuns {
+            Level::Dags => vec![Refresh::Dags],
+            Level::DagRuns => vec![Refresh::DagRuns {
                 dag_id: path.dag_id()?.clone(),
             }],
             Level::TaskInstances => {
                 let run = path.dag_run_key()?;
                 vec![
-                    WorkerMessage::UpdateTasks {
+                    Refresh::Tasks {
                         dag_id: run.dag_id.clone(),
                     },
-                    WorkerMessage::UpdateTaskInstances { run: run.clone() },
+                    Refresh::TaskInstances { run: run.clone() },
                 ]
             }
-            Level::Logs => vec![WorkerMessage::UpdateTaskLogs {
+            Level::Logs => vec![Refresh::TaskLogs {
                 task_instance: path.task_instance_key()?.clone(),
-                task_try: path.try_number()?,
+                latest_try: path.try_number()?,
             }],
         })
     }
@@ -308,11 +308,10 @@ impl Navigation {
 mod tests {
     use super::*;
 
-    fn messages(step: &Move) -> Vec<String> {
-        step.messages
-            .iter()
-            .filter_map(WorkerMessage::dedup_key)
-            .collect()
+    fn dag_runs_of(dag_id: &str) -> Refresh {
+        Refresh::DagRuns {
+            dag_id: dag_id.into(),
+        }
     }
 
     fn task(task_id: &str, try_number: u32) -> Selection {
@@ -334,33 +333,42 @@ mod tests {
     #[test]
     fn each_selection_goes_one_level_deeper_and_requests_its_content() {
         let mut nav = Navigation::new(None);
+        let run = DagRunKey::new("dag_a", "run_1");
         let steps = [
             (
                 Selection::Environment("prod".to_string()),
                 Level::Dags,
-                vec!["UpdateDagsAndStats"],
+                vec![Refresh::Dags],
             ),
             (
                 Selection::Dag("dag_a".into()),
                 Level::DagRuns,
-                vec!["UpdateDagRuns:dag_a"],
+                vec![dag_runs_of("dag_a")],
             ),
             (
                 Selection::DagRun("run_1".into()),
                 Level::TaskInstances,
-                vec!["UpdateTasks:dag_a", "UpdateTaskInstances:dag_a:run_1"],
+                vec![
+                    Refresh::Tasks {
+                        dag_id: "dag_a".into(),
+                    },
+                    Refresh::TaskInstances { run: run.clone() },
+                ],
             ),
             (
                 task("extract", 2),
                 Level::Logs,
-                vec!["UpdateTaskLogs:dag_a:run_1:extract:-1"],
+                vec![Refresh::TaskLogs {
+                    task_instance: TaskInstanceKey::new(run.clone(), "extract", -1),
+                    latest_try: 2,
+                }],
             ),
         ];
 
         for (selection, level, expected) in steps {
             let step = nav.select(&selection);
             assert_eq!((nav.level(), step.changed_at), (level, Some(level)));
-            assert_eq!(messages(&step), expected);
+            assert_eq!(step.refreshes, expected);
         }
         assert_eq!(nav.path().try_number(), Some(2));
     }
@@ -373,7 +381,7 @@ mod tests {
         let step = nav.back();
         assert_eq!(nav.level(), Level::DagRuns);
         assert_eq!(step.changed_at, None);
-        assert!(step.messages.is_empty());
+        assert_eq!(step.refreshes, []);
         assert_eq!(nav.path(), &path);
     }
 
@@ -388,7 +396,7 @@ mod tests {
         assert_eq!(step.changed_at, None);
         assert_eq!(nav.path().dag_run_id().map(|id| &**id), Some("run_1"));
         // The level's content is still refreshed.
-        assert_eq!(messages(&step), ["UpdateDagRuns:dag_a"]);
+        assert_eq!(step.refreshes, [dag_runs_of("dag_a")]);
     }
 
     #[test]
@@ -428,7 +436,7 @@ mod tests {
         assert_eq!(nav.level(), Level::TaskInstances);
         assert_eq!(nav.path(), &path);
         assert_eq!(step.changed_at, None);
-        assert!(step.messages.is_empty());
+        assert_eq!(step.refreshes, []);
     }
 
     #[test]

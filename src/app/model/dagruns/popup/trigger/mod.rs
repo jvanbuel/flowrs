@@ -9,7 +9,7 @@ use ratatui::widgets::TableState;
 use crate::app::{
     events::custom::FlowrsEvent,
     model::{popup::SelectedButton, Model},
-    worker::WorkerMessage,
+    worker::{Action, WorkerMessage},
 };
 
 use crate::airflow::model::common::DagId;
@@ -135,10 +135,11 @@ impl TriggerDagRunPopUp {
                 if self.selected_button.is_yes() {
                     return (
                         Some(FlowrsEvent::Key(key_event)),
-                        vec![WorkerMessage::TriggerDagRun {
+                        vec![Action::TriggerDagRun {
                             dag_id: self.dag_id.clone(),
                             conf: None,
-                        }],
+                        }
+                        .into()],
                     );
                 }
                 return (Some(FlowrsEvent::Key(key_event)), vec![]);
@@ -189,10 +190,11 @@ impl TriggerDagRunPopUp {
                     if self.selected_button.is_yes() {
                         return (
                             Some(FlowrsEvent::Key(key_event)),
-                            vec![WorkerMessage::TriggerDagRun {
+                            vec![Action::TriggerDagRun {
                                 dag_id: self.dag_id.clone(),
                                 conf: self.build_conf_and_validate(),
-                            }],
+                            }
+                            .into()],
                         );
                     }
                     return (Some(FlowrsEvent::Key(key_event)), vec![]);

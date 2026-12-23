@@ -17,7 +17,7 @@ use super::dagruns::DagCodeView;
 use super::table_panel::{self, TablePanel};
 use super::{FilterableTable, KeyResult, Model, Popup};
 use crate::airflow::model::common::OpenItem;
-use crate::app::worker::WorkerMessage;
+use crate::app::worker::{Action, Refresh, WorkerMessage};
 use popup::DagPopUp;
 
 /// Model for the DAG panel, managing the list of DAGs and their filtering.
@@ -74,10 +74,11 @@ impl DagModel {
         match key_code {
             KeyCode::Char('p') => {
                 if let Some(dag) = self.table.current() {
-                    KeyResult::ConsumedWith(vec![WorkerMessage::ToggleDag {
+                    KeyResult::ConsumedWith(vec![Action::ToggleDag {
                         dag_id: dag.dag_id.clone(),
                         is_paused: dag.is_paused,
-                    }])
+                    }
+                    .into()])
                 } else {
                     self.popup
                         .show_error(vec!["No DAG selected to pause/resume".to_string()]);
@@ -91,9 +92,10 @@ impl DagModel {
             KeyCode::Char('o') => {
                 if let Some(dag) = self.table.current() {
                     debug!("Selected dag: {}", dag.dag_id);
-                    KeyResult::PassWith(vec![WorkerMessage::OpenItem(OpenItem::Dag {
+                    KeyResult::PassWith(vec![Action::OpenItem(OpenItem::Dag {
                         dag_id: dag.dag_id.clone(),
-                    })])
+                    })
+                    .into()])
                 } else {
                     self.popup
                         .show_error(vec!["No DAG selected to open in the browser".to_string()]);
@@ -102,9 +104,10 @@ impl DagModel {
             }
             KeyCode::Char('v') => {
                 if let Some(dag) = self.table.current() {
-                    KeyResult::ConsumedWith(vec![WorkerMessage::GetDagCode {
+                    KeyResult::ConsumedWith(vec![Action::ShowDagCode {
                         dag_id: dag.dag_id.clone(),
-                    }])
+                    }
+                    .into()])
                 } else {
                     self.popup
                         .show_error(vec!["No DAG selected to view code".to_string()]);
@@ -115,9 +118,10 @@ impl DagModel {
                 if let Some(dag) = self.table.current() {
                     // The worker fetches a fresh param schema (falling back to
                     // the cached one) and opens the trigger popup once ready.
-                    KeyResult::ConsumedWith(vec![WorkerMessage::GetDagParams {
+                    KeyResult::ConsumedWith(vec![Refresh::DagParams {
                         dag_id: dag.dag_id.clone(),
-                    }])
+                    }
+                    .into()])
                 } else {
                     self.popup
                         .show_error(vec!["No DAG selected to trigger".to_string()]);

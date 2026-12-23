@@ -6,7 +6,7 @@ use ratatui::widgets::{Block, BorderType, Borders, Row, StatefulWidget, Table, W
 
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::navigation::{Path, Selection};
-use crate::app::worker::WorkerMessage;
+use crate::app::worker::{Action, WorkerMessage};
 use crate::ui::theme::theme;
 use flowrs_config::AirflowConfig;
 
@@ -50,10 +50,11 @@ impl ConfigModel {
         match key {
             KeyCode::Char('o') => {
                 if let Some(item) = self.table.current() {
-                    return KeyResult::PassWith(vec![WorkerMessage::OpenEnvironment {
+                    return KeyResult::PassWith(vec![Action::OpenEnvironment {
                         name: item.name.clone(),
                         endpoint: item.endpoint.clone(),
-                    }]);
+                    }
+                    .into()]);
                 }
                 KeyResult::PassThrough
             }
@@ -189,7 +190,7 @@ mod tests {
         assert!(
             matches!(
                 messages.as_slice(),
-                [WorkerMessage::OpenEnvironment { name, endpoint }]
+                [WorkerMessage::Action(Action::OpenEnvironment { name, endpoint })]
                     if name == "dev" && endpoint == "http://dev:8080"
             ),
             "{messages:?}"

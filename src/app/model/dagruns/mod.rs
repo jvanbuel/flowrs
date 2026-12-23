@@ -14,7 +14,7 @@ use crate::app::navigation::{Path, Selection};
 use super::table_panel::{self, TablePanel};
 use super::{FilterableTable, KeyResult, Model, Popup};
 use crate::airflow::model::common::OpenItem;
-use crate::app::worker::WorkerMessage;
+use crate::app::worker::{Action, Refresh, WorkerMessage};
 use commands::DAGRUN_COMMAND_POP_UP;
 use popup::clear::ClearDagRunPopup;
 use popup::mark::MarkDagRunPopup;
@@ -122,9 +122,10 @@ impl DagRunModel {
                 if let Some(dag_id) = ctx.dag_id() {
                     // The worker fetches a fresh param schema (falling back to
                     // the cached one) and opens the trigger popup once ready.
-                    return KeyResult::ConsumedWith(vec![WorkerMessage::GetDagParams {
+                    return KeyResult::ConsumedWith(vec![Refresh::DagParams {
                         dag_id: dag_id.clone(),
-                    }]);
+                    }
+                    .into()]);
                 }
                 KeyResult::Consumed
             }
@@ -147,18 +148,20 @@ impl DagRunModel {
             }
             KeyCode::Char('d') => {
                 if let (Some(dag_id), Some(dag_run)) = (ctx.dag_id(), &self.current()) {
-                    KeyResult::ConsumedWith(vec![WorkerMessage::ShowDagGraph {
+                    KeyResult::ConsumedWith(vec![Action::ShowDagGraph {
                         run: DagRunKey::new(dag_id.clone(), dag_run.dag_run_id.clone()),
-                    }])
+                    }
+                    .into()])
                 } else {
                     KeyResult::Consumed
                 }
             }
             KeyCode::Char('v') => {
                 if let Some(dag_id) = ctx.dag_id() {
-                    KeyResult::ConsumedWith(vec![WorkerMessage::GetDagCode {
+                    KeyResult::ConsumedWith(vec![Action::ShowDagCode {
                         dag_id: dag_id.clone(),
-                    }])
+                    }
+                    .into()])
                 } else {
                     KeyResult::Consumed
                 }
@@ -178,10 +181,11 @@ impl DagRunModel {
             }
             KeyCode::Char('o') => {
                 if let (Some(dag_id), Some(dag_run)) = (ctx.dag_id(), &self.current()) {
-                    KeyResult::PassWith(vec![WorkerMessage::OpenItem(OpenItem::DagRun {
+                    KeyResult::PassWith(vec![Action::OpenItem(OpenItem::DagRun {
                         dag_id: dag_id.clone(),
                         dag_run_id: dag_run.dag_run_id.clone(),
-                    })])
+                    })
+                    .into()])
                 } else {
                     KeyResult::Consumed
                 }

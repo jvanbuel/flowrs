@@ -98,18 +98,18 @@ Configuration structure:
 1. Draw UI via `draw_ui()`
 2. Wait for a terminal event (keyboard input or tick) or a request result, whichever comes first
 3. A result goes to `App::receive()`, together with every other result that has arrived, and the loop draws again. This also happens while the terminal is unfocused, when ticks are skipped
-4. Route events to active panel's `update()` method; every `poll_tick_multiplier`th tick, `App::update_active_panel()` also polls the level on screen with `Navigation::poll_messages()` (panels never poll)
+4. Route events to active panel's `update()` method; every `poll_tick_multiplier`th tick, `App::update_active_panel()` also polls the level on screen with `Navigation::poll_refreshes()` (panels never poll)
 5. Hand the returned `WorkerMessage`s to `Dispatcher::send()`
 6. Handle global events (quit, panel navigation)
 
 ### Worker System (src/app/worker/)
 `Dispatcher` (`mod.rs`) runs each request in a tokio task of its own:
-- `send()` drops a refresh that is already running for the same environment (`WorkerMessage::dedup_key()`), then `start()` reads from `App` all the handler needs: a `Context` (client, `FetchTicket` naming the environment, results channel) plus inputs such as the cached DAG ids or the log tries to fetch. Optimistic changes are applied here, so they show at once. A request with nothing to do is not started
+- `send()` drops a refresh that is already running for the same environment (`Refresh::overlaps()`), then `start()` reads from `App` all the handler needs: a `Context` (client, `FetchTicket` naming the environment, results channel) plus inputs such as the cached DAG ids or the log tries to fetch. Optimistic changes are applied here, so they show at once. A request with nothing to do is not started
 - Handlers never see `App`. They report every result as an `Outcome` (`src/app/state/outcome.rs`) with `Context::report()`, over an unbounded channel so they never wait for the event loop. Results that must appear in the same frame go in one `Outcome`
 - `App::receive` stores cached data whatever is on screen; anything else (errors, DAG code, the trigger form, the graph, the Gantt chart) shows only while the request's environment is on screen, on the panel the user is on. A browser that fails to open an environment is the exception: it shows only on the environments panel. `receive` may return a refresh the result calls for (after triggering a run), which `Dispatcher::deliver()` starts with a new ticket, without deduplication
 - The loading indicator shows while any task runs, so there is no count to keep
 - Opening a browser may block, so it runs with `spawn_blocking`
-- Messages defined in `WorkerMessage` enum
+- `WorkerMessage` (`message.rs`) is either a `Refresh`, which fetches data flowrs keeps and is what `Navigation` returns, or an `Action`, which the user asked for with a key press and is never dropped
 
 ### Panel Architecture
 Five main panels implement the `Model` trait (src/app/model.rs):
@@ -130,7 +130,7 @@ Each panel has:
 `Navigation` owns where the user is (see `GLOSSARY.md`): the `Path` (selected environment > DAG > DAG run > task instance) and the `Level` being shown. Panels never build navigation messages:
 - Enter / Right / `l` not consumed by a panel → `App::go_forward()` takes the panel's `selection()` and calls `Navigation::select()`
 - Esc / Left / `h` not consumed by a panel → `App::go_back()`
-- Each step returns a `Move`: the shallowest level whose content changed (every panel at or below it gets `reset_view()`) plus the refresh messages for the new level
+- Each step returns a `Move`: the shallowest level whose content changed (every panel at or below it gets `reset_view()`) plus the `Refresh`es for the new level
 - Selecting the item the user came back from keeps the deeper path; selecting a different item drops it
 - Environment switches happen here too: `App::go_forward()` activates the environment (creating its client) before navigating
 
@@ -166,14 +166,14 @@ Each panel has:
 2. Add response model types if needed in `client/model.rs`, with the fields a user of the crate needs; the view models in `src/airflow/model/` hold only the fields the TUI reads
 3. Add the method to `FlowrsClient` in `src/airflow/client/mod.rs`, with a From conversion in `convert.rs`
 4. Add a fake-server test for each API version in `src/airflow/client/tests/v{1,2}.rs`, stating the request sent and the view model returned
-5. Add variant to `WorkerMessage` enum in `src/app/worker/`
-6. Implement a handler in the worker that takes a `Context` and reports an `Outcome`, and start it in `Dispatcher::start()`, reading there what it needs from `App`. Add a refresh to `WorkerMessage::dedup_key()`
+5. Add a variant to `Refresh` or `Action` in `src/app/worker/message.rs`
+6. Implement a handler in the worker that takes a `Context` and reports an `Outcome`, and start it in `Dispatcher::start_refresh()` or `start_action()`, reading there what it needs from `App`
 7. Emit message from panel's `update()` method
 
 ### Adding a New Panel
 1. Create model in `src/app/model/<name>.rs`
 2. Implement `Model` trait with `update()` method; for a table panel, implement `TablePanel` (and `PanelPopup` for its popup enum) and delegate to `table_panel::update()`
-3. Add a variant to `Level` (and, if it can be selected, `Selection`) in `src/app/navigation.rs`, and extend `Path`, `select()` and `refresh_messages()` (which also drives polling)
+3. Add a variant to `Level` (and, if it can be selected, `Selection`) in `src/app/navigation.rs`, and extend `Path`, `select()` and `refreshes()` (which also drives polling)
 4. Add UI rendering in `src/ui.rs`
 5. Dispatch the new level in `App::update_active_panel()`, `App::go_forward()`, `App::apply()` and `App::sync_panel()`
 

@@ -3,7 +3,7 @@ use crossterm::event::KeyCode;
 use crate::app::{
     events::custom::FlowrsEvent,
     model::{popup::SelectedButton, Model},
-    worker::WorkerMessage,
+    worker::{Action, WorkerMessage},
 };
 
 use crate::airflow::model::common::{DagRunKey, TaskId, TaskInstanceKey};
@@ -65,12 +65,15 @@ impl Model for ClearTaskInstancePopup {
                             Some(FlowrsEvent::Key(*key_event)),
                             self.task_ids
                                 .iter()
-                                .map(|(task_id, map_index)| WorkerMessage::ClearTaskInstance {
-                                    task_instance: TaskInstanceKey::new(
-                                        self.run.clone(),
-                                        task_id.clone(),
-                                        *map_index,
-                                    ),
+                                .map(|(task_id, map_index)| {
+                                    Action::ClearTaskInstance {
+                                        task_instance: TaskInstanceKey::new(
+                                            self.run.clone(),
+                                            task_id.clone(),
+                                            *map_index,
+                                        ),
+                                    }
+                                    .into()
                                 })
                                 .collect(),
                         );

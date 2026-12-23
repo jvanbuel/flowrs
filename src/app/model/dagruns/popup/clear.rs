@@ -11,7 +11,7 @@ use crate::app::{
         popup::{popup_area, render_yes_no, SelectedButton},
         Model,
     },
-    worker::WorkerMessage,
+    worker::{Action, WorkerMessage},
 };
 use crate::ui::theme::theme;
 
@@ -50,8 +50,14 @@ impl Model for ClearDagRunPopup {
                             Some(FlowrsEvent::Key(*key_event)),
                             self.dag_run_ids
                                 .iter()
-                                .map(|dag_run_id| WorkerMessage::ClearDagRun {
-                                    run: DagRunKey::new(self.dag_id.clone(), dag_run_id.clone()),
+                                .map(|dag_run_id| {
+                                    Action::ClearDagRun {
+                                        run: DagRunKey::new(
+                                            self.dag_id.clone(),
+                                            dag_run_id.clone(),
+                                        ),
+                                    }
+                                    .into()
                                 })
                                 .collect(),
                         );
