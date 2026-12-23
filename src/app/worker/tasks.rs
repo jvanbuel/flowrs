@@ -1,39 +1,24 @@
-use std::sync::{Arc, Mutex};
-
 use log::debug;
 
-use super::report;
-use crate::airflow::client::FlowrsClient;
+use super::Context;
 use crate::airflow::graph::TaskGraph;
-use crate::airflow::model::common::DagId;
+use crate::airflow::model::common::{DagId, DagRunId};
 use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
-use crate::app::state::environment_state::{FetchTicket, Fetched};
-use crate::app::state::{App, Outcome};
+use crate::app::state::environment_state::Fetched;
+use crate::app::state::Outcome;
 
 /// Handle fetching task definitions and building the task graph
-pub async fn handle_update_tasks(
-    app: &Arc<Mutex<App>>,
-    client: &Arc<FlowrsClient>,
-    dag_id: &DagId,
-    ticket: &FetchTicket,
-) {
+pub async fn handle_update_tasks(context: Context, dag_id: DagId) {
     debug!("Fetching tasks for DAG: {dag_id}");
 
-    match client.list_tasks(dag_id).await {
+    match context.client.list_tasks(&dag_id).await {
         Ok(task_list) => {
             let graph = TaskGraph::from_tasks(&task_list.tasks);
             debug!("Built task graph with {} tasks", task_list.tasks.len());
-            report(
-                app,
-                ticket.environment(),
-                Outcome::Fetched(
-                    ticket.clone(),
-                    Fetched::TaskGraph {
-                        dag_id: dag_id.clone(),
-                        graph,
-                    },
-                ),
-            );
+            context.report(Outcome::Fetched(
+                context.ticket.clone(),
+                Fetched::TaskGraph { dag_id, graph },
+            ));
         }
         Err(e) => {
             // Graceful degradation: log warning but don't show error popup
@@ -47,18 +32,12 @@ pub async fn handle_update_tasks(
 ///
 /// Fetches tasks and task instances (same data as entering a dagrun),
 /// then builds the graph popup and displays it on the dagrun panel.
-pub async fn handle_show_dag_graph(
-    app: &Arc<Mutex<App>>,
-    client: &Arc<FlowrsClient>,
-    dag_id: &str,
-    dag_run_id: &str,
-    env_name: &str,
-) {
+pub async fn handle_show_dag_graph(context: Context, dag_id: DagId, dag_run_id: DagRunId) {
     debug!("Fetching tasks and instances for DAG graph: {dag_id}/{dag_run_id}");
 
     let (tasks_result, instances_result) = tokio::join!(
-        client.list_tasks(dag_id),
-        client.list_task_instances(dag_id, dag_run_id),
+        context.client.list_tasks(&dag_id),
+        context.client.list_task_instances(&dag_id, &dag_run_id),
     );
 
     match (tasks_result, instances_result) {
@@ -68,23 +47,17 @@ pub async fn handle_show_dag_graph(
                 return;
             }
             let popup = DagGraphPopup::new(&graph, &instance_list.task_instances);
-            report(
-                app,
-                env_name,
-                Outcome::DagGraph {
-                    dag_id: dag_id.into(),
-                    dag_run_id: dag_run_id.into(),
-                    graph: popup,
-                },
-            );
+            context.report(Outcome::DagGraph {
+                dag_id,
+                dag_run_id,
+                graph: popup,
+            });
         }
         (Err(e), _) | (_, Err(e)) => {
             log::warn!("Failed to fetch data for DAG graph: {e}");
-            report(
-                app,
-                env_name,
-                Outcome::Failed(vec![format!("Failed to load DAG graph: {e}")]),
-            );
+            context.report(Outcome::Failed(vec![format!(
+                "Failed to load DAG graph: {e}"
+            )]));
         }
     }
 }
