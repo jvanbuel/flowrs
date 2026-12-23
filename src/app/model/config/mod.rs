@@ -51,6 +51,7 @@ impl ConfigModel {
             KeyCode::Char('o') => {
                 if let Some(item) = self.table.current() {
                     return KeyResult::PassWith(vec![WorkerMessage::OpenEnvironment {
+                        name: item.name.clone(),
                         endpoint: item.endpoint.clone(),
                     }]);
                 }
@@ -188,7 +189,8 @@ mod tests {
         assert!(
             matches!(
                 messages.as_slice(),
-                [WorkerMessage::OpenEnvironment { endpoint }] if endpoint == "http://dev:8080"
+                [WorkerMessage::OpenEnvironment { name, endpoint }]
+                    if name == "dev" && endpoint == "http://dev:8080"
             ),
             "{messages:?}"
         );

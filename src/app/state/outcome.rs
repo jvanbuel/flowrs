@@ -42,12 +42,16 @@ pub enum Outcome {
     },
     /// A request failed; the user sees the messages.
     Failed(Vec<String>),
+    /// The browser did not open the environment, which need not be the active
+    /// one; shown only while the user is still on the environments panel.
+    EnvironmentNotOpened(String),
 }
 
 impl App {
     /// Apply what a worker request for `environment` produced. Cached data is
     /// stored whatever the user is looking at; everything else is shown only
-    /// while `environment` is on screen, on the panel the user is on.
+    /// while `environment` is on screen, on the panel the user is on. A failure
+    /// to open an environment belongs to the environments panel instead.
     pub fn receive(&mut self, environment: &str, outcome: Outcome) {
         match outcome {
             Outcome::Fetched(ticket, fetched) => self.apply_fetched(&ticket, fetched),
@@ -61,6 +65,13 @@ impl App {
                             env.dag_params.remove(&dag_id);
                         }
                     }
+                }
+            }
+            Outcome::EnvironmentNotOpened(error) => {
+                if self.navigation.level() == Level::Environments {
+                    self.show_error(vec![error]);
+                } else {
+                    log::error!("Could not open {environment}: {error}");
                 }
             }
             outcome if !self.is_showing(environment) => {

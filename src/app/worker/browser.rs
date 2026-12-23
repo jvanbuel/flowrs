@@ -24,11 +24,11 @@ pub fn handle_open_item(
 
 /// Open an environment's web UI. This needs no client, so it also works for
 /// an environment that is not the active one, or whose client was not built.
-pub fn handle_open_environment(app: &Arc<Mutex<App>>, endpoint: &str) {
+pub fn handle_open_environment(app: &Arc<Mutex<App>>, name: &str, endpoint: &str) {
     if let Err(e) = open(endpoint) {
         // The error quotes the endpoint, which may carry credentials.
         let error = App::redact_url_credentials(&e.to_string());
-        app.lock().unwrap().show_error(vec![error]);
+        super::report(app, name, Outcome::EnvironmentNotOpened(error));
     }
 }
 
