@@ -36,6 +36,8 @@ toml = { workspace = true }
 url = "2.5.7"
 
 [dev-dependencies]
+aws-sdk-mwaa = { version = "1.108.0", features = ["test-util"] }
+aws-smithy-mocks = "0.2"
 http = "1.5.0"
 
 [lints]
