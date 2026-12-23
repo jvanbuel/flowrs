@@ -193,6 +193,11 @@ impl Dispatcher {
             return;
         };
         self.remove_finished();
+        // A finished refresh no longer counts as a duplicate, so its result has
+        // to be in the cache before deciding what to fetch.
+        if let Ok(result) = self.results_rx.try_recv() {
+            self.deliver(app, result);
+        }
         if let Some(key) = dedup_key(&environment, &message) {
             if self.in_flight.values().any(|running| *running == key) {
                 log::debug!("Skipping duplicate in-flight message: {key:?}");
@@ -680,9 +685,12 @@ mod tests {
 
         // The fetch from before the opening left the log incomplete.
         dispatcher.send(&mut app, refresh());
-        finish(&mut dispatcher, &mut app).await;
+        while dispatcher.is_loading() {
+            sleep(Duration::from_millis(5)).await;
+        }
         assert_eq!(requests_received(&server).await, 2);
 
+        // The result has arrived, but the event loop has not delivered it yet.
         dispatcher.send(&mut app, refresh());
         assert!(!dispatcher.is_loading(), "the log is complete");
     }
