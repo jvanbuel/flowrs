@@ -386,6 +386,8 @@ mod tests {
     use std::time::Duration;
 
     use flowrs_config::FlowrsConfig;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
     use tokio::sync::mpsc::channel;
     use tokio::time::{sleep, timeout};
     use wiremock::matchers::{method, path};
@@ -470,36 +472,38 @@ mod tests {
         assert_ne!(params.dedup_key(), colliding.dedup_key());
     }
 
-    /// Answer `GET /api/v1/dags/{dag_id}/tasks` on the fake Airflow server
-    /// with one task after `delay`.
-    async fn serve_tasks(server: &MockServer, dag_id: &str, delay: Duration) {
-        let body = serde_json::json!({
-            "tasks": [{ "task_id": "load", "downstream_task_ids": [] }],
-            "total_entries": 1,
-        });
-        Mock::given(method("GET"))
-            .and(path(format!("/api/v1/dags/{dag_id}/tasks")))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(body)
-                    .set_delay(delay),
-            )
-            .mount(server)
-            .await;
+    /// The answer to `GET /api/v1/dags/{dag_id}/tasks`: one task.
+    const TASKS: &str =
+        r#"{"tasks": [{"task_id": "load", "downstream_task_ids": []}], "total_entries": 1}"#;
+
+    /// Accept the next request, leaving it unanswered.
+    async fn accept(listener: &TcpListener) -> TcpStream {
+        let (mut connection, _) = listener.accept().await.unwrap();
+        let read = connection.read(&mut [0; 4096]).await.unwrap();
+        assert!(read > 0, "the client closed the connection");
+        connection
     }
 
-    /// An app whose active environment, `prod`, is the fake server.
-    fn app_for(server: &MockServer) -> Arc<Mutex<App>> {
+    /// Answer an accepted request with `TASKS`.
+    async fn answer(connection: &mut TcpStream) {
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{TASKS}",
+            TASKS.len()
+        );
+        connection.write_all(response.as_bytes()).await.unwrap();
+    }
+
+    /// An app whose active environment, `prod`, is the server at `endpoint`.
+    fn app_for(endpoint: &str) -> Arc<Mutex<App>> {
         let config = FlowrsConfig::parse_toml(&format!(
             r#"
             [[servers]]
             name = "prod"
-            endpoint = "{}"
+            endpoint = "{endpoint}"
             [servers.auth.Basic]
             username = "airflow"
             password = "airflow"
-            "#,
-            server.uri()
+            "#
         ))
         .unwrap();
         let prod = config.servers[0].clone();
@@ -524,31 +528,42 @@ mod tests {
 
     #[tokio::test]
     async fn closing_the_channel_waits_for_running_requests() {
-        let server = MockServer::start().await;
-        serve_tasks(&server, "slow", Duration::from_secs(1)).await;
-        serve_tasks(&server, "fast", Duration::ZERO).await;
-        let app = app_for(&server);
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let app = app_for(&format!("http://{}", server.local_addr().unwrap()));
         let (tx, rx) = channel(10);
-        let worker = tokio::spawn(Dispatcher::new(Arc::clone(&app)).run(rx));
+        let mut worker = tokio::spawn(Dispatcher::new(Arc::clone(&app)).run(rx));
 
-        tx.send(tasks_of("slow")).await.unwrap();
-        tx.send(tasks_of("fast")).await.unwrap();
-        while !has_tasks(&app, "fast") {
-            sleep(Duration::from_millis(5)).await;
-        }
-        assert!(!has_tasks(&app, "slow"));
+        let scenario = async {
+            tx.send(tasks_of("slow")).await.unwrap();
+            let mut slow = accept(&server).await;
+            tx.send(tasks_of("fast")).await.unwrap();
+            let mut fast = accept(&server).await;
+            answer(&mut fast).await;
+            while !has_tasks(&app, "fast") {
+                sleep(Duration::from_millis(5)).await;
+            }
 
-        drop(tx);
-        worker.await.unwrap().unwrap();
-        assert!(has_tasks(&app, "slow"));
+            drop(tx);
+            let stopped = timeout(Duration::from_millis(50), &mut worker).await;
+            assert!(stopped.is_err(), "stopped with a request still running");
+
+            answer(&mut slow).await;
+            worker.await.unwrap().unwrap();
+            assert!(has_tasks(&app, "slow"));
+        };
+        timeout(Duration::from_secs(10), scenario).await.unwrap();
     }
 
     #[tokio::test]
     async fn a_refresh_runs_again_once_the_last_one_finished() {
         let server = MockServer::start().await;
-        serve_tasks(&server, "etl", Duration::ZERO).await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/dags/etl/tasks"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(TASKS, "application/json"))
+            .mount(&server)
+            .await;
         let (tx, rx) = channel(10);
-        tokio::spawn(Dispatcher::new(app_for(&server)).run(rx));
+        tokio::spawn(Dispatcher::new(app_for(&server.uri())).run(rx));
 
         let sent_twice = async {
             while server.received_requests().await.unwrap().len() < 2 {
