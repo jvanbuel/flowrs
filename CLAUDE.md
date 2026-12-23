@@ -178,7 +178,7 @@ Feature-gated integrations in `crates/flowrs-airflow/src/managed_services/`:
 - **Astronomer** (`astronomer` feature): Astronomer API via `ASTRO_API_TOKEN`
 - **Cloud Composer** (`composer` feature): GCP Composer via google-cloud-auth
 
-All features are enabled by default. Each `get_*_environment_servers()` returns a `Discovery` with pre-configured auth, recording failures with `Discovery::fail()` rather than returning an error.
+All features are enabled by default. A discovered server whose name is taken is renamed by `FlowrsConfig::extend_servers()`, for example to `prod (MWAA)`, since clients are keyed by name. Each `get_*_environment_servers()` returns a `Discovery` with pre-configured auth, recording failures with `Discovery::fail()` rather than returning an error.
 
 ## Navigation
 
