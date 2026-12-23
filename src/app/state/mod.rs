@@ -83,7 +83,8 @@ impl App {
             logs: LogModel::default(),
             ticks: 0,
             poll_tick_multiplier,
-            ticks_since_poll: 0,
+            // Due at once, so the first tick loads the level flowrs opens on.
+            ticks_since_poll: poll_tick_multiplier,
             requests_in_flight: 0,
             throbber_state: ThrobberState::default(),
             warning_popup,
@@ -324,6 +325,7 @@ mod tests {
     use crate::app::model::Popup;
     use crate::app::navigation::Level;
     use crate::app::state::environment_state::{Fetched, Patch};
+    use crate::app::worker::WorkerMessage;
 
     const CONFIG: &str = r#"
         active_server = "prod"
@@ -475,6 +477,12 @@ mod tests {
     #[test]
     fn the_level_on_screen_is_polled_once_per_interval() {
         let mut app = app_on_dag_list();
+        let tick = crate::app::events::custom::FlowrsEvent::Tick;
+        let (_, at_startup) = app.update_active_panel(&tick);
+        assert!(
+            matches!(at_startup.as_slice(), [WorkerMessage::UpdateDagsAndStats]),
+            "the first tick does not wait for the interval: {at_startup:?}"
+        );
         assert_eq!(next_poll(&mut app), ["UpdateDagsAndStats"]);
 
         put_cursor_on(&mut app, 0);
