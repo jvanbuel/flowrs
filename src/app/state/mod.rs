@@ -3,6 +3,10 @@ mod outcome;
 mod sync;
 
 pub mod environment_state;
+#[cfg(test)]
+mod fixtures;
+pub mod pending;
+pub mod task_logs;
 
 pub use outcome::Outcome;
 
@@ -17,8 +21,9 @@ use crate::app::model::popup::warning::WarningPopup;
 use crate::app::model::Model;
 use crate::app::navigation::{Level, Move, Navigation, Selection};
 use crate::app::worker::{Refresh, WorkerMessage};
-use environment_state::{EnvironmentStateContainer, FetchTicket, Fetched, Patch, PatchId};
+use environment_state::{EnvironmentStateContainer, FetchTicket, Fetched};
 use flowrs_config::FlowrsConfig;
+use pending::{Patch, PatchId};
 use throbber_widgets_tui::ThrobberState;
 
 use super::model::{config::ConfigModel, logs::LogModel, taskinstances::TaskInstanceModel};
@@ -313,7 +318,8 @@ mod tests {
     use crate::airflow::model::common::{Dag, DagRun, DagRunKey, DagRunState};
     use crate::app::model::Popup;
     use crate::app::navigation::Level;
-    use crate::app::state::environment_state::{Fetched, Patch};
+    use crate::app::state::environment_state::Fetched;
+    use crate::app::state::pending::Patch;
     use crate::app::worker::{Refresh, WorkerMessage};
 
     const CONFIG: &str = r#"
@@ -907,7 +913,7 @@ mod tests {
         use crate::airflow::model::common::{
             Log, TaskInstance, TaskInstanceKey, TaskInstanceState,
         };
-        use crate::app::state::environment_state::LogTry;
+        use crate::app::state::task_logs::LogTry;
 
         let mut app = app_on_dag_list();
         let extract = TaskInstanceKey::new(DagRunKey::new("a", "run_a"), "extract", -1);

@@ -2,7 +2,8 @@ use log::warn;
 
 use super::Context;
 use crate::airflow::model::common::{Dag, DagId, DagStatsResponse};
-use crate::app::state::environment_state::{Fetched, PatchId};
+use crate::app::state::environment_state::Fetched;
+use crate::app::state::pending::PatchId;
 use crate::app::state::Outcome;
 
 /// Handle updating DAGs and their statistics from the Airflow server.

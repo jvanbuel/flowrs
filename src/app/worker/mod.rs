@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::state::environment_state::{FetchTicket, Patch, PatchId};
+use super::state::environment_state::FetchTicket;
+use super::state::pending::{Patch, PatchId};
 use super::state::{App, Outcome};
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::model::common::{DagRunState, TaskInstanceState};
