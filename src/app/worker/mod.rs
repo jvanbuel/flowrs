@@ -85,6 +85,7 @@ pub enum WorkerMessage {
     OpenItem(OpenItem),
     /// Open the web UI of the environment at `endpoint`, active or not.
     OpenEnvironment {
+        name: String,
         endpoint: String,
     },
 }
@@ -220,8 +221,8 @@ async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
         environment,
         message,
     } = request;
-    if let WorkerMessage::OpenEnvironment { endpoint } = &message {
-        browser::handle_open_environment(&app, endpoint);
+    if let WorkerMessage::OpenEnvironment { name, endpoint } = &message {
+        browser::handle_open_environment(&app, name, endpoint);
         return Ok(());
     }
     let _in_flight = InFlight::start(&app);
