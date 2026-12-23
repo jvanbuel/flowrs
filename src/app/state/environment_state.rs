@@ -721,6 +721,20 @@ impl EnvironmentStateContainer {
             .collect()
     }
 
+    /// The ids of the DAGs cached for `environment`.
+    pub fn dag_ids(&self, environment: &str) -> Vec<DagId> {
+        self.environments
+            .get(environment)
+            .map(|env| env.dags.iter().map(|dag| dag.dag_id.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The DAG `dag_id` as cached for `environment`.
+    pub fn dag(&self, environment: &str, dag_id: &DagId) -> Option<Dag> {
+        let env = self.environments.get(environment)?;
+        env.dags.iter().find(|dag| dag.dag_id == *dag_id).cloned()
+    }
+
     pub fn get_active_environment(&self) -> Option<&EnvironmentData> {
         self.active_environment
             .as_ref()

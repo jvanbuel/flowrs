@@ -8,7 +8,6 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph, Widget};
 use ratatui::Frame;
-use std::sync::{Arc, Mutex};
 use throbber_widgets_tui::Throbber;
 
 pub mod common;
@@ -20,8 +19,7 @@ pub mod theme;
 
 pub const TIME_FORMAT: &str = "[year]-[month]-[day] [hour]:[minute]:[second]";
 
-pub fn draw_ui(f: &mut Frame, app: &Arc<Mutex<App>>) {
-    let mut app = app.lock().unwrap();
+pub fn draw_ui(f: &mut Frame, app: &mut App, is_loading: bool) {
     if app.ticks <= 10 {
         render_init_screen(f, app.ticks);
         return;
@@ -76,7 +74,7 @@ pub fn draw_ui(f: &mut Frame, app: &Arc<Mutex<App>>) {
     );
 
     // Render throbber only when loading
-    if app.is_loading() {
+    if is_loading {
         let throbber = Throbber::default()
             .label("Fetching data...")
             .style(Style::default().fg(t.header_fg).bg(t.header_bg))

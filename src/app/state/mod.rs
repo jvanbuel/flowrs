@@ -38,8 +38,6 @@ pub struct App {
     poll_tick_multiplier: u32,
     /// Ticks since the level on screen was last polled.
     ticks_since_poll: u32,
-    /// Worker requests that have not finished yet.
-    pub requests_in_flight: usize,
     pub throbber_state: ThrobberState,
     /// Global warning popup shown on startup (e.g., legacy config conflict)
     pub warning_popup: Option<WarningPopup>,
@@ -85,7 +83,6 @@ impl App {
             poll_tick_multiplier,
             // Due at once, so the first tick loads the level flowrs opens on.
             ticks_since_poll: poll_tick_multiplier,
-            requests_in_flight: 0,
             throbber_state: ThrobberState::default(),
             warning_popup,
             focused: true,
@@ -96,11 +93,6 @@ impl App {
             app.show_error(errors);
         }
         app
-    }
-
-    /// Whether any worker request is still running.
-    pub const fn is_loading(&self) -> bool {
-        self.requests_in_flight > 0
     }
 
     /// Route an event to the currently active panel's `update`. Every
@@ -887,7 +879,10 @@ mod tests {
         app.go_forward();
         app.go_forward();
         assert_eq!(app.navigation.level(), Level::TaskInstances);
-        let gantt_for = |dag_run_id: &str| Outcome::Gantt {
+        let ticket = app.environment_state.begin_fetch("prod");
+        let gantt_for = |dag_run_id: &str| Outcome::TaskInstances {
+            ticket: ticket.clone(),
+            task_instances: vec![],
             dag_id: "a".into(),
             dag_run_id: dag_run_id.into(),
             gantt: crate::airflow::model::common::GanttData::from_task_instances(&[

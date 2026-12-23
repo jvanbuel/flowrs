@@ -1,12 +1,13 @@
 //! What a worker request produced, and the one place it reaches the screen.
 
-use crate::airflow::model::common::{DagId, DagRunId, GanttData};
+use crate::airflow::model::common::{DagId, DagRunId, GanttData, TaskInstance};
 use crate::app::model::dagruns::popup::trigger::TriggerDagRunPopUp;
 use crate::app::model::dagruns::popup::DagRunPopUp;
 use crate::app::model::dagruns::DagCodeView;
 use crate::app::model::dags::popup::DagPopUp;
 use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
 use crate::app::navigation::{Level, Selection};
+use crate::app::worker::WorkerMessage;
 
 use super::environment_state::{FetchTicket, Fetched, PatchId};
 use super::App;
@@ -17,14 +18,19 @@ use super::App;
 pub enum Outcome {
     /// Rows for the environment cache.
     Fetched(FetchTicket, Fetched),
-    /// The Gantt chart of a DAG run's task instances.
-    Gantt {
+    /// The task instances of a DAG run and their Gantt chart: one result, so
+    /// both change in the same frame.
+    TaskInstances {
+        ticket: FetchTicket,
         dag_id: DagId,
         dag_run_id: DagRunId,
+        task_instances: Vec<TaskInstance>,
         gantt: GanttData,
     },
     /// The server's answer to a patched change.
     Settled { patch: PatchId, accepted: bool },
+    /// The server accepted a new run of a DAG.
+    Triggered { dag_id: DagId },
     /// A DAG's source code, to show on the panel that asked for it.
     DagCode { dag_id: DagId, code: String },
     /// A DAG's param schema; `None` when the DAG has no params.
@@ -51,10 +57,35 @@ impl App {
     /// Apply what a worker request for `environment` produced. Cached data is
     /// stored whatever the user is looking at; everything else is shown only
     /// while `environment` is on screen, on the panel the user is on. A failure
-    /// to open an environment belongs to the environments panel instead.
-    pub fn receive(&mut self, environment: &str, outcome: Outcome) {
+    /// to open an environment belongs to the environments panel instead. Returns
+    /// the refresh the result calls for, if any.
+    pub fn receive(&mut self, environment: &str, outcome: Outcome) -> Option<WorkerMessage> {
         match outcome {
             Outcome::Fetched(ticket, fetched) => self.apply_fetched(&ticket, fetched),
+            Outcome::TaskInstances {
+                ticket,
+                dag_id,
+                dag_run_id,
+                task_instances,
+                gantt,
+            } => {
+                let path = self.navigation.path();
+                if self.is_showing(environment)
+                    && path.dag_id() == Some(&dag_id)
+                    && path.dag_run_id() == Some(&dag_run_id)
+                {
+                    self.task_instances.gantt_data = gantt;
+                }
+                let fetched = Fetched::TaskInstances {
+                    dag_id,
+                    dag_run_id,
+                    task_instances,
+                };
+                self.apply_fetched(&ticket, fetched);
+            }
+            // The run was triggered whatever is on screen, so its list is
+            // refreshed for the environment it was triggered in.
+            Outcome::Triggered { dag_id } => return Some(WorkerMessage::UpdateDagRuns { dag_id }),
             Outcome::Settled { patch, accepted } => self.settle(environment, patch, accepted),
             Outcome::DagParams { dag_id, params } => {
                 if let Some(env) = self.environment_state.environments.get_mut(environment) {
@@ -79,19 +110,9 @@ impl App {
                     "Not showing a result for {environment}, which is not on screen: {outcome:?}"
                 );
             }
-            Outcome::Gantt {
-                dag_id,
-                dag_run_id,
-                gantt,
-            } => {
-                let path = self.navigation.path();
-                if path.dag_id() == Some(&dag_id) && path.dag_run_id() == Some(&dag_run_id) {
-                    self.task_instances.gantt_data = gantt;
-                }
-            }
             Outcome::DagCode { dag_id, code } => {
                 if !self.is_for_dag_on_screen(&dag_id) {
-                    return;
+                    return None;
                 }
                 let view = Some(DagCodeView::new(&code));
                 match self.navigation.level() {
@@ -102,7 +123,7 @@ impl App {
             }
             Outcome::TriggerForm { dag_id } => {
                 if !self.is_for_dag_on_screen(&dag_id) {
-                    return;
+                    return None;
                 }
                 let params = self
                     .environment_state
@@ -142,6 +163,7 @@ impl App {
             }
             Outcome::Failed(errors) => self.show_error(errors),
         }
+        None
     }
 
     /// Whether a result requested for `dag_id` belongs on the panel on

@@ -69,7 +69,7 @@ The TUI binary. Depends on both `flowrs-airflow` and `flowrs-config`.
   - `model/`: Domain/view model types (`Dag`, `DagRun`, `TaskInstance`, `Log`, `Task`, `DagStatistic`, `GanttData`, `OpenItem`, newtype IDs, duration utils)
   - `graph.rs`: `TaskGraph` for topological sorting of task instances
 - `src/app.rs`: Main event loop
-- `src/app/worker/`: Async worker processing `WorkerMessage`s via mpsc channel
+- `src/app/worker/`: Runs each `WorkerMessage` as a request in its own task and sends the results back over a channel
 - `src/app/model/`: Panel models implementing the `Model` trait
 - `src/app/model/popup/`: Modal popup interactions
 - `src/ui/`: UI rendering (ratatui widgets, gantt charts, theming)
@@ -94,17 +94,21 @@ Configuration structure:
 ## Architecture
 
 ### Event Loop (src/app.rs)
+`run_app()` owns `App` and the `Dispatcher`; nothing else changes `App`, so there is no lock. Each iteration:
 1. Draw UI via `draw_ui()`
-2. Wait for events (keyboard input or tick)
-3. Route events to active panel's `update()` method; every `poll_tick_multiplier`th tick, `App::update_active_panel()` also polls the level on screen with `Navigation::poll_messages()` (panels never poll)
-4. Process returned `WorkerMessage`s by sending to worker channel
-5. Handle global events (quit, panel navigation)
+2. Wait for a terminal event (keyboard input or tick) or a request result, whichever comes first
+3. A result goes to `App::receive()`, together with every other result that has arrived, and the loop draws again. This also happens while the terminal is unfocused, when ticks are skipped
+4. Route events to active panel's `update()` method; every `poll_tick_multiplier`th tick, `App::update_active_panel()` also polls the level on screen with `Navigation::poll_messages()` (panels never poll)
+5. Hand the returned `WorkerMessage`s to `Dispatcher::send()`
+6. Handle global events (quit, panel navigation)
 
 ### Worker System (src/app/worker/)
-Async worker runs in a separate tokio task, processes messages from the event loop via mpsc channel:
-- Handles all API calls to Airflow via `FlowrsClient`
-- Updates shared app state via `Arc<Mutex<App>>`: each fetch takes a `FetchTicket` (naming the environment it was started for) before the request
-- Handlers report every result as an `Outcome` (`src/app/state/outcome.rs`) to `App::receive()`, and never touch panels or popups. `receive` stores cached data whatever is on screen; anything else (errors, DAG code, the trigger form, the graph, the Gantt chart) shows only while the request's environment is on screen, on the panel the user is on. A browser that fails to open an environment is the exception: it shows only on the environments panel
+`Dispatcher` (`mod.rs`) runs each request in a tokio task of its own:
+- `send()` drops a refresh that is already running for the same environment (`WorkerMessage::dedup_key()`), then `start()` reads from `App` all the handler needs: a `Context` (client, `FetchTicket` naming the environment, results channel) plus inputs such as the cached DAG ids or the log tries to fetch. Optimistic changes are applied here, so they show at once. A request with nothing to do is not started
+- Handlers never see `App`. They report every result as an `Outcome` (`src/app/state/outcome.rs`) with `Context::report()`, over an unbounded channel so they never wait for the event loop. Results that must appear in the same frame go in one `Outcome`
+- `App::receive` stores cached data whatever is on screen; anything else (errors, DAG code, the trigger form, the graph, the Gantt chart) shows only while the request's environment is on screen, on the panel the user is on. A browser that fails to open an environment is the exception: it shows only on the environments panel. `receive` may return a refresh the result calls for (after triggering a run), which `Dispatcher::deliver()` starts with a new ticket, without deduplication
+- The loading indicator shows while any task runs, so there is no count to keep
+- Opening a browser may block, so it runs with `spawn_blocking`
 - Messages defined in `WorkerMessage` enum
 
 ### Panel Architecture
@@ -142,17 +146,18 @@ Each panel has:
 1. User presses key → `EventGenerator` produces `FlowrsEvent`
 2. Event routed to active panel's `update()` method
 3. Panel returns optional fall-through event + `WorkerMessage` vector; a fall-through navigation key moves via `Navigation`
-4. Worker receives messages, calls methods on `FlowrsClient`, and reports results as `Outcome`s to `App::receive()`, which stores fetched rows in the environment cache and refreshes the visible panel
-5. UI re-renders with updated state
+4. `Dispatcher` starts a task per message, which calls methods on `FlowrsClient` and sends `Outcome`s back to the event loop
+5. The event loop passes them to `App::receive()`, which stores fetched rows in the environment cache and refreshes the visible panel
+6. UI re-renders with updated state
 
 ### State Management
-Shared state via `Arc<Mutex<App>>`:
+`App` holds all state and is owned by the event loop:
 - UI reads state during `draw_ui()`
 - The environment cache (`src/app/state/environment_state.rs`) holds every fetched list per environment as shared `Arc<[T]>` rows, sorted on write (DAGs by id, runs newest first, task instances in task graph order). Panels share those rows; `sync_panel` never copies them
 - Task logs are cached per try: a try's log is fetched until it is complete (a later try exists, or the task instance had finished when the fetch started), then not again while the user stays on its logs; opening a task instance's logs fetches every try once more (`open_logs`), since Airflow can return a diagnostic such as "Could not read served logs" as a log
 - A fetch result older than the one already stored for the same request is dropped (`FetchTicket` order), so a slow refresh cannot bring back stale rows
 - `FilterableTable` keeps the cursor, and both ends of a visual selection, on the same rows across refreshes, using `Filterable::row_key()`; a visual selection whose end row is gone is ended
-- Optimistic updates (mark run, mark task instance, pause DAG) go through `App::patch()` before the request and `App::settle()` after it: the change stays on top of fetched data until a fetch started after the server confirmed it, and is undone if the server rejects it; once it gives way, an older change to the same row that is still in flight stops showing, and shows again if the server confirms it later
+- Optimistic updates (mark run, mark task instance, pause DAG) go through `App::patch()` when the request is sent and `App::settle()` when its answer arrives: the change stays on top of fetched data until a fetch started after the server confirmed it, and is undone if the server rejects it; once it gives way, an older change to the same row that is still in flight stops showing, and shows again if the server confirms it later
 
 ## Key Patterns
 
@@ -162,7 +167,7 @@ Shared state via `Arc<Mutex<App>>`:
 3. Add the method to `FlowrsClient` in `src/airflow/client/mod.rs`, with a From conversion in `convert.rs`
 4. Add a fake-server test for each API version in `src/airflow/client/tests/v{1,2}.rs`, stating the request sent and the view model returned
 5. Add variant to `WorkerMessage` enum in `src/app/worker/`
-6. Implement handler in worker
+6. Implement a handler in the worker that takes a `Context` and reports an `Outcome`, and start it in `Dispatcher::start()`, reading there what it needs from `App`. Add a refresh to `WorkerMessage::dedup_key()`
 7. Emit message from panel's `update()` method
 
 ### Adding a New Panel

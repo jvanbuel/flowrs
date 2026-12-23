@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use clap::Parser;
 use crossterm::event::{DisableFocusChange, EnableFocusChange};
@@ -102,7 +102,7 @@ impl RunCommand {
         std::io::stdout().execute(EnableFocusChange)?;
 
         let app = App::new_with_errors_and_warnings(config, errors, warnings);
-        let result = run_app(&mut terminal, Arc::new(Mutex::new(app))).await;
+        let result = run_app(&mut terminal, app).await;
 
         info!("Shutting down the terminal...");
         std::io::stdout().execute(DisableFocusChange)?;

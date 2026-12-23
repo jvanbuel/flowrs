@@ -1,12 +1,15 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::model::dagruns::popup::mark::MarkState;
 use super::model::taskinstances::popup::mark::MarkState as TaskMarkState;
+use super::state::environment_state::{FetchTicket, Patch};
 use super::state::{App, Outcome};
-use crate::airflow::model::common::{DagId, DagRunId, OpenItem, TaskId};
-use anyhow::Result;
-use tokio::sync::mpsc::Receiver;
+use crate::airflow::client::FlowrsClient;
+use crate::airflow::model::common::{
+    DagId, DagRunId, DagRunState, OpenItem, TaskId, TaskInstanceState,
+};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::task::{Id, JoinSet};
 
 mod browser;
@@ -15,11 +18,6 @@ mod dags;
 mod logs;
 mod taskinstances;
 mod tasks;
-
-#[derive(Debug)]
-pub struct Dispatcher {
-    app: Arc<Mutex<App>>,
-}
 
 #[derive(Debug)]
 pub enum WorkerMessage {
@@ -83,31 +81,11 @@ pub enum WorkerMessage {
         dag_run_id: DagRunId,
     },
     OpenItem(OpenItem),
-    /// Open the web UI of the environment at `endpoint`, active or not.
+    /// Open the web UI of the environment `name`, active or not.
     OpenEnvironment {
         name: String,
         endpoint: String,
     },
-}
-
-/// A message bound to the environment that was active when it was sent, so a
-/// later environment switch cannot redirect it.
-#[derive(Debug)]
-pub struct Request {
-    pub environment: Option<String>,
-    pub message: WorkerMessage,
-}
-
-impl Request {
-    /// Refreshes for the same data in the same environment are duplicates;
-    /// the same refresh for another environment is not.
-    ///
-    /// The environment and the message's key stay separate fields, so no
-    /// environment name can make one request look like another.
-    fn dedup_key(&self) -> Option<(String, String)> {
-        let key = self.message.dedup_key()?;
-        Some((self.environment.clone().unwrap_or_default(), key))
-    }
 }
 
 impl WorkerMessage {
@@ -141,244 +119,271 @@ impl WorkerMessage {
     }
 }
 
+/// Refreshes for the same data in the same environment are duplicates; the
+/// same refresh for another environment is not.
+///
+/// The environment and the message's key stay separate fields, so no
+/// environment name can make one request look like another.
+fn dedup_key(environment: &str, message: &WorkerMessage) -> Option<(String, String)> {
+    Some((environment.to_string(), message.dedup_key()?))
+}
+
+/// What a request produced, and the environment it was sent for.
+pub type RequestResult = (String, Outcome);
+
+/// What every handler needs, read from the app when the request is sent: a
+/// handler runs in a task of its own and never sees the app.
+#[derive(Debug)]
+pub struct Context {
+    client: Arc<FlowrsClient>,
+    /// Orders the result against later fetches and the user's pending changes.
+    ticket: FetchTicket,
+    results: UnboundedSender<RequestResult>,
+}
+
+impl Context {
+    /// Send a result to the event loop, which hands it to [`App::receive`].
+    fn report(&self, outcome: Outcome) {
+        // The receiver is gone only while flowrs quits.
+        let _ = self
+            .results
+            .send((self.ticket.environment().to_string(), outcome));
+    }
+}
+
+/// Runs every request in a task of its own, and collects the results for the
+/// event loop, which owns it together with the app.
+#[derive(Debug)]
+pub struct Dispatcher {
+    tasks: JoinSet<()>,
+    /// The environment and dedup key of the running requests that have one.
+    in_flight: HashMap<Id, (String, String)>,
+    /// Unbounded, so a handler never waits for the event loop.
+    results_tx: UnboundedSender<RequestResult>,
+    results_rx: UnboundedReceiver<RequestResult>,
+}
+
+impl Default for Dispatcher {
+    fn default() -> Self {
+        let (results_tx, results_rx) = unbounded_channel();
+        Self {
+            tasks: JoinSet::new(),
+            in_flight: HashMap::new(),
+            results_tx,
+            results_rx,
+        }
+    }
+}
+
 impl Dispatcher {
-    pub const fn new(app: Arc<Mutex<App>>) -> Self {
-        Self { app }
-    }
-
-    pub async fn run(self, mut rx: Receiver<Request>) -> Result<()> {
-        let mut tasks = JoinSet::new();
-        // The dedup keys of the running tasks that have one
-        let mut in_flight: HashMap<Id, (String, String)> = HashMap::new();
-
-        // Process messages until the channel is closed (recv returns None)
-        loop {
-            let request = tokio::select! {
-                // Finished tasks go first, so their keys never block a new request
-                biased;
-                // With no tasks this is `None`, and only the channel is awaited
-                Some(result) = tasks.join_next_with_id() => {
-                    let id = match result {
-                        Ok((id, ())) => id,
-                        Err(e) => {
-                            log::error!("Task panicked: {e}");
-                            e.id()
-                        }
-                    };
-                    in_flight.remove(&id);
-                    continue;
-                }
-                request = rx.recv() => request,
-            };
-            let Some(request) = request else { break };
-            let dedup_key = request.dedup_key();
-
-            // Skip if an identical periodic request is already in flight
-            if let Some(ref key) = dedup_key {
-                if in_flight.values().any(|running| running == key) {
-                    log::debug!("Skipping duplicate in-flight message: {key:?}");
-                    continue;
-                }
-            }
-
-            // Spawn each message processing as a concurrent task
-            let app = Arc::clone(&self.app);
-            let task = tasks.spawn(async move {
-                if let Err(e) = process_message(app, request).await {
-                    log::error!("Error processing message: {e}");
-                }
+    /// Start a request for the active environment, unless the same refresh is
+    /// still running.
+    pub fn send(&mut self, app: &mut App, message: WorkerMessage) {
+        // This needs no client, so it also works for an environment that is
+        // not the active one, or whose client was not built.
+        if let WorkerMessage::OpenEnvironment { name, endpoint } = message {
+            let results = self.results_tx.clone();
+            self.tasks.spawn_blocking(move || {
+                browser::handle_open_environment(&results, name, &endpoint);
             });
-            if let Some(key) = dedup_key {
-                in_flight.insert(task.id(), key);
+            return;
+        }
+        let Some(environment) = app.environment_state.active_environment.clone() else {
+            app.show_error(vec!["No active environment selected".into()]);
+            return;
+        };
+        self.remove_finished();
+        if let Some(key) = dedup_key(&environment, &message) {
+            if self.in_flight.values().any(|running| *running == key) {
+                log::debug!("Skipping duplicate in-flight message: {key:?}");
+                return;
             }
         }
+        self.start(app, &environment, message);
+    }
 
-        // Channel closed, await all spawned tasks to finish for graceful shutdown
-        while let Some(result) = tasks.join_next().await {
-            if let Err(e) = result {
-                log::error!("Task panicked during shutdown: {e}");
+    /// Whether any request is still running.
+    pub fn is_loading(&mut self) -> bool {
+        self.remove_finished();
+        !self.tasks.is_empty()
+    }
+
+    /// Wait for the next result. Cancelling this loses none.
+    pub async fn next_result(&mut self) -> Option<RequestResult> {
+        self.results_rx.recv().await
+    }
+
+    /// Hand a result to the app, and every other one that has arrived, so a
+    /// burst of results is drawn once.
+    pub fn deliver(&mut self, app: &mut App, result: RequestResult) {
+        let mut next = Some(result);
+        while let Some((environment, outcome)) = next {
+            if let Some(refresh) = app.receive(&environment, outcome) {
+                // Not deduplicated: a refresh that is already running may
+                // have started before the change this one is to show.
+                self.start(app, &environment, refresh);
             }
-        }
-
-        Ok(())
-    }
-}
-
-/// Hand a result to the app, which decides what reaches the screen; see
-/// [`App::receive`]. Handlers report through this and never touch panels.
-fn report(app: &Arc<Mutex<App>>, environment: &str, outcome: Outcome) {
-    app.lock().unwrap().receive(environment, outcome);
-}
-
-/// Counts a request as in flight, so the UI shows it is loading, until dropped.
-struct InFlight(Arc<Mutex<App>>);
-
-impl InFlight {
-    fn start(app: &Arc<Mutex<App>>) -> Self {
-        app.lock().unwrap().requests_in_flight += 1;
-        Self(Arc::clone(app))
-    }
-}
-
-impl Drop for InFlight {
-    fn drop(&mut self) {
-        // A poisoned lock means the app is going down; do not panic in a drop.
-        if let Ok(mut app) = self.0.lock() {
-            app.requests_in_flight -= 1;
+            next = self.results_rx.try_recv().ok();
         }
     }
-}
 
-/// Processes a single worker message. This function is spawned as an ephemeral task
-/// by the Dispatcher, allowing multiple API requests to run in parallel.
-async fn process_message(app: Arc<Mutex<App>>, request: Request) -> Result<()> {
-    let Request {
-        environment,
-        message,
-    } = request;
-    if let WorkerMessage::OpenEnvironment { name, endpoint } = &message {
-        browser::handle_open_environment(&app, name, endpoint);
-        return Ok(());
+    fn remove_finished(&mut self) {
+        while let Some(result) = self.tasks.try_join_next_with_id() {
+            let id = match result {
+                Ok((id, ())) => id,
+                Err(e) => {
+                    log::error!("Task panicked: {e}");
+                    e.id()
+                }
+            };
+            self.in_flight.remove(&id);
+        }
     }
-    let _in_flight = InFlight::start(&app);
 
-    // Use the client of the environment the message was sent from, so results
-    // and actions go there even if the user has switched environments since.
-    let client = {
-        let app = app.lock().unwrap();
-        environment
-            .as_deref()
-            .and_then(|env| app.environment_state.environments.get(env))
-            .map(|env| Arc::clone(&env.client))
-    };
+    /// Start a request for `environment`. What the handler needs from the app
+    /// is read here, and a change the user made shows at once.
+    fn start(&mut self, app: &mut App, environment: &str, message: WorkerMessage) {
+        let Some(env) = app.environment_state.environments.get(environment) else {
+            log::error!("No client for {environment}, not sending {message:?}");
+            return;
+        };
+        let context = Context {
+            client: Arc::clone(&env.client),
+            ticket: app.environment_state.begin_fetch(environment),
+            results: self.results_tx.clone(),
+        };
+        let dedup_key = dedup_key(environment, &message);
+        let tasks = &mut self.tasks;
 
-    let (Some(client), Some(env_name)) = (client, environment) else {
-        app.lock()
-            .unwrap()
-            .show_error(vec!["No active environment selected".into()]);
-        return Ok(());
-    };
-
-    // The ticket orders this request's result against the user's pending
-    // changes, so it is taken before the request starts.
-    let ticket = app.lock().unwrap().environment_state.begin_fetch(&env_name);
-
-    match message {
-        // DAG operations
-        WorkerMessage::UpdateDagsAndStats => {
-            dags::handle_update_dags_and_stats(&app, &client, &ticket).await;
-        }
-        WorkerMessage::ToggleDag { dag_id, is_paused } => {
-            dags::handle_toggle_dag(&app, &client, &dag_id, is_paused, &env_name).await;
-        }
-        WorkerMessage::GetDagCode { dag_id } => {
-            dags::handle_get_dag_code(&app, &client, &dag_id, &env_name).await;
-        }
-        WorkerMessage::GetDagParams { dag_id } => {
-            dags::handle_get_dag_params(&app, &client, &dag_id, &env_name).await;
-        }
-        // DAG run operations
-        WorkerMessage::UpdateDagRuns { dag_id, .. } => {
-            dagruns::handle_update_dag_runs(&app, &client, &dag_id, &ticket).await;
-        }
-        WorkerMessage::ClearDagRun { dag_run_id, dag_id } => {
-            dagruns::handle_clear_dag_run(&app, &client, &dag_id, &dag_run_id, &env_name).await;
-        }
-        WorkerMessage::MarkDagRun {
-            dag_run_id,
-            dag_id,
-            status,
-        } => {
-            dagruns::handle_mark_dag_run(&app, &client, &dag_id, &dag_run_id, status, &env_name)
-                .await;
-        }
-        WorkerMessage::TriggerDagRun { dag_id, conf } => {
-            dagruns::handle_trigger_dag_run(&app, &client, &dag_id, &env_name, conf).await;
-        }
-        // Task instance operations
-        WorkerMessage::UpdateTaskInstances {
-            dag_id, dag_run_id, ..
-        } => {
-            taskinstances::handle_update_task_instances(
-                &app,
-                &client,
-                &dag_id,
-                &dag_run_id,
-                &ticket,
-            )
-            .await;
-        }
-        WorkerMessage::ClearTaskInstance {
-            task_id,
-            map_index,
-            dag_id,
-            dag_run_id,
-        } => {
-            taskinstances::handle_clear_task_instance(
-                &app,
-                &client,
-                &dag_id,
-                &dag_run_id,
-                &task_id,
-                map_index,
-                &env_name,
-            )
-            .await;
-        }
-        WorkerMessage::MarkTaskInstance {
-            task_id,
-            map_index,
-            dag_id,
-            dag_run_id,
-            status,
-        } => {
-            taskinstances::handle_mark_task_instance(
-                &app,
-                &client,
-                &dag_id,
-                &dag_run_id,
-                &task_id,
-                map_index,
+        let task = match message {
+            // DAG operations
+            WorkerMessage::UpdateDagsAndStats => {
+                let dag_ids = app.environment_state.dag_ids(environment);
+                tasks.spawn(dags::handle_update_dags_and_stats(context, dag_ids))
+            }
+            WorkerMessage::ToggleDag { dag_id, is_paused } => {
+                let patch = app.patch(
+                    environment,
+                    Patch::DagPaused {
+                        dag_id: dag_id.clone(),
+                        is_paused: !is_paused,
+                    },
+                );
+                tasks.spawn(dags::handle_toggle_dag(context, dag_id, is_paused, patch))
+            }
+            WorkerMessage::GetDagCode { dag_id } => {
+                let Some(dag) = app.environment_state.dag(environment, &dag_id) else {
+                    app.show_error(vec!["DAG not found".to_string()]);
+                    return;
+                };
+                tasks.spawn(dags::handle_get_dag_code(context, dag))
+            }
+            WorkerMessage::GetDagParams { dag_id } => {
+                tasks.spawn(dags::handle_get_dag_params(context, dag_id))
+            }
+            // DAG run operations
+            WorkerMessage::UpdateDagRuns { dag_id } => {
+                tasks.spawn(dagruns::handle_update_dag_runs(context, dag_id))
+            }
+            WorkerMessage::ClearDagRun { dag_run_id, dag_id } => {
+                tasks.spawn(dagruns::handle_clear_dag_run(context, dag_id, dag_run_id))
+            }
+            WorkerMessage::MarkDagRun {
+                dag_run_id,
+                dag_id,
                 status,
-                &env_name,
-            )
-            .await;
-        }
-        // Log operations
-        WorkerMessage::UpdateTaskLogs {
-            dag_id,
-            dag_run_id,
-            task_id,
-            map_index,
-            task_try,
-        } => {
-            logs::handle_update_task_logs(
-                &app,
-                &client,
-                &dag_id,
-                &dag_run_id,
-                &task_id,
+            } => {
+                let patch = app.patch(
+                    environment,
+                    Patch::DagRunState {
+                        dag_id: dag_id.clone(),
+                        dag_run_id: dag_run_id.clone(),
+                        state: DagRunState::from(&status),
+                    },
+                );
+                tasks.spawn(dagruns::handle_mark_dag_run(
+                    context, dag_id, dag_run_id, status, patch,
+                ))
+            }
+            WorkerMessage::TriggerDagRun { dag_id, conf } => {
+                tasks.spawn(dagruns::handle_trigger_dag_run(context, dag_id, conf))
+            }
+            // Task instance operations
+            WorkerMessage::UpdateTaskInstances { dag_id, dag_run_id } => tasks.spawn(
+                taskinstances::handle_update_task_instances(context, dag_id, dag_run_id),
+            ),
+            WorkerMessage::ClearTaskInstance {
+                task_id,
+                map_index,
+                dag_id,
+                dag_run_id,
+            } => tasks.spawn(taskinstances::handle_clear_task_instance(
+                context, dag_id, dag_run_id, task_id, map_index,
+            )),
+            WorkerMessage::MarkTaskInstance {
+                task_id,
+                map_index,
+                dag_id,
+                dag_run_id,
+                status,
+            } => {
+                let patch = app.patch(
+                    environment,
+                    Patch::TaskInstanceState {
+                        dag_id: dag_id.clone(),
+                        dag_run_id: dag_run_id.clone(),
+                        task_id: task_id.clone(),
+                        map_index,
+                        state: TaskInstanceState::from(&status),
+                    },
+                );
+                tasks.spawn(taskinstances::handle_mark_task_instance(
+                    context, dag_id, dag_run_id, task_id, map_index, status, patch,
+                ))
+            }
+            // Log operations
+            WorkerMessage::UpdateTaskLogs {
+                dag_id,
+                dag_run_id,
+                task_id,
                 map_index,
                 task_try,
-                &ticket,
-            )
-            .await;
+            } => {
+                let tries = app.environment_state.log_tries_to_fetch(
+                    environment,
+                    &dag_id,
+                    &dag_run_id,
+                    &task_id,
+                    map_index,
+                    task_try,
+                );
+                if tries.is_empty() {
+                    log::debug!("Logs of {task_id}[{map_index}] are complete up to try {task_try}");
+                    return;
+                }
+                tasks.spawn(logs::handle_update_task_logs(
+                    context, dag_id, dag_run_id, task_id, map_index, tries,
+                ))
+            }
+            // Task operations
+            WorkerMessage::UpdateTasks { dag_id } => {
+                tasks.spawn(tasks::handle_update_tasks(context, dag_id))
+            }
+            WorkerMessage::ShowDagGraph { dag_id, dag_run_id } => {
+                tasks.spawn(tasks::handle_show_dag_graph(context, dag_id, dag_run_id))
+            }
+            // Browser operations
+            WorkerMessage::OpenItem(item) => {
+                tasks.spawn_blocking(move || browser::handle_open_item(&context, &item))
+            }
+            WorkerMessage::OpenEnvironment { .. } => {
+                unreachable!("needs no client, so `send` starts it")
+            }
+        };
+        if let Some(key) = dedup_key {
+            self.in_flight.insert(task.id(), key);
         }
-        // Task operations
-        WorkerMessage::UpdateTasks { dag_id } => {
-            tasks::handle_update_tasks(&app, &client, &dag_id, &ticket).await;
-        }
-        WorkerMessage::ShowDagGraph { dag_id, dag_run_id } => {
-            tasks::handle_show_dag_graph(&app, &client, &dag_id, &dag_run_id, &env_name).await;
-        }
-        // Browser operations
-        WorkerMessage::OpenItem(item) => {
-            browser::handle_open_item(&app, &client, &item, &env_name);
-        }
-        WorkerMessage::OpenEnvironment { .. } => unreachable!("handled before the client lookup"),
     }
-
-    Ok(())
 }
 
 #[cfg(test)]
@@ -386,191 +391,351 @@ mod tests {
     use std::time::Duration;
 
     use flowrs_config::FlowrsConfig;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::{TcpListener, TcpStream};
-    use tokio::sync::mpsc::channel;
-    use tokio::time::{sleep, timeout};
+    use serde_json::{json, Value};
+    use tokio::time::sleep;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-
-    #[test]
-    fn the_app_is_loading_until_the_last_request_finishes() {
-        let app = App::new(FlowrsConfig::parse_toml("").unwrap());
-        let app = Arc::new(Mutex::new(app));
-        let is_loading = || app.lock().unwrap().is_loading();
-        assert!(!is_loading(), "nothing requested yet");
-
-        let slow = InFlight::start(&app);
-        let quick = InFlight::start(&app);
-        drop(quick);
-        assert!(is_loading(), "a request is still running");
-
-        drop(slow);
-        assert!(!is_loading());
-    }
-
-    fn refresh_for(environment: &str) -> Request {
-        Request {
-            environment: Some(environment.to_string()),
-            message: WorkerMessage::UpdateDagsAndStats,
-        }
-    }
+    use crate::airflow::model::common::{Dag, TaskInstance};
+    use crate::app::model::Popup;
+    use crate::app::navigation::Level;
+    use crate::app::state::environment_state::Fetched;
 
     #[test]
     fn refreshes_for_different_environments_are_not_duplicates() {
-        assert_ne!(
-            refresh_for("prod").dedup_key(),
-            refresh_for("dev").dedup_key()
-        );
-        assert_eq!(
-            refresh_for("prod").dedup_key(),
-            refresh_for("prod").dedup_key()
-        );
+        let refresh_for =
+            |environment: &str| dedup_key(environment, &WorkerMessage::UpdateDagsAndStats);
+
+        assert_ne!(refresh_for("prod"), refresh_for("dev"));
+        assert_eq!(refresh_for("prod"), refresh_for("prod"));
     }
 
     #[test]
     fn param_requests_for_one_dag_do_not_overlap() {
-        let params_for = |environment: &str, dag_id: &str| Request {
-            environment: Some(environment.to_string()),
-            message: WorkerMessage::GetDagParams {
-                dag_id: dag_id.into(),
-            },
+        let params_for = |environment: &str, dag_id: &str| {
+            let dag_id = dag_id.into();
+            dedup_key(environment, &WorkerMessage::GetDagParams { dag_id })
         };
 
-        assert_eq!(
-            params_for("prod", "a").dedup_key(),
-            params_for("prod", "a").dedup_key()
-        );
-        assert_ne!(
-            params_for("prod", "a").dedup_key(),
-            params_for("prod", "b").dedup_key()
-        );
-        assert_ne!(
-            params_for("prod", "a").dedup_key(),
-            params_for("dev", "a").dedup_key()
-        );
+        assert_eq!(params_for("prod", "a"), params_for("prod", "a"));
+        assert_ne!(params_for("prod", "a"), params_for("prod", "b"));
+        assert_ne!(params_for("prod", "a"), params_for("dev", "a"));
     }
 
     #[test]
     fn an_environment_name_cannot_make_two_requests_look_alike() {
-        let params = Request {
-            environment: Some("e".to_string()),
-            message: WorkerMessage::GetDagParams { dag_id: "d".into() },
-        };
-        let tasks = Request {
-            environment: Some("e:GetDagParams".to_string()),
-            message: WorkerMessage::UpdateTasks { dag_id: "d".into() },
-        };
-        let colliding = Request {
-            environment: Some("e".to_string()),
-            message: WorkerMessage::UpdateTasks { dag_id: "x".into() },
-        };
+        let params = dedup_key("e", &WorkerMessage::GetDagParams { dag_id: "d".into() });
+        let tasks = dedup_key("e:GetDagParams", &tasks_of("d"));
+        let colliding = dedup_key("e", &tasks_of("x"));
 
-        assert_ne!(params.dedup_key(), tasks.dedup_key());
-        assert_ne!(params.dedup_key(), colliding.dedup_key());
+        assert_ne!(params, tasks);
+        assert_ne!(params, colliding);
     }
 
-    /// The answer to `GET /api/v1/dags/{dag_id}/tasks`: one task.
-    const TASKS: &str =
-        r#"{"tasks": [{"task_id": "load", "downstream_task_ids": []}], "total_entries": 1}"#;
-
-    /// Accept the next request, leaving it unanswered.
-    async fn accept(listener: &TcpListener) -> TcpStream {
-        let (mut connection, _) = listener.accept().await.unwrap();
-        let read = connection.read(&mut [0; 4096]).await.unwrap();
-        assert!(read > 0, "the client closed the connection");
-        connection
+    /// Answer `verb /api/v1/{at}` on the fake Airflow server after `delay`.
+    fn answer(verb: &str, at: &str, status: u16, body: Value, delay: Duration) -> Mock {
+        Mock::given(method(verb))
+            .and(path(format!("/api/v1/{at}")))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(body)
+                    .set_delay(delay),
+            )
     }
 
-    /// Answer an accepted request with `TASKS`.
-    async fn answer(connection: &mut TcpStream) {
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{TASKS}",
-            TASKS.len()
-        );
-        connection.write_all(response.as_bytes()).await.unwrap();
+    /// Serve one task for `dag_id` after `delay`.
+    async fn serve_tasks(server: &MockServer, dag_id: &str, delay: Duration) {
+        let body = json!({
+            "tasks": [{ "task_id": "load", "downstream_task_ids": [] }],
+            "total_entries": 1,
+        });
+        answer("GET", &format!("dags/{dag_id}/tasks"), 200, body, delay)
+            .mount(server)
+            .await;
     }
 
-    /// An app whose active environment, `prod`, is the server at `endpoint`.
-    fn app_for(endpoint: &str) -> Arc<Mutex<App>> {
+    /// An app on the DAG list of `prod`, the fake server.
+    fn app_for(server: &MockServer) -> App {
         let config = FlowrsConfig::parse_toml(&format!(
             r#"
+            active_server = "prod"
             [[servers]]
             name = "prod"
-            endpoint = "{endpoint}"
+            endpoint = "{}"
             [servers.auth.Basic]
             username = "airflow"
             password = "airflow"
-            "#
+            "#,
+            server.uri()
         ))
         .unwrap();
         let prod = config.servers[0].clone();
         let mut app = App::new(config);
         app.environment_state.activate(&prod).unwrap();
-        Arc::new(Mutex::new(app))
+        app
     }
 
-    fn tasks_of(dag_id: &str) -> Request {
-        Request {
-            environment: Some("prod".to_string()),
-            message: WorkerMessage::UpdateTasks {
-                dag_id: dag_id.into(),
-            },
+    fn tasks_of(dag_id: &str) -> WorkerMessage {
+        WorkerMessage::UpdateTasks {
+            dag_id: dag_id.into(),
         }
     }
 
-    fn has_tasks(app: &Arc<Mutex<App>>, dag_id: &str) -> bool {
-        let app = app.lock().unwrap();
+    fn has_tasks(app: &App, dag_id: &str) -> bool {
         app.environment_state.task_graph(&dag_id.into()).is_some()
     }
 
-    #[tokio::test]
-    async fn closing_the_channel_waits_for_running_requests() {
-        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let app = app_for(&format!("http://{}", server.local_addr().unwrap()));
-        let (tx, rx) = channel(10);
-        let mut worker = tokio::spawn(Dispatcher::new(Arc::clone(&app)).run(rx));
+    /// Store rows as if they had been fetched.
+    fn cache(app: &mut App, fetched: Fetched) {
+        let ticket = app.environment_state.begin_fetch("prod");
+        app.apply_fetched(&ticket, fetched);
+    }
 
-        let scenario = async {
-            tx.send(tasks_of("slow")).await.unwrap();
-            let mut slow = accept(&server).await;
-            tx.send(tasks_of("fast")).await.unwrap();
-            let mut fast = accept(&server).await;
-            answer(&mut fast).await;
-            while !has_tasks(&app, "fast") {
+    async fn requests_received(server: &MockServer) -> usize {
+        server.received_requests().await.unwrap().len()
+    }
+
+    /// Deliver results, as the event loop does, until no request is running.
+    async fn finish(dispatcher: &mut Dispatcher, app: &mut App) {
+        loop {
+            let is_loading = dispatcher.is_loading();
+            if let Ok(result) = dispatcher.results_rx.try_recv() {
+                dispatcher.deliver(app, result);
+            } else if is_loading {
                 sleep(Duration::from_millis(5)).await;
+            } else {
+                return;
             }
+        }
+    }
 
-            drop(tx);
-            let stopped = timeout(Duration::from_millis(50), &mut worker).await;
-            assert!(stopped.is_err(), "stopped with a request still running");
+    #[tokio::test]
+    async fn the_app_is_loading_until_the_last_request_finishes() {
+        let server = MockServer::start().await;
+        serve_tasks(&server, "slow", Duration::from_millis(500)).await;
+        serve_tasks(&server, "fast", Duration::ZERO).await;
+        let mut app = app_for(&server);
+        let mut dispatcher = Dispatcher::default();
+        assert!(!dispatcher.is_loading(), "nothing requested yet");
 
-            answer(&mut slow).await;
-            worker.await.unwrap().unwrap();
-            assert!(has_tasks(&app, "slow"));
-        };
-        timeout(Duration::from_secs(10), scenario).await.unwrap();
+        dispatcher.send(&mut app, tasks_of("slow"));
+        dispatcher.send(&mut app, tasks_of("fast"));
+        dispatcher.send(&mut app, tasks_of("slow"));
+        let first = dispatcher.next_result().await.unwrap();
+        dispatcher.deliver(&mut app, first);
+        assert!(has_tasks(&app, "fast") && !has_tasks(&app, "slow"));
+        assert!(dispatcher.is_loading(), "a request is still running");
+
+        finish(&mut dispatcher, &mut app).await;
+        assert!(has_tasks(&app, "slow"));
+        assert_eq!(requests_received(&server).await, 2, "duplicate was sent");
+    }
+
+    #[tokio::test]
+    async fn a_request_that_panics_does_not_keep_the_app_loading() {
+        let mut app = App::new(FlowrsConfig::parse_toml("").unwrap());
+        let mut dispatcher = Dispatcher::default();
+        dispatcher.tasks.spawn(async { panic!("handler bug") });
+
+        finish(&mut dispatcher, &mut app).await;
+
+        assert!(!dispatcher.is_loading());
     }
 
     #[tokio::test]
     async fn a_refresh_runs_again_once_the_last_one_finished() {
         let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/api/v1/dags/etl/tasks"))
-            .respond_with(ResponseTemplate::new(200).set_body_raw(TASKS, "application/json"))
+        serve_tasks(&server, "etl", Duration::ZERO).await;
+        let mut app = app_for(&server);
+        let mut dispatcher = Dispatcher::default();
+
+        for _ in 0..2 {
+            dispatcher.send(&mut app, tasks_of("etl"));
+            finish(&mut dispatcher, &mut app).await;
+        }
+
+        assert_eq!(requests_received(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn a_paused_dag_shows_at_once_and_is_undone_when_the_server_rejects_it() {
+        let server = MockServer::start().await;
+        answer("PATCH", "dags/etl", 403, json!({}), Duration::ZERO)
             .mount(&server)
             .await;
-        let (tx, rx) = channel(10);
-        tokio::spawn(Dispatcher::new(app_for(&server.uri())).run(rx));
-
-        let sent_twice = async {
-            while server.received_requests().await.unwrap().len() < 2 {
-                tx.send(tasks_of("etl")).await.unwrap();
-                sleep(Duration::from_millis(5)).await;
-            }
+        let mut app = app_for(&server);
+        let etl = Dag {
+            dag_id: "etl".into(),
+            ..Default::default()
         };
-        timeout(Duration::from_secs(10), sent_twice).await.unwrap();
+        cache(&mut app, Fetched::Dags(vec![etl]));
+        let mut dispatcher = Dispatcher::default();
+
+        dispatcher.send(
+            &mut app,
+            WorkerMessage::ToggleDag {
+                dag_id: "etl".into(),
+                is_paused: false,
+            },
+        );
+        assert!(app.dags.table.all()[0].is_paused);
+
+        finish(&mut dispatcher, &mut app).await;
+        assert!(!app.dags.table.all()[0].is_paused);
+        assert!(matches!(app.dags.popup, Popup::Error(_)));
+    }
+
+    #[tokio::test]
+    async fn a_triggered_run_shows_even_if_an_older_refresh_is_still_running() {
+        let server = MockServer::start().await;
+        let run = json!({ "dag_id": "etl", "dag_run_id": "new", "state": "queued", "run_type": "manual", "external_trigger": true });
+        let before = json!({ "dag_runs": [], "total_entries": 0 });
+        let after = json!({ "dag_runs": [run], "total_entries": 1 });
+        answer(
+            "GET",
+            "dags/etl/dagRuns",
+            200,
+            before,
+            Duration::from_millis(500),
+        )
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+        answer("GET", "dags/etl/dagRuns", 200, after, Duration::ZERO)
+            .mount(&server)
+            .await;
+        answer("POST", "dags/etl/dagRuns", 200, json!({}), Duration::ZERO)
+            .mount(&server)
+            .await;
+        let mut app = app_for(&server);
+        let mut dispatcher = Dispatcher::default();
+        let dag_id = DagId::from("etl");
+
+        dispatcher.send(
+            &mut app,
+            WorkerMessage::UpdateDagRuns {
+                dag_id: dag_id.clone(),
+            },
+        );
+        while requests_received(&server).await < 1 {
+            sleep(Duration::from_millis(5)).await;
+        }
+        dispatcher.send(
+            &mut app,
+            WorkerMessage::TriggerDagRun {
+                dag_id: dag_id.clone(),
+                conf: None,
+            },
+        );
+        finish(&mut dispatcher, &mut app).await;
+
+        assert_eq!(requests_received(&server).await, 3);
+        assert_eq!(app.environment_state.dag_runs(&dag_id).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn opening_logs_while_they_are_fetched_fetches_them_once_more() {
+        let server = MockServer::start().await;
+        let logs_path = "dags/etl/dagRuns/monday/taskInstances/load/logs/1";
+        let log = json!({ "content": "[('host', 'done')]", "continuation_token": null });
+        answer("GET", logs_path, 200, log, Duration::from_millis(100))
+            .mount(&server)
+            .await;
+        let mut app = app_for(&server);
+        let (dag_id, dag_run_id, task_id) = (
+            DagId::from("etl"),
+            DagRunId::from("monday"),
+            TaskId::from("load"),
+        );
+        cache(
+            &mut app,
+            Fetched::TaskInstances {
+                dag_id: dag_id.clone(),
+                dag_run_id: dag_run_id.clone(),
+                task_instances: vec![TaskInstance {
+                    task_id: task_id.clone(),
+                    map_index: -1,
+                    try_number: 1,
+                    state: Some(TaskInstanceState::Success),
+                    ..Default::default()
+                }],
+            },
+        );
+        let refresh = || WorkerMessage::UpdateTaskLogs {
+            dag_id: dag_id.clone(),
+            dag_run_id: dag_run_id.clone(),
+            task_id: task_id.clone(),
+            map_index: -1,
+            task_try: 1,
+        };
+        let mut dispatcher = Dispatcher::default();
+
+        dispatcher.send(&mut app, refresh());
+        app.environment_state
+            .open_logs(&dag_id, &dag_run_id, &task_id, -1);
+        dispatcher.send(&mut app, refresh());
+        finish(&mut dispatcher, &mut app).await;
+        assert_eq!(requests_received(&server).await, 1);
+
+        // The fetch from before the opening left the log incomplete.
+        dispatcher.send(&mut app, refresh());
+        finish(&mut dispatcher, &mut app).await;
+        assert_eq!(requests_received(&server).await, 2);
+
+        dispatcher.send(&mut app, refresh());
+        assert!(!dispatcher.is_loading(), "the log is complete");
+    }
+
+    #[tokio::test]
+    async fn without_an_environment_a_request_shows_an_error_and_starts_nothing() {
+        let mut app = App::new(FlowrsConfig::parse_toml("").unwrap());
+        let mut dispatcher = Dispatcher::default();
+
+        dispatcher.send(&mut app, WorkerMessage::UpdateDagsAndStats);
+
+        assert_eq!(app.navigation.level(), Level::Environments);
+        assert!(matches!(app.configs.popup, Popup::Error(_)));
+        assert!(!dispatcher.is_loading());
+    }
+
+    #[tokio::test]
+    async fn dags_are_reported_before_their_statistics() {
+        let server = MockServer::start().await;
+        let dag = json!({
+            "dag_id": "etl",
+            "is_paused": false,
+            "is_subdag": false,
+            "fileloc": "/dags/etl.py",
+            "file_token": "token",
+            "owners": [],
+        });
+        let dags = json!({ "dags": [dag], "total_entries": 1 });
+        let dag_stats = json!({ "dags": [{ "dag_id": "etl", "stats": [] }], "total_entries": 1 });
+        answer("GET", "dags", 200, dags, Duration::ZERO)
+            .mount(&server)
+            .await;
+        answer("GET", "dagStats", 200, dag_stats, Duration::ZERO)
+            .mount(&server)
+            .await;
+        let mut cached = app_for(&server).environment_state;
+        let (results, mut received) = unbounded_channel();
+        let context = Context {
+            client: Arc::clone(&cached.environments["prod"].client),
+            ticket: cached.begin_fetch("prod"),
+            results,
+        };
+
+        dags::handle_update_dags_and_stats(context, vec![]).await;
+
+        let mut next = || received.try_recv().map(|(_, outcome)| outcome);
+        assert!(matches!(
+            next(),
+            Ok(Outcome::Fetched(_, Fetched::Dags(dags))) if dags.len() == 1
+        ));
+        assert!(matches!(
+            next(),
+            Ok(Outcome::Fetched(_, Fetched::DagStats(stats))) if stats.len() == 1
+        ));
     }
 }
