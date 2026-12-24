@@ -98,6 +98,8 @@ pub struct DagRun {
     pub dag_id: DagId,
     pub dag_run_id: DagRunId,
     pub logical_date: Option<OffsetDateTime>,
+    /// When the run may start; Airflow 2 does not report it.
+    pub run_after: Option<OffsetDateTime>,
     pub end_date: Option<OffsetDateTime>,
     pub start_date: Option<OffsetDateTime>,
     pub run_type: RunType,
