@@ -24,6 +24,7 @@ impl From<model::Dag> for Dag {
                 .collect(),
             file_token: dag.file_token,
             timetable_description: dag.timetable_description,
+            timetable_summary: dag.timetable_summary,
         }
     }
 }

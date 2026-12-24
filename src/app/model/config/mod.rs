@@ -87,7 +87,7 @@ impl TablePanel for ConfigModel {
                 Line::from(
                     item.managed
                         .as_ref()
-                        .map_or_else(|| "None".to_string(), ToString::to_string),
+                        .map_or_else(|| "-".to_string(), ToString::to_string),
                 ),
                 Line::from(match item.version {
                     flowrs_config::AirflowVersion::V2 => "v2",

@@ -17,6 +17,7 @@ pub struct Dag {
     pub tags: Vec<Tag>,
     pub file_token: String,
     pub timetable_description: Option<String>,
+    pub timetable_summary: Option<String>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -45,6 +45,9 @@ pub struct Dag {
     pub owners: Vec<String>,
     pub tags: Vec<Tag>,
     pub timetable_description: Option<String>,
+    /// The schedule as written in the DAG, such as `0 0 * * *` or `@daily`,
+    /// or an interval such as `1 day, 0:00:00`.
+    pub timetable_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -231,6 +234,31 @@ mod wire {
         owners: Vec<String>,
         tags: Option<Vec<Tag>>,
         timetable_description: Option<String>,
+        timetable_summary: Option<String>,
+        /// Airflow 2's `timetable_summary`, as an object that differs per
+        /// kind of schedule.
+        schedule_interval: Option<serde_json::Value>,
+    }
+
+    /// Write Airflow 2's `schedule_interval` the way Airflow 3 writes its
+    /// `timetable_summary`. `None` for a kind without a short form.
+    fn schedule_summary(interval: &serde_json::Value) -> Option<String> {
+        if let Some(cron) = interval["value"].as_str() {
+            return Some(cron.to_string());
+        }
+        let days = interval["days"].as_i64()?;
+        let seconds = interval["seconds"].as_i64()?;
+        let time = format!(
+            "{}:{:02}:{:02}",
+            seconds / 3600,
+            seconds % 3600 / 60,
+            seconds % 60
+        );
+        Some(match days {
+            0 => time,
+            1 => format!("1 day, {time}"),
+            _ => format!("{days} days, {time}"),
+        })
     }
 
     impl From<Dag> for super::Dag {
@@ -258,6 +286,9 @@ mod wire {
                 owners: dag.owners,
                 tags: dag.tags.unwrap_or_default(),
                 timetable_description: dag.timetable_description,
+                timetable_summary: dag
+                    .timetable_summary
+                    .or_else(|| schedule_summary(dag.schedule_interval.as_ref()?)),
             }
         }
     }
@@ -517,6 +548,34 @@ fn parse_python_log_tuples(content: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn airflow_2_schedules_are_written_as_airflow_3_does() {
+        let summary = |interval: serde_json::Value| {
+            let dag = serde_json::json!({
+                "dag_id": "etl", "fileloc": "etl.py", "schedule_interval": interval,
+            });
+            serde_json::from_value::<Dag>(dag)
+                .unwrap()
+                .timetable_summary
+        };
+
+        for (interval, expected) in [
+            (
+                serde_json::json!({ "__type": "CronExpression", "value": "@daily" }),
+                Some("@daily"),
+            ),
+            (
+                serde_json::json!({
+                    "__type": "TimeDelta", "days": 1, "seconds": 5400, "microseconds": 0
+                }),
+                Some("1 day, 1:30:00"),
+            ),
+            (serde_json::json!(null), None),
+        ] {
+            assert_eq!(summary(interval).as_deref(), expected);
+        }
+    }
 
     #[test]
     fn test_parse_v1_single_quotes() {
