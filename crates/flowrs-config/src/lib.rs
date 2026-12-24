@@ -128,31 +128,6 @@ impl FlowrsConfig {
         Ok(config)
     }
 
-    /// Add discovered servers. One whose name is taken gets its service added
-    /// to the name, such as `prod (MWAA)`: clients are looked up by name, so
-    /// two servers sharing one would send actions to the wrong server.
-    pub fn extend_servers<I>(&mut self, new_servers: I)
-    where
-        I: IntoIterator<Item = AirflowConfig>,
-    {
-        for mut server in new_servers {
-            let name = server.name.clone();
-            let service = server
-                .managed
-                .map_or_else(|| "discovered".to_string(), |service| service.to_string());
-            let mut count = 1;
-            while self.servers.iter().any(|other| other.name == server.name) {
-                server.name = if count == 1 {
-                    format!("{name} ({service})")
-                } else {
-                    format!("{name} ({service} {count})")
-                };
-                count += 1;
-            }
-            self.servers.push(server);
-        }
-    }
-
     pub fn to_str(&self) -> Result<String> {
         toml::to_string(self).map_err(std::convert::Into::into)
     }
@@ -187,9 +162,7 @@ impl FlowrsConfig {
             std::fs::create_dir_all(parent)?;
         }
 
-        let mut persisted = self.clone();
-        persisted.servers.retain(|server| server.managed.is_none());
-        let contents = persisted.to_str()?;
+        let contents = self.to_str()?;
 
         // Write atomically via a temp file + rename, so a serialization error or
         // crash can't leave the config truncated: the previous file survives
@@ -384,7 +357,7 @@ password = "airflow"
         dir.join("config.toml")
     }
 
-    fn basic_server(name: &str, managed: Option<ManagedService>) -> AirflowConfig {
+    fn basic_server(name: &str) -> AirflowConfig {
         AirflowConfig {
             name: name.to_string(),
             endpoint: "http://localhost:8080".to_string(),
@@ -392,7 +365,7 @@ password = "airflow"
                 username: "airflow".to_string(),
                 password: "airflow".to_string(),
             }),
-            managed,
+            managed: None,
             version: AirflowVersion::V2,
             timeout_secs: flowrs_airflow::config::default_timeout(),
             insecure: false,
@@ -412,49 +385,16 @@ password = "airflow"
     }
 
     #[test]
-    fn discovered_servers_do_not_share_a_name_with_another_server() {
-        let mut config = config_with(vec![basic_server("prod", None)], PathBuf::new());
-
-        config.extend_servers([
-            basic_server("prod", Some(ManagedService::Mwaa)),
-            basic_server("prod", Some(ManagedService::Mwaa)),
-            basic_server("dev", Some(ManagedService::Mwaa)),
-        ]);
-
-        let names: Vec<_> = config.servers.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["prod", "prod (MWAA)", "prod (MWAA 2)", "dev"]);
-    }
-
-    #[test]
-    fn write_to_file_excludes_managed_servers() {
-        let path = unique_temp_path("managed");
-        let paths = ConfigPaths::resolve();
-        let config = config_with(
-            vec![
-                basic_server("managed", Some(ManagedService::Conveyor)),
-                basic_server("local", None),
-            ],
-            path.clone(),
-        );
-
-        config.write_to_file(&paths).unwrap();
-
-        let persisted = FlowrsConfig::from_file(Some(&path), &paths).unwrap();
-        assert_eq!(persisted.servers.len(), 1);
-        assert_eq!(persisted.servers[0].name, "local");
-    }
-
-    #[test]
     fn saving_the_active_server_keeps_edits_made_by_another_process() {
         let path = unique_temp_path("edited");
         let paths = ConfigPaths::resolve();
-        config_with(vec![basic_server("local", None)], path.clone())
+        config_with(vec![basic_server("local")], path.clone())
             .write_to_file(&paths)
             .unwrap();
 
         // Another process, such as `flowrs config add`, edits the file.
         let mut edited = FlowrsConfig::from_file(Some(&path), &paths).unwrap();
-        edited.servers.push(basic_server("added", None));
+        edited.servers.push(basic_server("added"));
         edited.poll_interval_ms = 5000;
         edited.write_to_file(&paths).unwrap();
 
@@ -471,7 +411,7 @@ password = "airflow"
     fn the_active_server_can_be_one_that_is_not_in_the_file() {
         let path = unique_temp_path("discovered");
         let paths = ConfigPaths::resolve();
-        config_with(vec![basic_server("local", None)], path.clone())
+        config_with(vec![basic_server("local")], path.clone())
             .write_to_file(&paths)
             .unwrap();
 
@@ -509,7 +449,7 @@ password = "airflow"
         use std::os::unix::fs::PermissionsExt;
         let path = unique_temp_path("perms");
         let paths = ConfigPaths::resolve();
-        let config = config_with(vec![basic_server("local", None)], path.clone());
+        let config = config_with(vec![basic_server("local")], path.clone());
 
         config.write_to_file(&paths).unwrap();
 
