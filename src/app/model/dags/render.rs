@@ -10,16 +10,23 @@ use crate::ui::theme::theme;
 
 use super::DagModel;
 
+/// Width every column but the name and the owners takes together, with the
+/// gaps between columns and the side borders.
+const FIXED_WIDTH: u16 = 6 + 10 + 10 + 24 + 5 + 2;
+/// Width the name gets before the owners get any.
+const MIN_NAME_WIDTH: u16 = 24;
+
 impl DagModel {
     pub(super) fn draw_dags(&mut self, area: Rect, buf: &mut Buffer) {
         let theme = theme();
+        let owners_width = (area.width.saturating_sub(FIXED_WIDTH + MIN_NAME_WIDTH) / 2).min(20);
         let columns = [
             ("Active", Constraint::Length(6)),
-            ("Name", Constraint::Fill(2)),
-            ("Owners", Constraint::Max(20)),
+            ("Name", Constraint::Fill(1)),
+            ("Owners", Constraint::Length(owners_width)),
             ("Schedule", Constraint::Length(10)),
             ("Next Run", Constraint::Length(10)),
-            ("Stats", Constraint::Length(30)),
+            ("Stats", Constraint::Length(24)),
         ];
         self.table.render_rows(area, buf, columns, |item| {
             [
@@ -50,7 +57,7 @@ impl DagModel {
                             .iter()
                             .map(|stat| {
                                 Span::styled(
-                                    format!("{:>7}", stat.count),
+                                    format!("{:>6}", stat.count),
                                     match (&stat.state, stat.count) {
                                         (DagRunState::Running | DagRunState::Failed, 0) => {
                                             Style::default().fg(AirflowStateColor::None.into())
@@ -95,6 +102,32 @@ fn format_remaining_time(dt: OffsetDateTime, now: OffsetDateTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::airflow::model::common::Dag;
+
+    #[test]
+    fn dag_names_stay_visible_on_a_narrow_terminal() {
+        let drawn = |width| {
+            let mut dags = DagModel::default();
+            dags.table.set_items(vec![Dag {
+                dag_id: "example_bash_operator".into(),
+                owners: vec!["airflow".to_string()],
+                ..Dag::default()
+            }]);
+            let area = Rect::new(0, 0, width, 5);
+            let mut buf = Buffer::empty(area);
+            dags.draw_dags(area, &mut buf);
+            let text: String = buf
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect();
+            text
+        };
+
+        assert!(drawn(80).contains("example_bash_operator"));
+        assert!(!drawn(80).contains("airflow"), "owners make room first");
+        assert!(drawn(120).contains("airflow"));
+    }
 
     #[test]
     fn test_format_remaining_time() {
