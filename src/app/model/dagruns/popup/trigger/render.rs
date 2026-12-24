@@ -146,7 +146,7 @@ impl TriggerDagRunPopUp {
             (false, FocusZone::Buttons) => "←→ Yes/No  ·  Enter confirm  ·  Tab/Esc → params",
         };
         Paragraph::new(legend)
-            .style(Style::default().fg(t.purple_dim))
+            .style(Style::default().fg(t.text_muted))
             .centered()
             .render(legend_area, buffer);
     }

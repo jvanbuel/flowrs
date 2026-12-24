@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use time::format_description;
 
 use crate::airflow::model::common::{calculate_duration, format_duration};
+use crate::ui::common::state_symbol;
 use crate::ui::constants::AirflowStateColor;
 use crate::ui::TIME_FORMAT;
 
@@ -46,7 +47,8 @@ impl DagRunModel {
             ("Time", Constraint::Length(10)),
         ];
         self.table.render_rows(area, buf, columns, |item| {
-            let state_color: Color = AirflowStateColor::from(&item.state).into();
+            let state = AirflowStateColor::from(&item.state);
+            let state_color: Color = state.into();
 
             let (duration_cell, time_cell) = if let Some(duration) = calculate_duration(item) {
                 (
@@ -63,7 +65,7 @@ impl DagRunModel {
             };
 
             [
-                Line::from(Span::styled("■", Style::default().fg(state_color))),
+                Line::from(state_symbol(state)),
                 Line::from(Span::styled(
                     item.dag_run_id.to_string(),
                     Style::default().add_modifier(Modifier::BOLD),

@@ -62,8 +62,10 @@ pub fn create_headers<'a>(
         .map(move |h| Line::from(h).style(default_style))
 }
 
-pub fn state_to_colored_square<'a>(color: AirflowStateColor) -> Span<'a> {
-    Span::styled("■", Style::default().fg(color.into()))
+/// The symbol of a state in its color, as every table and legend shows it.
+pub fn state_symbol(state: AirflowStateColor) -> Span<'static> {
+    let style = Style::default().fg(state.into());
+    Span::styled(state.symbol(), style.add_modifier(Modifier::BOLD))
 }
 
 #[cfg(test)]

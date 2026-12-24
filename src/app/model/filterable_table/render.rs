@@ -50,7 +50,8 @@ impl<T: Filterable> FilterableTable<T> {
             .border_type(BorderType::Rounded)
             .borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM)
             .border_style(t.border_style)
-            .title(" Press <?> to see available commands ");
+            .title(" Press <?> to see available commands ")
+            .title_style(t.default_style);
         if let Some(status) = self.status_title() {
             block = block.title_bottom(status);
         }

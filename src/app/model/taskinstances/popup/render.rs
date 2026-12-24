@@ -2,13 +2,14 @@ use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Flex, Layout, Rect},
     style::Style,
+    text::Line,
     widgets::{Block, BorderType, Borders, Clear, Widget},
 };
 use std::cmp::min;
 
 use crate::ui::theme::theme;
 
-use super::graph::DagGraphPopup;
+use super::graph::{DagGraphPopup, NODE_PADDING, SYMBOL_WIDTH};
 
 impl Widget for &mut DagGraphPopup {
     #[expect(
@@ -32,7 +33,11 @@ impl Widget for &mut DagGraphPopup {
 
         let block = Block::default()
             .title(" DAG Graph ")
-            .title_bottom(" [←↑↓→/hjkl] scroll  [Esc/q] close ")
+            .title_style(t.title_style)
+            .title_bottom(
+                Line::from(" [←↑↓→/hjkl] scroll  [Esc/q] close ")
+                    .style(Style::default().fg(t.text_muted)),
+            )
             .border_type(BorderType::Rounded)
             .borders(Borders::ALL)
             .border_style(t.border_style)
@@ -116,8 +121,19 @@ impl Widget for &mut DagGraphPopup {
             for dx in 1..nw - 1 {
                 self.set_cell(buffer, inner, nx + dx, ny + 1, " ", text_style);
             }
-            // Write task name (left-aligned with padding)
-            let name_start = nx + 1 + i32::from(super::graph::NODE_PADDING);
+            // Write the state and the task name (left-aligned with padding)
+            let symbol_start = nx + 1 + i32::from(NODE_PADDING);
+            if !node.symbol.is_empty() {
+                self.set_cell(
+                    buffer,
+                    inner,
+                    symbol_start,
+                    ny + 1,
+                    node.symbol,
+                    border_style,
+                );
+            }
+            let name_start = symbol_start + i32::from(SYMBOL_WIDTH);
             for (i, ch) in node.task_id.chars().enumerate() {
                 self.set_cell(
                     buffer,

@@ -8,7 +8,7 @@ impl Theme {
     pub fn dark() -> Self {
         Self::build(&ThemePalette {
             text_primary: Color::Rgb(220, 220, 230),    // #DCDCE6
-            text_muted: Color::Rgb(130, 132, 148),      // #828494
+            text_muted: Color::Rgb(136, 138, 154),      // #888A9A
             text_ghost: Color::Rgb(84, 86, 104),        // #545668
             purple: Color::Rgb(138, 118, 255),          // #8A76FF
             purple_dim: Color::Rgb(90, 80, 160),        // #5A50A0
@@ -24,7 +24,7 @@ impl Theme {
             schedule_fg: Color::LightYellow,
             dag_active: Color::Rgb(30, 144, 255),     // #1E90FF
             border_selected: Color::Rgb(0, 220, 160), // accent
-            state_success: Color::Rgb(0, 153, 0),     // #009900
+            state_success: Color::Rgb(0, 190, 0),     // #00BE00
             state_failed: Color::Rgb(255, 107, 107),  // #FF6B6B
             state_running: Color::Rgb(155, 255, 155), // #9BFF9B
             state_queued: Color::Rgb(128, 128, 128),  // #808080

@@ -6,7 +6,7 @@ use crate::airflow::model::common::gantt::GanttData;
 use crate::airflow::model::common::taskinstance::TaskInstanceState;
 use crate::airflow::model::common::TaskId;
 
-use super::common::state_to_colored_square;
+use super::common::state_symbol;
 use super::constants::AirflowStateColor;
 
 /// Create a Gantt bar `Line` for a specific task, sized to `width` characters.
@@ -129,16 +129,16 @@ pub fn create_gantt_bar(
 /// state the run segment can take — rendered as a legend beneath the
 /// task-instance Gantt column.
 ///
-/// Uses the same `■` swatch as the table's State column (`state_to_colored_square`)
+/// Uses the same symbols as the table's State column (`state_symbol`)
 /// so the two line up visually. Labels come from each state's `Display` and
 /// colors from the `TaskInstanceState -> AirflowStateColor` mapping, so the
 /// legend stays in sync with how the bar itself is colored. States that map to
 /// no distinct color (e.g. `Deferred`, `Removed`) are intentionally omitted.
 ///
-/// Each swatch is joined to its label with a non-breaking space (`\u{a0}`) while
+/// Each symbol is joined to its label with a non-breaking space (`\u{a0}`) while
 /// items are separated by regular spaces, so a `Paragraph` with `Wrap` reflows
 /// the legend onto multiple rows on narrow panels without ever splitting a
-/// swatch from its label.
+/// symbol from its label.
 pub fn gantt_legend_line() -> Line<'static> {
     // In the order Airflow phases progress, then terminal states.
     let states = [
@@ -154,7 +154,7 @@ pub fn gantt_legend_line() -> Line<'static> {
     ];
     let mut spans: Vec<Span<'static>> = Vec::with_capacity(states.len() * 2);
     for state in &states {
-        spans.push(state_to_colored_square(AirflowStateColor::from(state)));
+        spans.push(state_symbol(AirflowStateColor::from(state)));
         spans.push(Span::raw(format!("\u{a0}{state}  ")));
     }
     Line::from(spans)

@@ -4,7 +4,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 
 use crate::airflow::model::common::{calculate_duration, format_duration};
-use crate::ui::common::state_to_colored_square;
+use crate::ui::common::state_symbol;
 use crate::ui::constants::AirflowStateColor;
 use crate::ui::gantt::{create_gantt_bar, gantt_legend_line};
 
@@ -52,7 +52,7 @@ impl TaskInstanceModel {
                 Line::from(
                     calculate_duration(item).map_or_else(|| "-".to_string(), format_duration),
                 ),
-                Line::from(state_to_colored_square(
+                Line::from(state_symbol(
                     item.state
                         .as_ref()
                         .map_or(AirflowStateColor::None, AirflowStateColor::from),
