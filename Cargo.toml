@@ -58,7 +58,7 @@ useless_let_if_seq = "allow"
 
 [package]
 name = "flowrs-tui"
-version = "0.18.5"
+version = "0.18.6"
 edition = "2021"
 rust-version = "1.94.1"
 description = "Flowrs is a Terminal User Interface (TUI) for Apache Airflow"
@@ -78,8 +78,8 @@ formula = "flowrs"
 ansi-to-tui = { version = "9.0.0" }
 anyhow = { workspace = true }
 catppuccin = { workspace = true }
-flowrs-config = { path = "crates/flowrs-config", version = "0.15.3" }
-flowrs-airflow = { path = "crates/flowrs-airflow", version = "0.15.3" }
+flowrs-config = { path = "crates/flowrs-config", version = "0.15.4" }
+flowrs-airflow = { path = "crates/flowrs-airflow", version = "0.16.0" }
 chrono = { workspace = true }
 clap = { workspace = true }
 crossterm = { version = "0.29.0", features = ["event-stream"] }

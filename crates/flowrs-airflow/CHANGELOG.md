@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.15.3...flowrs-airflow-v0.16.0) - 2026-12-24
+
+### Added
+
+- make the tables easier to scan
+
+### Fixed
+
+- log in to Airflow 3 with a username and password
+- list a queued run without a logical date as the newest
+
+### Other
+
+- Do not follow redirects when logging in
+
 ## [0.15.3](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.15.2...flowrs-airflow-v0.15.3) - 2026-12-24
 
 ### Other
