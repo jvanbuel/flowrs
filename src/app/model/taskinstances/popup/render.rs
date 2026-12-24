@@ -3,10 +3,11 @@ use ratatui::{
     layout::{Constraint, Flex, Layout, Rect},
     style::Style,
     text::Line,
-    widgets::{Block, BorderType, Borders, Clear, Widget},
+    widgets::{Clear, Widget},
 };
 use std::cmp::min;
 
+use crate::ui::common::popup_block;
 use crate::ui::theme::theme;
 
 use super::graph::{DagGraphPopup, NODE_PADDING, SYMBOL_WIDTH};
@@ -31,17 +32,13 @@ impl Widget for &mut DagGraphPopup {
             area
         };
 
-        let block = Block::default()
+        let block = popup_block()
             .title(" DAG Graph ")
             .title_style(t.title_style)
             .title_bottom(
                 Line::from(" [←↑↓→/hjkl] scroll  [Esc/q] close ")
                     .style(Style::default().fg(t.text_muted)),
-            )
-            .border_type(BorderType::Rounded)
-            .borders(Borders::ALL)
-            .border_style(t.border_style)
-            .style(t.default_style);
+            );
 
         Clear.render(popup, buffer);
         let inner = block.inner(popup);

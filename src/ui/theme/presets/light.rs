@@ -22,6 +22,7 @@ impl Theme {
             marked_bg: Color::Rgb(216, 200, 255),               // #D8C8FF
             alt_row_bg: Color::Rgb(245, 245, 250),              // #F5F5FA
             schedule_fg: Color::Rgb(160, 120, 0),               // dark gold
+            shadow_bg: Color::Rgb(205, 205, 215),               // #CDCDD7
             dag_active: Color::Rgb(30, 144, 255),               // #1E90FF
             border_selected: Color::Rgb(0, 140, 100),           // accent
             state_success: Color::Rgb(0, 153, 0),               // #009900

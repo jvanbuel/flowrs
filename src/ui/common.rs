@@ -1,7 +1,8 @@
 use ratatui::{
+    layout::Offset,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, BorderType, Borders},
+    widgets::{Block, BorderType, Borders, Shadow},
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -36,19 +37,26 @@ pub fn truncate_cols(s: &str, max_cols: usize) -> String {
     out
 }
 
-/// Builds a modal popup `Block` with the shared popup chrome: rounded, fully
-/// bordered, themed border and background, and a title padded with a single
-/// space on each side (`" title "`) styled bold in `accent`.
-///
-/// Centralizing this keeps every popup's title color language and padding
-/// consistent instead of each popup rolling its own `Block` and spacing.
-pub fn titled_popup_block(title: &str, accent: Color) -> Block<'static> {
+/// The block every popup is drawn in: a rounded border in the theme's colors,
+/// and a shadow over what is behind it.
+pub fn popup_block() -> Block<'static> {
     let t = theme();
     Block::default()
         .border_type(BorderType::Rounded)
         .borders(Borders::ALL)
         .border_style(t.border_style)
         .style(t.default_style)
+        .shadow(
+            Shadow::overlay()
+                .style(t.popup_shadow_style)
+                .offset(Offset::new(2, 1)),
+        )
+}
+
+/// A [`popup_block`] with a title padded with a single space on each side
+/// (`" title "`) styled bold in `accent`.
+pub fn titled_popup_block(title: &str, accent: Color) -> Block<'static> {
+    popup_block()
         .title(format!(" {title} "))
         .title_style(Style::default().fg(accent).add_modifier(Modifier::BOLD))
 }

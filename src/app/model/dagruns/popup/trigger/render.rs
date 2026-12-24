@@ -6,13 +6,12 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::Span,
-    widgets::{
-        Block, BorderType, Borders, Cell, Clear, Paragraph, Row, StatefulWidget, Table, Widget,
-    },
+    widgets::{Cell, Clear, Paragraph, Row, StatefulWidget, Table, Widget},
 };
 
 use crate::{
     app::model::popup::{centered_rect, render_buttons},
+    ui::common::popup_block,
     ui::theme::theme,
 };
 
@@ -77,17 +76,12 @@ impl TriggerDagRunPopUp {
         let popup_h = desired_h.clamp(10, max_h.max(10));
         let area = centered_rect(area, popup_w, popup_h);
 
-        let popup_block = Block::default()
-            .border_type(BorderType::Rounded)
-            .borders(Borders::ALL)
-            .border_style(t.border_style)
-            .style(t.default_style)
-            .title(Span::styled(
-                " Trigger DAG Run ",
-                Style::default()
-                    .fg(t.text_primary)
-                    .add_modifier(Modifier::BOLD),
-            ));
+        let popup_block = popup_block().title(Span::styled(
+            " Trigger DAG Run ",
+            Style::default()
+                .fg(t.text_primary)
+                .add_modifier(Modifier::BOLD),
+        ));
         let inner = popup_block.inner(area);
 
         // header · param table · spacer · buttons · key legend. The table gets
