@@ -6,7 +6,7 @@ use log::debug;
 use super::Context;
 use crate::airflow::model::common::{DagRunKey, GanttData, TaskId, TaskInstanceKey};
 use crate::app::model::taskinstances::popup::mark::MarkState;
-use crate::app::state::environment_state::PatchId;
+use crate::app::state::pending::PatchId;
 use crate::app::state::Outcome;
 
 /// Cap on concurrent try-history requests, so a wide mapped task with many

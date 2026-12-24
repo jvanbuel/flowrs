@@ -3,10 +3,12 @@ use std::sync::Arc;
 
 use flowrs_config::AirflowConfig;
 
+use super::pending::{Patch, PatchId, PendingPatches};
+use super::task_logs::{LogTry, TaskLogs};
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::graph::{sort_task_instances, TaskGraph};
 use crate::airflow::model::common::{
-    Dag, DagId, DagRun, DagRunKey, DagRunState, DagStatistic, EnvironmentKey, Log, TaskInstance,
+    Dag, DagId, DagRun, DagRunKey, DagStatistic, EnvironmentKey, Log, TaskInstance,
     TaskInstanceKey, TaskInstanceState,
 };
 
@@ -50,7 +52,7 @@ pub struct EnvironmentData {
 
     /// Changes shown before the server confirmed them, re-applied on top of
     /// every fetch result until a fetch started after they were settled.
-    pending: Vec<PendingPatch>,
+    pending: PendingPatches,
 
     /// When the newest stored result of each request was started, so a
     /// slower result of an earlier fetch cannot overwrite it.
@@ -71,7 +73,7 @@ impl EnvironmentData {
             task_instances: HashMap::new(),
             task_logs: HashMap::new(),
             dag_params: HashMap::new(),
-            pending: Vec::new(),
+            pending: PendingPatches::default(),
             newest_fetch: HashMap::new(),
         }
     }
@@ -94,9 +96,47 @@ impl EnvironmentData {
         self.dags = Arc::clone(&self.fetched_dags);
         self.dag_runs.clone_from(&self.fetched_dag_runs);
         self.task_instances.clone_from(&self.fetched_task_instances);
-        for pending in self.pending.clone() {
-            if !pending.superseded {
-                pending.patch.apply_to(self);
+        for patch in self.pending.clone().showing() {
+            self.show(patch);
+        }
+    }
+
+    /// Apply a pending patch to what panels show.
+    fn show(&mut self, patch: &Patch) {
+        match patch {
+            Patch::DagPaused { dag_id, is_paused } => {
+                self.dags = patched(
+                    &self.dags,
+                    |dag| dag.dag_id == *dag_id,
+                    |dag| {
+                        dag.is_paused = *is_paused;
+                    },
+                );
+            }
+            Patch::DagRunState { run, state } => {
+                if let Some(runs) = self.dag_runs.get_mut(&run.dag_id) {
+                    *runs = patched(
+                        runs,
+                        |row| row.dag_run_id == run.dag_run_id,
+                        |row| {
+                            row.state = state.clone();
+                        },
+                    );
+                }
+            }
+            Patch::TaskInstanceState {
+                task_instance: key,
+                state,
+            } => {
+                if let Some(instances) = self.task_instances.get_mut(&key.run) {
+                    *instances = patched(
+                        instances,
+                        |ti| ti.task_id == key.task_id && ti.map_index == key.map_index,
+                        |ti| {
+                            ti.state = Some(state.clone());
+                        },
+                    );
+                }
             }
         }
     }
@@ -104,62 +144,6 @@ impl EnvironmentData {
     /// Update cached params for a DAG.
     pub fn update_dag_params(&mut self, dag_id: &DagId, params: serde_json::Value) {
         self.dag_params.insert(dag_id.clone(), Arc::new(params));
-    }
-}
-
-/// One try of a task instance whose log is fetched, and whether its log was
-/// complete when the fetch started: a complete log is not fetched again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LogTry {
-    pub try_number: u32,
-    pub complete: bool,
-}
-
-/// The fetched logs of one task instance, in try order.
-#[derive(Clone, Debug, Default)]
-struct TaskLogs {
-    tries: Vec<LogTry>,
-    /// The log of each entry in `tries`; what the logs panel shows.
-    logs: Arc<[Log]>,
-    /// When the user last opened these logs: a fetch started before then
-    /// cannot mark a try complete, so the opening still fetches every try.
-    opened: u64,
-}
-
-impl TaskLogs {
-    fn has_complete(&self, try_number: u32) -> bool {
-        self.tries
-            .iter()
-            .any(|stored| stored.try_number == try_number && stored.complete)
-    }
-
-    /// Replace the logs of the fetched tries, keeping the others. A fetch
-    /// started before the logs were last opened leaves its tries incomplete.
-    fn merge(&self, started: u64, mut fetched: Vec<(LogTry, Log)>) -> Self {
-        if started <= self.opened {
-            for (log_try, _) in &mut fetched {
-                log_try.complete = false;
-            }
-        }
-        let mut merged: Vec<(LogTry, Log)> = self
-            .tries
-            .iter()
-            .copied()
-            .zip(self.logs.iter().cloned())
-            .filter(|(stored, _)| {
-                !fetched
-                    .iter()
-                    .any(|(log_try, _)| log_try.try_number == stored.try_number)
-            })
-            .collect();
-        merged.extend(fetched);
-        merged.sort_by_key(|(log_try, _)| log_try.try_number);
-        let (tries, logs): (Vec<LogTry>, Vec<Log>) = merged.into_iter().unzip();
-        Self {
-            tries,
-            logs: logs.into(),
-            opened: self.opened,
-        }
     }
 }
 
@@ -227,114 +211,6 @@ impl Fetched {
     }
 }
 
-/// Identifies one patched change, so the server's answer to its request
-/// settles exactly that change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PatchId(u64);
-
-#[derive(Clone, Debug)]
-struct PendingPatch {
-    id: PatchId,
-    patch: Patch,
-    /// The last fetch started when the server confirmed the change; fetches
-    /// started later already include it.
-    settled_at: Option<u64>,
-    /// A newer change to the same row was confirmed and fetched while this
-    /// one was in flight; it shows again only if the server confirms it.
-    superseded: bool,
-}
-
-/// A change the user made that is shown before the server confirms it.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Patch {
-    DagPaused {
-        dag_id: DagId,
-        is_paused: bool,
-    },
-    DagRunState {
-        run: DagRunKey,
-        state: DagRunState,
-    },
-    TaskInstanceState {
-        task_instance: TaskInstanceKey,
-        state: TaskInstanceState,
-    },
-}
-
-impl Patch {
-    /// Whether `fetched` returns the rows this patch changes, so a newer
-    /// fetch of it can replace the patch.
-    fn is_covered_by(&self, fetched: &Fetched) -> bool {
-        match (self, fetched) {
-            (Patch::DagPaused { .. }, Fetched::Dags(_)) => true,
-            (Patch::DagRunState { run, .. }, Fetched::DagRuns { dag_id, .. }) => {
-                run.dag_id == *dag_id
-            }
-            (
-                Patch::TaskInstanceState { task_instance, .. },
-                Fetched::TaskInstances { run, .. },
-            ) => task_instance.run == *run,
-            _ => false,
-        }
-    }
-
-    /// Whether both patches change the same field of the same row.
-    fn changes_same_row(&self, other: &Patch) -> bool {
-        match (self, other) {
-            (Patch::DagPaused { dag_id: a, .. }, Patch::DagPaused { dag_id: b, .. }) => a == b,
-            (Patch::DagRunState { run: a, .. }, Patch::DagRunState { run: b, .. }) => a == b,
-            (
-                Patch::TaskInstanceState {
-                    task_instance: a, ..
-                },
-                Patch::TaskInstanceState {
-                    task_instance: b, ..
-                },
-            ) => a == b,
-            _ => false,
-        }
-    }
-
-    fn apply_to(&self, env: &mut EnvironmentData) {
-        match self {
-            Patch::DagPaused { dag_id, is_paused } => {
-                env.dags = patched(
-                    &env.dags,
-                    |dag| dag.dag_id == *dag_id,
-                    |dag| {
-                        dag.is_paused = *is_paused;
-                    },
-                );
-            }
-            Patch::DagRunState { run, state } => {
-                if let Some(runs) = env.dag_runs.get_mut(&run.dag_id) {
-                    *runs = patched(
-                        runs,
-                        |row| row.dag_run_id == run.dag_run_id,
-                        |row| {
-                            row.state = state.clone();
-                        },
-                    );
-                }
-            }
-            Patch::TaskInstanceState {
-                task_instance: key,
-                state,
-            } => {
-                if let Some(instances) = env.task_instances.get_mut(&key.run) {
-                    *instances = patched(
-                        instances,
-                        |ti| ti.task_id == key.task_id && ti.map_index == key.map_index,
-                        |ti| {
-                            ti.state = Some(state.clone());
-                        },
-                    );
-                }
-            }
-        }
-    }
-}
-
 /// A copy of `rows` with `change` applied to the rows that match.
 fn patched<T: Clone>(
     rows: &[T],
@@ -398,33 +274,7 @@ impl EnvironmentStateContainer {
             }
             *newest = ticket.started;
         }
-        // A settled patch gives way to a fetch started after the server
-        // confirmed it, but only one that returns the rows it changes.
-        let gives_way = |pending: &PendingPatch| {
-            pending.patch.is_covered_by(&fetched)
-                && pending
-                    .settled_at
-                    .is_some_and(|settled| ticket.started > settled)
-        };
-        let retired: Vec<(PatchId, Patch)> = env
-            .pending
-            .iter()
-            .filter(|pending| gives_way(pending))
-            .map(|pending| (pending.id, pending.patch.clone()))
-            .collect();
-        env.pending.retain(|pending| !gives_way(pending));
-        // An older change to the same row that is still in flight stops
-        // showing: the newer one was most likely applied after it. It is
-        // kept, as the server may yet confirm it after this fetch started.
-        for pending in &mut env.pending {
-            if pending.settled_at.is_none()
-                && retired
-                    .iter()
-                    .any(|(id, newer)| pending.id.0 < id.0 && pending.patch.changes_same_row(newer))
-            {
-                pending.superseded = true;
-            }
-        }
+        env.pending.give_way(&fetched, ticket.started);
         // Store the fetched rows in display order; `rebuild_views` derives
         // what panels show from them.
         match fetched {
@@ -479,13 +329,8 @@ impl EnvironmentStateContainer {
         self.next_patch += 1;
         let id = PatchId(self.next_patch);
         if let Some(env) = self.environments.get_mut(environment) {
-            patch.apply_to(env);
-            env.pending.push(PendingPatch {
-                id,
-                patch,
-                settled_at: None,
-                superseded: false,
-            });
+            env.show(&patch);
+            env.pending.push(id, patch);
         }
         id
     }
@@ -498,18 +343,7 @@ impl EnvironmentStateContainer {
         let Some(env) = self.environments.get_mut(environment) else {
             return;
         };
-        if succeeded {
-            if let Some(pending) = env.pending.iter_mut().find(|p| p.id == id) {
-                pending.settled_at = Some(now);
-                if pending.superseded {
-                    // Confirmed after a newer change to its row: the server
-                    // may hold this one, until a later fetch says otherwise.
-                    pending.superseded = false;
-                    env.rebuild_views();
-                }
-            }
-        } else {
-            env.pending.retain(|p| p.id != id);
+        if env.pending.settle(id, succeeded, now) {
             env.rebuild_views();
         }
     }
@@ -556,16 +390,12 @@ impl EnvironmentStateContainer {
     pub fn task_logs(&self, task_instance: &TaskInstanceKey) -> Arc<[Log]> {
         self.get_active_environment()
             .and_then(|env| env.task_logs.get(task_instance))
-            .map(|logs| Arc::clone(&logs.logs))
+            .map(TaskLogs::logs)
             .unwrap_or_default()
     }
 
     /// The user opened the logs of a task instance in the active environment:
-    /// fetch every try again, even those whose log was complete. Airflow can
-    /// answer a log request with a diagnostic (say, its log server was down)
-    /// that would otherwise be kept as the complete log. The cached logs stay
-    /// on screen until the new ones arrive. A fetch already in flight does not
-    /// count: it may have started before the log server recovered.
+    /// fetch every try again (see [`TaskLogs::open`]).
     pub fn open_logs(&mut self, task_instance: &TaskInstanceKey) {
         let opened = self.next_ticket;
         let Some(env) = self
@@ -575,17 +405,14 @@ impl EnvironmentStateContainer {
         else {
             return;
         };
-        let logs = env.task_logs.entry(task_instance.clone()).or_default();
-        logs.opened = opened;
-        for log_try in &mut logs.tries {
-            log_try.complete = false;
-        }
+        env.task_logs
+            .entry(task_instance.clone())
+            .or_default()
+            .open(opened);
     }
 
     /// The tries, up to `latest_try`, of a task instance in `environment`
-    /// whose logs still need fetching: every try but those whose log was
-    /// complete when it was fetched. A try's log is complete once a later try
-    /// exists, or once the task instance has finished.
+    /// whose logs still need fetching (see [`TaskLogs::tries_to_fetch`]).
     pub fn log_tries_to_fetch(
         &self,
         environment: &str,
@@ -605,13 +432,9 @@ impl EnvironmentStateContainer {
             })
             .and_then(|instance| instance.state.as_ref())
             .is_some_and(TaskInstanceState::is_finished);
-        (1..=latest_try)
-            .filter(|&try_number| !stored.is_some_and(|logs| logs.has_complete(try_number)))
-            .map(|try_number| LogTry {
-                try_number,
-                complete: try_number < latest_try || finished,
-            })
-            .collect()
+        stored
+            .unwrap_or(&TaskLogs::default())
+            .tries_to_fetch(latest_try, finished)
     }
 
     /// The ids of the DAGs cached for `environment`.
@@ -663,57 +486,11 @@ impl Default for EnvironmentStateContainer {
 
 #[cfg(test)]
 mod tests {
-    use flowrs_config::FlowrsConfig;
     use time::macros::datetime;
-    use time::OffsetDateTime;
 
     use super::*;
-    use crate::airflow::graph::TaskGraph;
     use crate::airflow::model::common::Task;
-
-    /// A cache with `prod` (active) and `dev`.
-    fn cache() -> EnvironmentStateContainer {
-        let config = FlowrsConfig::parse_toml(
-            r#"
-            [[servers]]
-            name = "dev"
-            endpoint = "http://localhost:8081"
-            [servers.auth.Basic]
-            username = "airflow"
-            password = "airflow"
-
-            [[servers]]
-            name = "prod"
-            endpoint = "http://localhost:8080"
-            [servers.auth.Basic]
-            username = "airflow"
-            password = "airflow"
-            "#,
-        )
-        .unwrap();
-        let mut cache = EnvironmentStateContainer::new();
-        for server in &config.servers {
-            cache.activate(server).unwrap();
-        }
-        cache
-    }
-
-    fn monday() -> DagRunKey {
-        DagRunKey::new("a", "monday")
-    }
-
-    fn extract() -> TaskInstanceKey {
-        TaskInstanceKey::new(monday(), "extract", -1)
-    }
-
-    fn run(dag_run_id: &str, logical_date: OffsetDateTime) -> DagRun {
-        DagRun {
-            dag_id: "a".into(),
-            dag_run_id: dag_run_id.into(),
-            logical_date: Some(logical_date),
-            ..Default::default()
-        }
-    }
+    use crate::app::state::fixtures::{cache, fetch_runs, monday, run, task_instance};
 
     fn run_ids(cache: &EnvironmentStateContainer) -> Vec<String> {
         cache
@@ -759,162 +536,6 @@ mod tests {
         assert_eq!(run_ids(&cache), Vec::<String>::new());
         cache.active_environment = Some("dev".into());
         assert_eq!(run_ids(&cache), ["from_dev"]);
-    }
-
-    fn fetch_runs(cache: &mut EnvironmentStateContainer, ticket: &FetchTicket, runs: Vec<DagRun>) {
-        cache.apply(
-            ticket,
-            Fetched::DagRuns {
-                dag_id: "a".into(),
-                dag_runs: runs,
-            },
-        );
-    }
-
-    fn mark_monday_failed() -> Patch {
-        Patch::DagRunState {
-            run: monday(),
-            state: DagRunState::Failed,
-        }
-    }
-
-    fn monday_state(cache: &EnvironmentStateContainer) -> DagRunState {
-        cache.dag_runs(&"a".into())[0].state.clone()
-    }
-
-    #[test]
-    fn a_marked_dag_run_shows_its_new_state_at_once() {
-        let mut cache = cache();
-        let ticket = cache.begin_fetch("prod");
-        fetch_runs(
-            &mut cache,
-            &ticket,
-            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-        );
-
-        cache.patch("prod", mark_monday_failed());
-
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
-    }
-
-    #[test]
-    fn a_refresh_already_in_flight_keeps_the_mark() {
-        let mut cache = cache();
-        let first = cache.begin_fetch("prod");
-        fetch_runs(
-            &mut cache,
-            &first,
-            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-        );
-        let in_flight = cache.begin_fetch("prod");
-
-        cache.patch("prod", mark_monday_failed());
-        fetch_runs(
-            &mut cache,
-            &in_flight,
-            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-        );
-
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
-    }
-
-    #[test]
-    fn a_refresh_started_after_the_mark_succeeded_shows_the_server_state() {
-        let mut cache = cache();
-        let first = cache.begin_fetch("prod");
-        fetch_runs(
-            &mut cache,
-            &first,
-            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-        );
-        let marked = cache.patch("prod", mark_monday_failed());
-        let before_settling = cache.begin_fetch("prod");
-
-        cache.settle("prod", marked, true);
-        let after_settling = cache.begin_fetch("prod");
-        let mut succeeded = run("monday", datetime!(2026-10-05 00:00 UTC));
-        succeeded.state = DagRunState::Success;
-        fetch_runs(
-            &mut cache,
-            &before_settling,
-            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-        );
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
-        fetch_runs(&mut cache, &after_settling, vec![succeeded]);
-
-        assert_eq!(monday_state(&cache), DagRunState::Success);
-    }
-
-    #[test]
-    fn a_mark_the_server_rejected_is_undone() {
-        let mut cache = cache();
-        let first = cache.begin_fetch("prod");
-        let mut running = run("monday", datetime!(2026-10-05 00:00 UTC));
-        running.state = DagRunState::Running;
-        fetch_runs(&mut cache, &first, vec![running]);
-        let marked = cache.patch("prod", mark_monday_failed());
-
-        cache.settle("prod", marked, false);
-
-        assert_eq!(monday_state(&cache), DagRunState::Running);
-    }
-
-    #[test]
-    fn a_paused_dag_shows_as_paused_at_once_and_after_a_stale_refresh() {
-        let mut cache = cache();
-        let dag = Dag {
-            dag_id: "a".into(),
-            ..Default::default()
-        };
-        let first = cache.begin_fetch("prod");
-        cache.apply(&first, Fetched::Dags(vec![dag.clone()]));
-        let in_flight = cache.begin_fetch("prod");
-
-        cache.patch(
-            "prod",
-            Patch::DagPaused {
-                dag_id: "a".into(),
-                is_paused: true,
-            },
-        );
-        assert!(cache.dags()[0].is_paused);
-        cache.apply(&in_flight, Fetched::Dags(vec![dag]));
-
-        assert!(cache.dags()[0].is_paused);
-    }
-
-    fn task_instance(task_id: &str) -> TaskInstance {
-        TaskInstance {
-            dag_id: "a".into(),
-            dag_run_id: "monday".into(),
-            task_id: task_id.into(),
-            map_index: -1,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn a_marked_task_instance_shows_its_new_state_at_once() {
-        let mut cache = cache();
-        let ticket = cache.begin_fetch("prod");
-        cache.apply(
-            &ticket,
-            Fetched::TaskInstances {
-                run: monday(),
-                task_instances: vec![task_instance("extract")],
-            },
-        );
-
-        cache.patch(
-            "prod",
-            Patch::TaskInstanceState {
-                task_instance: extract(),
-                state: TaskInstanceState::Failed,
-            },
-        );
-
-        let instances = cache.task_instances(&monday());
-        assert_eq!(instances[0].state, Some(TaskInstanceState::Failed));
     }
 
     #[test]
@@ -977,122 +598,6 @@ mod tests {
     }
 
     #[test]
-    fn a_patch_lands_in_the_environment_it_was_made_for() {
-        let mut cache = cache();
-        for environment in ["prod", "dev"] {
-            let ticket = cache.begin_fetch(environment);
-            fetch_runs(
-                &mut cache,
-                &ticket,
-                vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-            );
-        }
-
-        cache.patch("dev", mark_monday_failed());
-
-        assert_eq!(monday_state(&cache), DagRunState::Unknown);
-        cache.active_environment = Some("dev".into());
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
-    }
-
-    #[test]
-    fn a_settled_mark_survives_a_fetch_that_does_not_return_its_rows() {
-        let mut cache = cache();
-        let first = cache.begin_fetch("prod");
-        fetch_runs(
-            &mut cache,
-            &first,
-            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-        );
-        let marked = cache.patch("prod", mark_monday_failed());
-        cache.settle("prod", marked, true);
-
-        let later = cache.begin_fetch("prod");
-        cache.apply(
-            &later,
-            Fetched::TaskInstances {
-                run: monday(),
-                task_instances: vec![],
-            },
-        );
-
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
-    }
-
-    #[test]
-    fn settling_a_change_leaves_the_same_change_in_another_environment_alone() {
-        let mut cache = cache();
-        let mut marked = None;
-        for environment in ["prod", "dev"] {
-            let ticket = cache.begin_fetch(environment);
-            fetch_runs(
-                &mut cache,
-                &ticket,
-                vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-            );
-            let id = cache.patch(environment, mark_monday_failed());
-            if environment == "prod" {
-                marked = Some(id);
-            }
-        }
-
-        cache.settle("prod", marked.unwrap(), false);
-
-        cache.active_environment = Some("dev".into());
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
-    }
-
-    #[test]
-    fn each_mark_is_settled_by_its_own_request() {
-        let mut cache = cache();
-        let first = cache.begin_fetch("prod");
-        fetch_runs(
-            &mut cache,
-            &first,
-            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-        );
-        let mark_success = Patch::DagRunState {
-            run: monday(),
-            state: DagRunState::Success,
-        };
-
-        let first_failed = cache.patch("prod", mark_monday_failed());
-        let success = cache.patch("prod", mark_success);
-        let second_failed = cache.patch("prod", mark_monday_failed());
-        cache.settle("prod", second_failed, true);
-        cache.settle("prod", success, true);
-        cache.settle("prod", first_failed, false);
-
-        // The last mark the server accepted was Failed.
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
-    }
-
-    #[test]
-    fn an_older_mark_gives_way_once_a_newer_one_is_confirmed() {
-        let mut cache = cache();
-        let first = cache.begin_fetch("prod");
-        fetch_runs(
-            &mut cache,
-            &first,
-            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-        );
-        let mark_success = Patch::DagRunState {
-            run: monday(),
-            state: DagRunState::Success,
-        };
-        let _failed = cache.patch("prod", mark_monday_failed());
-        let success = cache.patch("prod", mark_success);
-
-        cache.settle("prod", success, true);
-        let after_settling = cache.begin_fetch("prod");
-        let mut succeeded = run("monday", datetime!(2026-10-05 00:00 UTC));
-        succeeded.state = DagRunState::Success;
-        fetch_runs(&mut cache, &after_settling, vec![succeeded]);
-
-        assert_eq!(monday_state(&cache), DagRunState::Success);
-    }
-
-    #[test]
     fn a_fetch_that_started_earlier_does_not_overwrite_a_newer_one() {
         let mut cache = cache();
         let older = cache.begin_fetch("prod");
@@ -1139,215 +644,5 @@ mod tests {
         );
 
         assert_eq!(cache.dag_runs(&"b".into()).len(), 1);
-    }
-
-    #[test]
-    fn an_older_mark_confirmed_after_a_fetch_started_still_shows() {
-        let mut cache = cache();
-        let first = cache.begin_fetch("prod");
-        fetch_runs(
-            &mut cache,
-            &first,
-            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-        );
-        let mark_success = Patch::DagRunState {
-            run: monday(),
-            state: DagRunState::Success,
-        };
-        let failed = cache.patch("prod", mark_monday_failed());
-        let success = cache.patch("prod", mark_success);
-        cache.settle("prod", success, true);
-        let snapshot = cache.begin_fetch("prod");
-
-        // The server applied Failed last, after the snapshot was read.
-        cache.settle("prod", failed, true);
-        let mut succeeded = run("monday", datetime!(2026-10-05 00:00 UTC));
-        succeeded.state = DagRunState::Success;
-        fetch_runs(&mut cache, &snapshot, vec![succeeded]);
-
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
-    }
-
-    #[test]
-    fn an_older_mark_confirmed_after_it_gave_way_shows_again() {
-        let mut cache = cache();
-        let first = cache.begin_fetch("prod");
-        fetch_runs(
-            &mut cache,
-            &first,
-            vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
-        );
-        let mark_success = Patch::DagRunState {
-            run: monday(),
-            state: DagRunState::Success,
-        };
-        let failed = cache.patch("prod", mark_monday_failed());
-        let success = cache.patch("prod", mark_success);
-        cache.settle("prod", success, true);
-        let snapshot = cache.begin_fetch("prod");
-        let mut succeeded = run("monday", datetime!(2026-10-05 00:00 UTC));
-        succeeded.state = DagRunState::Success;
-        fetch_runs(&mut cache, &snapshot, vec![succeeded]);
-        assert_eq!(monday_state(&cache), DagRunState::Success);
-
-        // Its confirmation arrives late: the server may have applied it last.
-        cache.settle("prod", failed, true);
-
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
-    }
-
-    fn extract_logs(cache: &EnvironmentStateContainer) -> Vec<String> {
-        cache
-            .task_logs(&extract())
-            .iter()
-            .map(|log| log.content.clone())
-            .collect()
-    }
-
-    fn tries_to_fetch(cache: &EnvironmentStateContainer, latest_try: u32) -> Vec<LogTry> {
-        cache.log_tries_to_fetch("prod", &extract(), latest_try)
-    }
-
-    fn fetch_logs(cache: &mut EnvironmentStateContainer, logs: Vec<(LogTry, &str)>) {
-        let ticket = cache.begin_fetch("prod");
-        cache.apply(
-            &ticket,
-            Fetched::TaskLogs {
-                task_instance: extract(),
-                logs: logs
-                    .into_iter()
-                    .map(|(log_try, content)| {
-                        (
-                            log_try,
-                            Log {
-                                content: content.to_string(),
-                            },
-                        )
-                    })
-                    .collect(),
-            },
-        );
-    }
-
-    fn extract_is(cache: &mut EnvironmentStateContainer, state: TaskInstanceState) {
-        let ticket = cache.begin_fetch("prod");
-        cache.apply(
-            &ticket,
-            Fetched::TaskInstances {
-                run: monday(),
-                task_instances: vec![TaskInstance {
-                    state: Some(state),
-                    ..task_instance("extract")
-                }],
-            },
-        );
-    }
-
-    const fn complete(try_number: u32) -> LogTry {
-        LogTry {
-            try_number,
-            complete: true,
-        }
-    }
-
-    const fn growing(try_number: u32) -> LogTry {
-        LogTry {
-            try_number,
-            complete: false,
-        }
-    }
-
-    #[test]
-    fn a_try_with_a_newer_try_after_it_is_fetched_once() {
-        let mut cache = cache();
-        assert_eq!(tries_to_fetch(&cache, 2), [complete(1), growing(2)]);
-
-        fetch_logs(
-            &mut cache,
-            vec![(complete(1), "first"), (growing(2), "second")],
-        );
-
-        assert_eq!(tries_to_fetch(&cache, 2), [growing(2)]);
-    }
-
-    #[test]
-    fn the_last_try_of_a_finished_task_is_fetched_once() {
-        let mut cache = cache();
-        extract_is(&mut cache, TaskInstanceState::Success);
-        assert_eq!(tries_to_fetch(&cache, 1), [complete(1)]);
-
-        fetch_logs(&mut cache, vec![(complete(1), "done")]);
-
-        assert_eq!(tries_to_fetch(&cache, 1), []);
-    }
-
-    #[test]
-    fn the_last_try_of_a_running_task_is_fetched_every_time() {
-        let mut cache = cache();
-        extract_is(&mut cache, TaskInstanceState::Running);
-
-        fetch_logs(&mut cache, vec![(growing(1), "started")]);
-
-        assert_eq!(tries_to_fetch(&cache, 1), [growing(1)]);
-    }
-
-    #[test]
-    fn a_task_waiting_to_retry_has_not_finished_its_tries() {
-        let mut cache = cache();
-        extract_is(&mut cache, TaskInstanceState::UpForRetry);
-
-        assert_eq!(tries_to_fetch(&cache, 1), [growing(1)]);
-    }
-
-    #[test]
-    fn refetched_tries_replace_their_log_and_keep_the_others() {
-        let mut cache = cache();
-        fetch_logs(
-            &mut cache,
-            vec![(complete(1), "first"), (growing(2), "sec")],
-        );
-
-        fetch_logs(&mut cache, vec![(growing(2), "second")]);
-
-        assert_eq!(extract_logs(&cache), ["first", "second"]);
-    }
-
-    #[test]
-    fn opening_the_logs_again_fetches_complete_tries_again() {
-        let mut cache = cache();
-        extract_is(&mut cache, TaskInstanceState::Success);
-        fetch_logs(
-            &mut cache,
-            vec![(complete(1), "*** Could not read served logs")],
-        );
-
-        cache.open_logs(&extract());
-
-        assert_eq!(tries_to_fetch(&cache, 1), [complete(1)]);
-        assert_eq!(extract_logs(&cache), ["*** Could not read served logs"]);
-    }
-
-    #[test]
-    fn a_fetch_started_before_the_logs_were_opened_does_not_complete_a_try() {
-        let mut cache = cache();
-        extract_is(&mut cache, TaskInstanceState::Success);
-        let in_flight = cache.begin_fetch("prod");
-
-        cache.open_logs(&extract());
-        cache.apply(
-            &in_flight,
-            Fetched::TaskLogs {
-                task_instance: extract(),
-                logs: vec![(
-                    complete(1),
-                    Log {
-                        content: "*** Could not read served logs".to_string(),
-                    },
-                )],
-            },
-        );
-
-        assert_eq!(tries_to_fetch(&cache, 1), [complete(1)]);
-        assert_eq!(extract_logs(&cache), ["*** Could not read served logs"]);
     }
 }

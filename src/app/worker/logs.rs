@@ -3,7 +3,8 @@ use log::debug;
 
 use super::Context;
 use crate::airflow::model::common::TaskInstanceKey;
-use crate::app::state::environment_state::{Fetched, LogTry};
+use crate::app::state::environment_state::Fetched;
+use crate::app::state::task_logs::LogTry;
 use crate::app::state::Outcome;
 
 /// Handle fetching the logs of a task instance, for the given tries.

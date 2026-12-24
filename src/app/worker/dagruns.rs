@@ -3,7 +3,8 @@ use log::debug;
 use super::Context;
 use crate::airflow::model::common::{DagId, DagRunKey};
 use crate::app::model::dagruns::popup::mark::MarkState;
-use crate::app::state::environment_state::{Fetched, PatchId};
+use crate::app::state::environment_state::Fetched;
+use crate::app::state::pending::PatchId;
 use crate::app::state::Outcome;
 
 /// Handle updating the list of DAG runs for a specific DAG.

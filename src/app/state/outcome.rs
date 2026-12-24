@@ -9,7 +9,8 @@ use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
 use crate::app::navigation::{Level, Selection};
 use crate::app::worker::Refresh;
 
-use super::environment_state::{FetchTicket, Fetched, PatchId};
+use super::environment_state::{FetchTicket, Fetched};
+use super::pending::PatchId;
 use super::App;
 
 /// A result of a worker request, for the environment it was sent from.
