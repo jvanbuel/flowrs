@@ -53,6 +53,8 @@ impl FilterableField {
 /// ```ignore
 /// impl_filterable! {
 ///     Dag,
+///     plural: "DAGs",
+///     none_exist: "This environment has no DAGs",
 ///     primary: dag_id => |s| Some(s.dag_id.clone()),
 ///     fields: [
 ///         is_paused: enum["true", "false"] => |s| Some(s.is_paused.to_string()),
@@ -66,6 +68,8 @@ impl FilterableField {
 macro_rules! impl_filterable {
     (
         $type:ty,
+        plural: $plural:literal,
+        none_exist: $none_exist:literal,
         primary: $primary_field:ident => $primary_accessor:expr,
         fields: [
             $( $field_name:ident $(: enum[$($variant:literal),+ $(,)?])? => $accessor:expr ),* $(,)?
@@ -75,6 +79,9 @@ macro_rules! impl_filterable {
         $(, row_key: $row_key:expr)? $(,)?
     ) => {
         impl $crate::app::model::filter::Filterable for $type {
+            const PLURAL: &'static str = $plural;
+            const NONE_EXIST: &'static str = $none_exist;
+
             fn filterable_fields() -> Vec<$crate::app::model::filter::FilterableField> {
                 vec![
                     $crate::app::model::filter::FilterableField::primary(stringify!($primary_field)),
@@ -135,6 +142,12 @@ macro_rules! impl_filterable {
 
 /// Trait for types that can be filtered in the TUI
 pub trait Filterable {
+    /// What the rows are called, as in "No DAGs match".
+    const PLURAL: &'static str;
+
+    /// Shown instead of rows when there are none at all.
+    const NONE_EXIST: &'static str;
+
     /// Returns all filterable fields with their metadata.
     /// The first field marked as primary (via `FilterableField::primary()`) is used as the default.
     fn filterable_fields() -> Vec<FilterableField>;

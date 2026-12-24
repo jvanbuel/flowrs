@@ -11,6 +11,8 @@ use flowrs_config::AirflowConfig;
 
 impl_filterable! {
     Dag,
+    plural: "DAGs",
+    none_exist: "This environment has no DAGs",
     primary: dag_id => |s: &Dag| Some(s.dag_id.to_string()),
     fields: [
         is_paused: enum["true", "false"] => |s: &Dag| Some(s.is_paused.to_string()),
@@ -23,6 +25,8 @@ impl_filterable! {
 
 impl_filterable! {
     DagRun,
+    plural: "runs",
+    none_exist: "No runs yet, press t to trigger one",
     primary: dag_run_id => |s: &DagRun| Some(s.dag_run_id.to_string()),
     fields: [
         state: enum["running", "success", "failed", "queued", "up_for_retry"] => |s: &DagRun| Some(s.state.to_string()),
@@ -32,6 +36,8 @@ impl_filterable! {
 
 impl_filterable! {
     TaskInstance,
+    plural: "tasks",
+    none_exist: "This run has no tasks",
     primary: task_id => |s: &TaskInstance| Some(s.task_id.to_string()),
     fields: [
         state: enum[
@@ -47,6 +53,8 @@ impl_filterable! {
 
 impl_filterable! {
     AirflowConfig,
+    plural: "environments",
+    none_exist: "No environments yet, add one with: flowrs config add",
     primary: name => |s: &AirflowConfig| Some(s.name.clone()),
     fields: [
         endpoint => |s: &AirflowConfig| Some(s.endpoint.clone()),

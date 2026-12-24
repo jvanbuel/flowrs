@@ -38,6 +38,8 @@ pub struct FilterableTable<T> {
     /// Put the cursor on the first row once the view has rows; set when the
     /// table's content is about to belong to a different selection.
     select_first_row: bool,
+    /// Whether the items are known; until then, an empty table is loading.
+    loaded: bool,
     /// The last key was a lone `g`, so another `g` jumps to the top.
     pending_g: bool,
 }
@@ -57,6 +59,7 @@ impl<T: Filterable> FilterableTable<T> {
             filter: FilterStateMachine::new(T::primary_field()),
             visual_anchor: None,
             select_first_row: false,
+            loaded: false,
             pending_g: false,
         }
     }
@@ -70,8 +73,17 @@ impl<T: Filterable> FilterableTable<T> {
     pub fn set_items(&mut self, items: impl Into<Arc<[T]>>) {
         self.refresh_view(|table| {
             table.all = items.into();
+            table.loaded = true;
             table.update_suggestions();
         });
+    }
+
+    /// Show the items a fetch returned, or none while there is no result yet.
+    pub fn set_fetched_items(&mut self, items: Option<Arc<[T]>>) {
+        match items {
+            Some(items) => self.set_items(items),
+            None => self.clear(),
+        }
     }
 
     /// Apply a change to the items or the filter and recompute the view,
@@ -123,9 +135,11 @@ impl<T: Filterable> FilterableTable<T> {
     }
 
     /// Remove all items, along with the selection and any visual-mode anchor
-    /// that pointed into them. The filter text is kept.
+    /// that pointed into them, until the items to show are known. The filter
+    /// text is kept.
     pub fn clear(&mut self) {
         self.all = Arc::default();
+        self.loaded = false;
         self.view = StatefulTable::new(Vec::new());
         self.visual_anchor = None;
     }
@@ -323,6 +337,9 @@ fn distinct(values: impl Iterator<Item = String>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::KeyModifiers;
+    use ratatui::layout::{Constraint, Rect};
+
     use super::*;
     use crate::app::model::filter::FilterableField;
 
@@ -333,6 +350,9 @@ mod tests {
     }
 
     impl Filterable for TestItem {
+        const PLURAL: &'static str = "items";
+        const NONE_EXIST: &'static str = "No items yet";
+
         fn filterable_fields() -> Vec<FilterableField> {
             vec![
                 FilterableField::primary("id"),
@@ -603,6 +623,35 @@ mod tests {
             table.handle_visual_mode_key(KeyCode::Char('x')),
             KeyResult::Ignored
         ));
+    }
+
+    #[test]
+    fn an_empty_table_says_why() {
+        let shown = |table: &mut FilterableTable<TestItem>| {
+            let area = Rect::new(0, 0, 40, 6);
+            let mut buf = ratatui::buffer::Buffer::empty(area);
+            let columns = [("Id", Constraint::Fill(1))];
+            let commands = &crate::app::model::dags::commands::COMMANDS;
+            table.render_rows(area, &mut buf, commands, columns, |item| {
+                [item.id.clone().into()]
+            });
+            let row: String = (1..39).map(|x| buf[(x, 2)].symbol()).collect();
+            row.trim().to_string()
+        };
+        let mut table = FilterableTable::new();
+        assert_eq!(shown(&mut table), "Loading...");
+
+        table.set_fetched_items(Some(Arc::default()));
+        assert_eq!(shown(&mut table), "No items yet");
+
+        table.set_items(vec![item("a")]);
+        for code in [KeyCode::Char('/'), KeyCode::Char('z'), KeyCode::Enter] {
+            table.handle_filter_key(&KeyEvent::new(code, KeyModifiers::NONE));
+        }
+        assert_eq!(shown(&mut table), "No items match id:z");
+
+        table.set_fetched_items(None);
+        assert_eq!(shown(&mut table), "Loading...");
     }
 
     fn item(id: &str) -> TestItem {

@@ -43,6 +43,9 @@ mod tests {
     }
 
     impl Filterable for TestItem {
+        const PLURAL: &'static str = "items";
+        const NONE_EXIST: &'static str = "No items yet";
+
         fn primary_field() -> &'static str {
             "id"
         }

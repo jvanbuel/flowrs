@@ -2,7 +2,9 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Row, StatefulWidget, Table};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Paragraph, Row, StatefulWidget, Table, Widget, Wrap,
+};
 
 use crate::app::model::filter::Filterable;
 use crate::app::model::popup::commands_help::PanelCommands;
@@ -69,6 +71,32 @@ impl<T: Filterable> FilterableTable<T> {
             .block(block)
             .row_highlight_style(t.selected_row_style);
         StatefulWidget::render(table, area, buf, self.state_mut());
+
+        if self.is_empty() {
+            // Below the header and a blank line, inside the borders
+            let message_area = Rect {
+                x: area.x + 1,
+                y: area.y + 2,
+                width: area.width.saturating_sub(2),
+                height: area.height.saturating_sub(3),
+            };
+            Paragraph::new(self.empty_message())
+                .style(Style::default().fg(t.text_muted))
+                .centered()
+                .wrap(Wrap { trim: true })
+                .render(message_area, buf);
+        }
+    }
+
+    /// Why the table shows no rows.
+    fn empty_message(&self) -> String {
+        if !self.loaded {
+            return "Loading...".to_string();
+        }
+        match self.filter.filter_display() {
+            Some(filter) if !self.all.is_empty() => format!("No {} match {filter}", T::PLURAL),
+            _ => T::NONE_EXIST.to_string(),
+        }
     }
 
     /// Returns the style for a row based on its index and visual selection state.
