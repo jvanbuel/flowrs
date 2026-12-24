@@ -4,6 +4,7 @@ use google_cloud_auth::credentials::Builder;
 use log::{debug, info};
 use reqwest::header::AUTHORIZATION;
 use serde::Deserialize;
+use std::future::Future;
 use std::time::Duration;
 
 use crate::auth::AirflowAuth;
@@ -91,10 +92,7 @@ impl ComposerClient {
 
     /// Lists all active projects the user has access to
     pub async fn list_projects(&self, access_token: &str) -> Result<Vec<Project>> {
-        let mut all_projects = Vec::new();
-        let mut page_token: Option<String> = None;
-
-        loop {
+        let all_projects = collect_pages(|page_token| async move {
             let mut request = self
                 .http_client
                 .get(RESOURCE_MANAGER_URL)
@@ -118,20 +116,13 @@ impl ComposerClient {
                 anyhow::bail!("Failed to list projects: HTTP {status} - {body}");
             }
 
-            let projects_response: ProjectsResponse = response
+            let page: ProjectsResponse = response
                 .json()
                 .await
                 .context("Failed to parse projects response")?;
-
-            if let Some(projects) = projects_response.projects {
-                all_projects.extend(projects);
-            }
-
-            match projects_response.next_page_token {
-                Some(token) if !token.is_empty() => page_token = Some(token),
-                _ => break,
-            }
-        }
+            Ok((page.projects.unwrap_or_default(), page.next_page_token))
+        })
+        .await?;
 
         info!("Found {} GCP project(s)", all_projects.len());
         Ok(all_projects)
@@ -144,16 +135,14 @@ impl ComposerClient {
         region: &str,
         access_token: &str,
     ) -> Result<Vec<ComposerEnvironment>> {
-        let mut all_environments = Vec::new();
-        let mut page_token: Option<String> = None;
+        let url =
+            format!("{COMPOSER_API_URL}/projects/{project_id}/locations/{region}/environments");
+        let url = url.as_str();
 
-        loop {
-            let url =
-                format!("{COMPOSER_API_URL}/projects/{project_id}/locations/{region}/environments");
-
+        collect_pages(|page_token| async move {
             let mut request = self
                 .http_client
-                .get(&url)
+                .get(url)
                 .header(AUTHORIZATION, format!("Bearer {access_token}"));
 
             if let Some(token) = &page_token {
@@ -171,7 +160,7 @@ impl ComposerClient {
                 // Projects without the Composer API, or a region it does not
                 // serve, are expected while scanning: they have no environments.
                 debug!("Skipping region {region} for {project_id}: HTTP {status}");
-                return Ok(Vec::new());
+                return Ok((Vec::new(), None));
             }
             if !status.is_success() {
                 let body = response.text().await.unwrap_or_default();
@@ -181,22 +170,13 @@ impl ComposerClient {
                 );
             }
 
-            let environments_response: EnvironmentsResponse = response
+            let page: EnvironmentsResponse = response
                 .json()
                 .await
                 .context("Failed to parse environments response")?;
-
-            if let Some(environments) = environments_response.environments {
-                all_environments.extend(environments);
-            }
-
-            match environments_response.next_page_token {
-                Some(token) if !token.is_empty() => page_token = Some(token),
-                _ => break,
-            }
-        }
-
-        Ok(all_environments)
+            Ok((page.environments.unwrap_or_default(), page.next_page_token))
+        })
+        .await
     }
 
     /// Lists all Composer environments in a project across the specified
@@ -226,6 +206,25 @@ impl ComposerClient {
             }
         }
         (all_environments, errors)
+    }
+}
+
+/// Fetches pages until one has no token for the next. `fetch` gets the token
+/// of the page to fetch, `None` for the first.
+async fn collect_pages<T, F, Fut>(mut fetch: F) -> Result<Vec<T>>
+where
+    F: FnMut(Option<String>) -> Fut,
+    Fut: Future<Output = Result<(Vec<T>, Option<String>)>>,
+{
+    let mut items = Vec::new();
+    let mut page_token = None;
+    loop {
+        let (page, next_page_token) = fetch(page_token).await?;
+        items.extend(page);
+        page_token = next_page_token.filter(|token| !token.is_empty());
+        if page_token.is_none() {
+            return Ok(items);
+        }
     }
 }
 
@@ -374,6 +373,27 @@ pub async fn get_composer_environment_servers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn pages_are_read_until_there_is_no_next_token() {
+        for last in [None, Some(String::new())] {
+            let mut tokens = Vec::new();
+            let items = collect_pages(|token| {
+                let page = if token.is_none() {
+                    (vec![1, 2], Some("next".to_string()))
+                } else {
+                    (vec![3], last.clone())
+                };
+                tokens.push(token);
+                async move { Ok(page) }
+            })
+            .await
+            .unwrap();
+
+            assert_eq!(items, [1, 2, 3]);
+            assert_eq!(tokens, [None, Some("next".to_string())]);
+        }
+    }
 
     #[test]
     fn only_composer_being_unavailable_is_skipped() {

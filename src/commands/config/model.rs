@@ -5,11 +5,13 @@ use std::str::FromStr;
 use anyhow::Result;
 use clap::{Args, Parser};
 use flowrs_airflow::client::auth::check_helper_command;
-use flowrs_config::{AirflowAuth, CookieAuth, FlowrsConfig, ManagedService, Theme};
+use flowrs_config::{
+    AirflowAuth, BasicAuth, CookieAuth, FlowrsConfig, ManagedService, Theme, TokenSource,
+};
 use inquire::validator::Validation;
 use inquire::{Select, Text};
-use strum::Display;
-use strum::EnumIter;
+use log::info;
+use strum::{Display, EnumIter, IntoEnumIterator};
 use url::Url;
 
 #[derive(Parser, Debug)]
@@ -184,9 +186,31 @@ pub struct ManagedServiceCommand {
 
 type Command = Option<String>;
 
+/// Prompt for an authentication type and its credentials. A helper command is
+/// run once to check that it works.
+pub fn prompt_auth() -> Result<AirflowAuth> {
+    match Select::new("authentication type", ConfigOption::iter().collect()).prompt()? {
+        ConfigOption::BasicAuth => {
+            let username = Text::new("username").prompt()?;
+            let password = inquire::Password::new("password")
+                .with_display_toggle_enabled()
+                .prompt()?;
+            Ok(AirflowAuth::Basic(BasicAuth { username, password }))
+        }
+        ConfigOption::Token(_) => {
+            let cmd = Text::new("cmd").prompt()?;
+            info!("🔑 Running command: {cmd}");
+            let auth = AirflowAuth::Token(TokenSource::Command { cmd });
+            check_helper_command(&auth)?;
+            Ok(auth)
+        }
+        ConfigOption::Cookie => prompt_cookie_auth(),
+    }
+}
+
 /// Prompt for cookie authentication: either a pasted value or a helper command
-/// whose stdout is the `Cookie` header. Shared by `config add` and `config update`.
-pub fn prompt_cookie_auth() -> Result<AirflowAuth> {
+/// whose stdout is the `Cookie` header.
+fn prompt_cookie_auth() -> Result<AirflowAuth> {
     let source = Select::new(
         "cookie source",
         vec![

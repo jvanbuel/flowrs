@@ -1,16 +1,9 @@
 use std::path::PathBuf;
 
-use inquire::Select;
-use log::info;
-use strum::IntoEnumIterator;
-
 use super::model::AddCommand;
-use crate::commands::config::model::{prompt_cookie_auth, validate_endpoint, ConfigOption};
+use crate::commands::config::model::{prompt_auth, validate_endpoint};
 use anyhow::Result;
-use flowrs_airflow::client::auth::check_helper_command;
-use flowrs_config::{
-    AirflowAuth, AirflowConfig, AirflowVersion, BasicAuth, FlowrsConfig, TokenSource,
-};
+use flowrs_config::{AirflowConfig, AirflowVersion, FlowrsConfig};
 
 impl AddCommand {
     pub fn run(&self) -> Result<()> {
@@ -37,51 +30,14 @@ impl AddCommand {
             false
         };
 
-        let auth_type =
-            Select::new("authentication type", ConfigOption::iter().collect()).prompt()?;
-
-        let new_config = match auth_type {
-            ConfigOption::BasicAuth => {
-                let username = inquire::Text::new("username").prompt()?;
-                let password = inquire::Password::new("password")
-                    .with_display_toggle_enabled()
-                    .prompt()?;
-
-                AirflowConfig {
-                    name,
-                    endpoint,
-                    auth: AirflowAuth::Basic(BasicAuth { username, password }),
-                    managed: None,
-                    version,
-                    timeout_secs: 30,
-                    insecure,
-                }
-            }
-            ConfigOption::Token(_) => {
-                let cmd = inquire::Text::new("cmd").prompt()?;
-                info!("🔑 Running command: {cmd}");
-                let auth = AirflowAuth::Token(TokenSource::Command { cmd });
-                check_helper_command(&auth)?;
-
-                AirflowConfig {
-                    name,
-                    endpoint,
-                    auth,
-                    managed: None,
-                    version,
-                    timeout_secs: 30,
-                    insecure,
-                }
-            }
-            ConfigOption::Cookie => AirflowConfig {
-                name,
-                endpoint,
-                auth: prompt_cookie_auth()?,
-                managed: None,
-                version,
-                timeout_secs: 30,
-                insecure,
-            },
+        let new_config = AirflowConfig {
+            name,
+            endpoint,
+            auth: prompt_auth()?,
+            managed: None,
+            version,
+            timeout_secs: 30,
+            insecure,
         };
 
         let path = self.file.as_ref().map(PathBuf::from);
