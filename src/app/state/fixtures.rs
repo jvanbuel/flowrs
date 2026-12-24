@@ -6,7 +6,7 @@ use time::OffsetDateTime;
 use super::environment_state::{EnvironmentStateContainer, FetchTicket, Fetched};
 use crate::airflow::model::common::{DagRun, DagRunKey, TaskInstance, TaskInstanceKey};
 
-/// A cache with `prod` (active) and `dev`.
+/// A cache with the environments `prod` and `dev`.
 pub fn cache() -> EnvironmentStateContainer {
     let config = FlowrsConfig::parse_toml(
         r#"
@@ -28,7 +28,7 @@ pub fn cache() -> EnvironmentStateContainer {
     .unwrap();
     let mut cache = EnvironmentStateContainer::new();
     for server in &config.servers {
-        cache.activate(server).unwrap();
+        cache.connect(server).unwrap();
     }
     cache
 }

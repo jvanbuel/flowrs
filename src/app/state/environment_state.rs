@@ -232,7 +232,6 @@ fn patched<T: Clone>(
 #[derive(Debug, Clone)]
 pub struct EnvironmentStateContainer {
     pub environments: HashMap<EnvironmentKey, EnvironmentData>,
-    pub active_environment: Option<EnvironmentKey>,
     next_ticket: u64,
     next_patch: u64,
 }
@@ -241,7 +240,6 @@ impl EnvironmentStateContainer {
     pub fn new() -> Self {
         Self {
             environments: HashMap::new(),
-            active_environment: None,
             next_ticket: 0,
             next_patch: 0,
         }
@@ -258,11 +256,9 @@ impl EnvironmentStateContainer {
     }
 
     /// Store a fetch result in the environment that requested it. Returns
-    /// whether that environment is the active one, i.e. whether the visible
-    /// panels should be refreshed.
+    /// whether it was stored: a result older than the stored one is dropped.
     pub fn apply(&mut self, ticket: &FetchTicket, fetched: Fetched) -> bool {
-        let environment = ticket.environment();
-        let Some(env) = self.environments.get_mut(environment) else {
+        let Some(env) = self.environments.get_mut(ticket.environment()) else {
             return false;
         };
         // A result older than the one already stored for the same request
@@ -321,7 +317,7 @@ impl EnvironmentStateContainer {
             }
         }
         env.rebuild_views();
-        self.active_environment.as_deref() == Some(environment)
+        true
     }
 
     /// Show a change in `environment` before the server confirms it.
@@ -348,61 +344,63 @@ impl EnvironmentStateContainer {
         }
     }
 
-    /// The active environment's DAGs, by `dag_id`.
-    pub fn dags(&self) -> Arc<[Dag]> {
-        self.get_active_environment()
+    /// The DAGs of `environment`, by `dag_id`.
+    pub fn dags(&self, environment: &str) -> Arc<[Dag]> {
+        self.environments
+            .get(environment)
             .map(|env| Arc::clone(&env.dags))
             .unwrap_or_default()
     }
 
-    /// The active environment's DAG statistics, per DAG.
-    pub fn dag_stats(&self) -> Arc<HashMap<DagId, Vec<DagStatistic>>> {
-        self.get_active_environment()
+    /// The DAG statistics of `environment`, per DAG.
+    pub fn dag_stats(&self, environment: &str) -> Arc<HashMap<DagId, Vec<DagStatistic>>> {
+        self.environments
+            .get(environment)
             .map(|env| Arc::clone(&env.dag_stats))
             .unwrap_or_default()
     }
 
-    /// The active environment's runs of `dag_id`, newest first.
-    pub fn dag_runs(&self, dag_id: &DagId) -> Arc<[DagRun]> {
-        self.get_active_environment()
+    /// The runs of `dag_id` in `environment`, newest first.
+    pub fn dag_runs(&self, environment: &str, dag_id: &DagId) -> Arc<[DagRun]> {
+        self.environments
+            .get(environment)
             .and_then(|env| env.dag_runs.get(dag_id))
             .cloned()
             .unwrap_or_default()
     }
 
-    /// The active environment's task instances of one DAG run, in task graph
+    /// The task instances of one DAG run in `environment`, in task graph
     /// order once the DAG's graph is known.
-    pub fn task_instances(&self, run: &DagRunKey) -> Arc<[TaskInstance]> {
-        self.get_active_environment()
+    pub fn task_instances(&self, environment: &str, run: &DagRunKey) -> Arc<[TaskInstance]> {
+        self.environments
+            .get(environment)
             .and_then(|env| env.task_instances.get(run))
             .cloned()
             .unwrap_or_default()
     }
 
-    /// The active environment's task graph of `dag_id`, once fetched.
-    pub fn task_graph(&self, dag_id: &DagId) -> Option<Arc<TaskGraph>> {
-        self.get_active_environment()
+    /// The task graph of `dag_id` in `environment`, once fetched.
+    pub fn task_graph(&self, environment: &str, dag_id: &DagId) -> Option<Arc<TaskGraph>> {
+        self.environments
+            .get(environment)
             .and_then(|env| env.task_graphs.get(dag_id))
             .cloned()
     }
 
-    /// The active environment's logs of a task instance, one per try.
-    pub fn task_logs(&self, task_instance: &TaskInstanceKey) -> Arc<[Log]> {
-        self.get_active_environment()
+    /// The logs of a task instance in `environment`, one per try.
+    pub fn task_logs(&self, environment: &str, task_instance: &TaskInstanceKey) -> Arc<[Log]> {
+        self.environments
+            .get(environment)
             .and_then(|env| env.task_logs.get(task_instance))
             .map(TaskLogs::logs)
             .unwrap_or_default()
     }
 
-    /// The user opened the logs of a task instance in the active environment:
-    /// fetch every try again (see [`TaskLogs::open`]).
-    pub fn open_logs(&mut self, task_instance: &TaskInstanceKey) {
+    /// The user opened the logs of a task instance in `environment`: fetch
+    /// every try again (see [`TaskLogs::open`]).
+    pub fn open_logs(&mut self, environment: &str, task_instance: &TaskInstanceKey) {
         let opened = self.next_ticket;
-        let Some(env) = self
-            .active_environment
-            .as_ref()
-            .and_then(|key| self.environments.get_mut(key))
-        else {
+        let Some(env) = self.environments.get_mut(environment) else {
             return;
         };
         env.task_logs
@@ -451,29 +449,16 @@ impl EnvironmentStateContainer {
         env.dags.iter().find(|dag| dag.dag_id == *dag_id).cloned()
     }
 
-    pub fn get_active_environment(&self) -> Option<&EnvironmentData> {
-        self.active_environment
-            .as_ref()
-            .and_then(|key| self.environments.get(key))
-    }
-
-    pub fn set_active_environment(&mut self, key: EnvironmentKey) {
-        if self.environments.contains_key(&key) {
-            self.active_environment = Some(key);
-        }
-    }
-
-    /// Make `config`'s environment the active one, creating its client the
-    /// first time it is selected.
-    pub fn activate(&mut self, config: &AirflowConfig) -> anyhow::Result<()> {
+    /// Create the client for `config`'s environment, unless it has one.
+    pub fn connect(&mut self, config: &AirflowConfig) -> anyhow::Result<()> {
         let key = EnvironmentKey::from(config.name.clone());
-        if !self.environments.contains_key(&key) {
-            let client = FlowrsClient::new(config)
-                .map_err(|e| anyhow::anyhow!("Failed to connect to '{key}': {e}"))?;
-            self.environments
-                .insert(key.clone(), EnvironmentData::new(Arc::new(client)));
+        if self.environments.contains_key(&key) {
+            return Ok(());
         }
-        self.active_environment = Some(key);
+        let client = FlowrsClient::new(config)
+            .map_err(|e| anyhow::anyhow!("Failed to connect to '{key}': {e}"))?;
+        self.environments
+            .insert(key, EnvironmentData::new(Arc::new(client)));
         Ok(())
     }
 }
@@ -492,9 +477,9 @@ mod tests {
     use crate::airflow::model::common::Task;
     use crate::app::state::fixtures::{cache, fetch_runs, monday, run, task_instance};
 
-    fn run_ids(cache: &EnvironmentStateContainer) -> Vec<String> {
+    fn run_ids(cache: &EnvironmentStateContainer, environment: &str) -> Vec<String> {
         cache
-            .dag_runs(&"a".into())
+            .dag_runs(environment, &"a".into())
             .iter()
             .map(|r| r.dag_run_id.to_string())
             .collect()
@@ -516,15 +501,15 @@ mod tests {
             },
         );
 
-        assert_eq!(run_ids(&cache), ["tuesday", "monday"]);
+        assert_eq!(run_ids(&cache, "prod"), ["tuesday", "monday"]);
     }
 
     #[test]
-    fn a_result_for_an_inactive_environment_does_not_reach_the_active_one() {
+    fn a_result_is_stored_only_in_the_environment_that_requested_it() {
         let mut cache = cache();
         let ticket = cache.begin_fetch("dev");
 
-        let visible = cache.apply(
+        let stored = cache.apply(
             &ticket,
             Fetched::DagRuns {
                 dag_id: "a".into(),
@@ -532,10 +517,9 @@ mod tests {
             },
         );
 
-        assert!(!visible);
-        assert_eq!(run_ids(&cache), Vec::<String>::new());
-        cache.active_environment = Some("dev".into());
-        assert_eq!(run_ids(&cache), ["from_dev"]);
+        assert!(stored);
+        assert_eq!(run_ids(&cache, "prod"), Vec::<String>::new());
+        assert_eq!(run_ids(&cache, "dev"), ["from_dev"]);
     }
 
     #[test]
@@ -570,7 +554,7 @@ mod tests {
         );
 
         let order: Vec<String> = cache
-            .task_instances(&monday())
+            .task_instances("prod", &monday())
             .iter()
             .map(|ti| ti.task_id.to_string())
             .collect();
@@ -594,7 +578,7 @@ mod tests {
             vec![run("monday", datetime!(2026-10-05 00:00 UTC)), manual],
         );
 
-        assert_eq!(run_ids(&cache), ["manual", "monday"]);
+        assert_eq!(run_ids(&cache, "prod"), ["manual", "monday"]);
     }
 
     #[test]
@@ -617,7 +601,7 @@ mod tests {
             vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
         );
 
-        assert_eq!(run_ids(&cache), ["tuesday", "monday"]);
+        assert_eq!(run_ids(&cache, "prod"), ["tuesday", "monday"]);
     }
 
     #[test]
@@ -643,6 +627,6 @@ mod tests {
             },
         );
 
-        assert_eq!(cache.dag_runs(&"b".into()).len(), 1);
+        assert_eq!(cache.dag_runs("prod", &"b".into()).len(), 1);
     }
 }

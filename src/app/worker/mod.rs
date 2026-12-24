@@ -79,12 +79,12 @@ impl Default for Dispatcher {
 }
 
 impl Dispatcher {
-    /// Start a request for the active environment, unless the same refresh is
+    /// Start a request for the environment on screen, unless the same refresh is
     /// still running.
     pub fn send(&mut self, app: &mut App, message: impl Into<WorkerMessage>) {
         let message = message.into();
         // This needs no client, so it also works for an environment that is
-        // not the active one, or whose client was not built.
+        // not on screen, or whose client was not built.
         if let WorkerMessage::Action(Action::OpenEnvironment { name, endpoint }) = message {
             let results = self.results_tx.clone();
             self.tasks.spawn_blocking(move || {
@@ -92,7 +92,7 @@ impl Dispatcher {
             });
             return;
         }
-        let Some(environment) = app.environment_state.active_environment.clone() else {
+        let Some(environment) = app.navigation.path().environment().cloned() else {
             app.show_error(vec!["No active environment selected".into()]);
             return;
         };
@@ -343,7 +343,7 @@ mod tests {
         .unwrap();
         let prod = config.servers[0].clone();
         let mut app = App::new(config);
-        app.environment_state.activate(&prod).unwrap();
+        app.environment_state.connect(&prod).unwrap();
         app
     }
 
@@ -354,7 +354,9 @@ mod tests {
     }
 
     fn has_tasks(app: &App, dag_id: &str) -> bool {
-        app.environment_state.task_graph(&dag_id.into()).is_some()
+        app.environment_state
+            .task_graph("prod", &dag_id.into())
+            .is_some()
     }
 
     /// Store rows as if they had been fetched.
@@ -515,7 +517,7 @@ mod tests {
         finish(&mut dispatcher, &mut app).await;
 
         assert_eq!(requests_received(&server).await, 3);
-        assert_eq!(app.environment_state.dag_runs(&dag_id).len(), 1);
+        assert_eq!(app.environment_state.dag_runs("prod", &dag_id).len(), 1);
     }
 
     #[tokio::test]
@@ -549,7 +551,7 @@ mod tests {
         let mut dispatcher = Dispatcher::default();
 
         dispatcher.send(&mut app, refresh());
-        app.environment_state.open_logs(&load);
+        app.environment_state.open_logs("prod", &load);
         dispatcher.send(&mut app, refresh());
         finish(&mut dispatcher, &mut app).await;
         assert_eq!(requests_received(&server).await, 1);
