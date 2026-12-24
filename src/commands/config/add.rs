@@ -21,14 +21,11 @@ impl AddCommand {
             _ => AirflowVersion::V2,
         };
 
-        let insecure = if self.insecure {
-            inquire::Confirm::new("Are you sure you want to allow insecure SSL connections? (danger)")
+        let insecure = self.insecure
+            && inquire::Confirm::new("Are you sure you want to allow insecure SSL connections? (danger)")
                 .with_help_message("Disables TLS certificate verification (MITM risk). Use only for local/dev port-forwarded endpoints.")
                 .with_default(false)
-                .prompt()?
-        } else {
-            false
-        };
+                .prompt()?;
 
         let new_config = AirflowConfig {
             name,
