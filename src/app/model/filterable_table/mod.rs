@@ -68,13 +68,22 @@ impl<T: Filterable> FilterableTable<T> {
     /// it keeps its position, clamped to the last row. A visual selection
     /// follows its rows the same way, and ends if either end row is gone.
     pub fn set_items(&mut self, items: impl Into<Arc<[T]>>) {
+        self.refresh_view(|table| {
+            table.all = items.into();
+            table.update_suggestions();
+        });
+    }
+
+    /// Apply a change to the items or the filter and recompute the view,
+    /// keeping the cursor and a visual selection on their rows as described
+    /// at [`Self::set_items`].
+    fn refresh_view(&mut self, change: impl FnOnce(&mut Self)) {
         let current_key = self.current().map(Filterable::row_key);
         let anchor_key = self
             .visual_anchor
             .and_then(|anchor| self.item_at(anchor))
             .map(Filterable::row_key);
-        self.all = items.into();
-        self.update_suggestions();
+        change(self);
         self.apply_filter();
         let followed =
             current_key.and_then(|key| self.items().position(|item| item.row_key() == key));
@@ -195,11 +204,13 @@ impl<T: Filterable> FilterableTable<T> {
     /// - All filter input keys when filter is active
     pub fn handle_filter_key(&mut self, key_event: &KeyEvent) -> KeyResult {
         if self.filter.update(key_event, &T::filterable_fields()) {
-            self.apply_filter();
-            // Keep a row selected, so the next key has something to act on.
-            let last = self.len().checked_sub(1);
-            let position = self.view.state.selected().unwrap_or(0);
-            self.view.state.select(last.map(|last| position.min(last)));
+            self.refresh_view(|_| {});
+            // Keep a row selected, so the next key has something to act on. If
+            // nothing matches, this happens as soon as something does.
+            if self.view.state.selected().is_none() {
+                self.select_first_row = true;
+                self.apply_filter();
+            }
             KeyResult::Consumed
         } else {
             KeyResult::Ignored
@@ -717,6 +728,46 @@ mod tests {
             ["amy", "zoe, jr"],
             "each owner once"
         );
+    }
+
+    #[test]
+    fn filtering_out_a_visual_selection_ends_it() {
+        use crossterm::event::KeyModifiers;
+
+        let item = |id: &str| TestItem {
+            id: id.to_string(),
+            status: String::new(),
+        };
+        let mut table: FilterableTable<TestItem> = FilterableTable::new();
+        table.set_items(["a", "b", "c"].map(item).to_vec());
+        table.handle_navigation(KeyCode::Char('G'), false);
+        table.handle_visual_mode_key(KeyCode::Char('V'));
+        for code in [KeyCode::Char('/'), KeyCode::Char('x'), KeyCode::Backspace] {
+            table.handle_filter_key(&KeyEvent::new(code, KeyModifiers::NONE));
+        }
+
+        assert_eq!(table.visual_selection(), None);
+        assert_eq!(table.selected_ids(|item| item.id.clone()).len(), 1);
+    }
+
+    #[test]
+    fn a_row_that_starts_matching_after_a_refresh_is_selected() {
+        use crossterm::event::KeyModifiers;
+
+        let item = |id: &str| TestItem {
+            id: id.to_string(),
+            status: String::new(),
+        };
+        let mut table: FilterableTable<TestItem> = FilterableTable::new();
+        table.set_items(vec![item("a")]);
+        for code in [KeyCode::Char('/'), KeyCode::Char('b'), KeyCode::Enter] {
+            table.handle_filter_key(&KeyEvent::new(code, KeyModifiers::NONE));
+        }
+        assert!(table.current().is_none());
+
+        table.set_items(vec![item("a"), item("b")]);
+
+        assert_eq!(table.current().map(|item| item.id.as_str()), Some("b"));
     }
 
     #[test]
