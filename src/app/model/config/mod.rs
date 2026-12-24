@@ -2,19 +2,16 @@ use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, BorderType, Borders, Row, StatefulWidget, Table, Widget};
 
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::navigation::{Path, Selection};
 use crate::app::worker::{Action, WorkerMessage};
-use crate::ui::theme::theme;
 use flowrs_config::AirflowConfig;
 
 mod commands;
 
 use super::table_panel::{self, TablePanel};
 use super::{FilterableTable, KeyResult, Model, Popup};
-use crate::ui::common::create_headers;
 use commands::CONFIG_COMMAND_POP_UP;
 
 #[derive(Debug)]
@@ -77,6 +74,30 @@ impl TablePanel for ConfigModel {
     fn handle_keys(&mut self, key: KeyCode, _ctx: &Path) -> KeyResult {
         self.keys(key)
     }
+
+    fn draw_table(&mut self, area: Rect, buf: &mut Buffer) {
+        let columns = [
+            ("Name", Constraint::Percentage(20)),
+            ("Endpoint", Constraint::Percentage(55)),
+            ("Managed", Constraint::Percentage(15)),
+            ("Version", Constraint::Min(8)),
+        ];
+        self.table.render_rows(area, buf, columns, |item| {
+            [
+                Line::from(item.name.clone()),
+                Line::from(item.endpoint.clone()),
+                Line::from(
+                    item.managed
+                        .as_ref()
+                        .map_or_else(|| "None".to_string(), ToString::to_string),
+                ),
+                Line::from(match item.version {
+                    flowrs_config::AirflowVersion::V2 => "v2",
+                    flowrs_config::AirflowVersion::V3 => "v3",
+                }),
+            ]
+        });
+    }
 }
 
 impl Model for ConfigModel {
@@ -86,67 +107,6 @@ impl Model for ConfigModel {
         ctx: &Path,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
         table_panel::update(self, event, ctx)
-    }
-}
-
-impl Widget for &mut ConfigModel {
-    fn render(self, area: Rect, buf: &mut Buffer) {
-        let content_area = self.table.render_with_filter(area, buf);
-        let t = theme();
-
-        let headers = ["Name", "Endpoint", "Managed", "Version"];
-        let header_row = create_headers(headers);
-        let header = Row::new(header_row).style(t.table_header_style);
-
-        let rows: Vec<Row> = self
-            .table
-            .items()
-            .enumerate()
-            .map(|(idx, item)| {
-                Row::new(vec![
-                    Line::from(item.name.clone()),
-                    Line::from(item.endpoint.clone()),
-                    Line::from(
-                        item.managed
-                            .as_ref()
-                            .map_or_else(|| "None".to_string(), ToString::to_string),
-                    ),
-                    Line::from(match item.version {
-                        flowrs_config::AirflowVersion::V2 => "v2",
-                        flowrs_config::AirflowVersion::V3 => "v3",
-                    }),
-                ])
-                .style(self.table.row_style(idx))
-            })
-            .collect();
-
-        let t = Table::new(
-            rows,
-            &[
-                Constraint::Percentage(20),
-                Constraint::Percentage(55),
-                Constraint::Percentage(15),
-                Constraint::Min(8),
-            ],
-        )
-        .header(header)
-        .block({
-            let block = Block::default()
-                .border_type(BorderType::Rounded)
-                .borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM)
-                .border_style(t.border_style)
-                .title(" Press <?> to see available commands ");
-            if let Some(title) = self.table.status_title() {
-                block.title_bottom(title)
-            } else {
-                block
-            }
-        })
-        .row_highlight_style(t.selected_row_style);
-        StatefulWidget::render(t, content_area, buf, self.table.state_mut());
-
-        // Render any active popup (error or commands)
-        (&self.popup).render(area, buf);
     }
 }
 

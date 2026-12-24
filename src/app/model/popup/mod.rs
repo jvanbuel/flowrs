@@ -14,6 +14,7 @@ use ratatui::{
 use crate::ui::theme::theme;
 
 use self::{commands_help::CommandPopUp, error::ErrorPopup};
+use super::table_panel::PanelPopup;
 use super::KeyResult;
 
 /// A unified popup type that can hold any of the common popup types.
@@ -106,13 +107,13 @@ impl<T> Popup<T> {
     }
 }
 
-impl<T> Widget for &Popup<T> {
+impl<T: PanelPopup> Widget for &mut Popup<T> {
     fn render(self, area: Rect, buf: &mut Buffer) {
         match self {
             Popup::Error(e) => e.render(area, buf),
             Popup::Commands(c) => c.render(area, buf),
-            // None and Custom popups don't render here (Custom is rendered separately by the model)
-            Popup::None | Popup::Custom(_) => {}
+            Popup::Custom(p) => p.render(area, buf),
+            Popup::None => {}
         }
     }
 }

@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use crossterm::event::KeyCode;
 use log::debug;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 
 use crate::airflow::model::common::{Dag, DagId, DagStatistic};
 use crate::app::events::custom::FlowrsEvent;
@@ -147,6 +149,16 @@ impl TablePanel for DagModel {
 
     fn handle_keys(&mut self, key: KeyCode, _ctx: &Path) -> KeyResult {
         self.keys(key)
+    }
+
+    fn draw_table(&mut self, area: Rect, buf: &mut Buffer) {
+        self.draw_dags(area, buf);
+    }
+
+    fn draw_overlay(&mut self, area: Rect, buf: &mut Buffer) {
+        if let Some(view) = &mut self.dag_code {
+            view.render(area, buf);
+        }
     }
 }
 

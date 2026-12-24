@@ -1,4 +1,4 @@
-//! The key handling every table panel shares.
+//! The key handling and drawing every table panel shares.
 //!
 //! The DAG, DAG run, task instance and environment panels all show a
 //! [`FilterableTable`] with popups and, on some, a full-screen view over it.
@@ -14,8 +14,13 @@
 //!
 //! A key none of them consumes falls through to the app, which moves between
 //! panels on Enter and Esc.
+//!
+//! [`render`] draws the same parts, topmost last.
 
 use crossterm::event::KeyCode;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::widgets::Widget;
 
 use super::filter::Filterable;
 use super::{FilterableTable, KeyResult, Popup};
@@ -32,6 +37,8 @@ pub trait PanelPopup {
         ctx: &Path,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>);
 
+    fn render(&mut self, area: Rect, buf: &mut Buffer);
+
     /// Whether the popup acts on the table's visual selection, which then
     /// ends when it closes.
     fn acts_on_selection(&self) -> bool {
@@ -44,9 +51,12 @@ impl PanelPopup for () {
     fn update(&mut self, _: &FlowrsEvent, _: &Path) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
         (None, vec![])
     }
+
+    fn render(&mut self, _: Rect, _: &mut Buffer) {}
 }
 
-/// A panel built around a [`FilterableTable`]; [`update`] handles its keys.
+/// A panel built around a [`FilterableTable`]; [`update`] handles its keys and
+/// [`render`] draws it.
 pub trait TablePanel {
     type Row: Filterable;
     type PopUp: PanelPopup;
@@ -63,6 +73,20 @@ pub trait TablePanel {
 
     /// The panel's own keys, once nothing above them took the key.
     fn handle_keys(&mut self, key: KeyCode, ctx: &Path) -> KeyResult;
+
+    /// Draw the table in `area`, which leaves out the filter input.
+    fn draw_table(&mut self, area: Rect, buf: &mut Buffer);
+
+    /// Draw the full-screen view over the table, if one is open.
+    fn draw_overlay(&mut self, _area: Rect, _buf: &mut Buffer) {}
+}
+
+/// Draw a table panel, with whatever is open on top of its table.
+pub fn render<P: TablePanel>(panel: &mut P, area: Rect, buf: &mut Buffer) {
+    let table_area = panel.table_and_popup().0.render_with_filter(area, buf);
+    panel.draw_table(table_area, buf);
+    panel.draw_overlay(area, buf);
+    panel.table_and_popup().1.render(area, buf);
 }
 
 /// Handle an event for a table panel. Only keys are handled; ticks and other
@@ -120,6 +144,8 @@ pub fn update<P: TablePanel>(
 #[cfg(test)]
 mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
 
     use crate::airflow::model::common::{Dag, DagRun};
     use crate::app::events::custom::FlowrsEvent;
@@ -135,6 +161,37 @@ mod tests {
     fn press(model: &mut impl Model, code: KeyCode) {
         let key = FlowrsEvent::Key(KeyEvent::new(code, KeyModifiers::NONE));
         model.update(&key, &Path::None);
+    }
+
+    #[test]
+    fn a_table_panel_draws_its_rows_with_the_popup_on_top() {
+        let drawn = |runs: &mut DagRunModel| {
+            let area = Rect::new(0, 0, 120, 12);
+            let mut buf = Buffer::empty(area);
+            super::render(runs, area, &mut buf);
+            let text: String = buf
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect();
+            text
+        };
+        let mut runs = DagRunModel::default();
+        runs.table.set_items(vec![DagRun {
+            dag_run_id: "manual_1".into(),
+            ..DagRun::default()
+        }]);
+        press(&mut runs, KeyCode::Char('j'));
+        press(&mut runs, KeyCode::Char('V'));
+
+        let table = drawn(&mut runs);
+        for part in ["DAG Run ID", "manual_1", "VISUAL (1 selected)"] {
+            assert!(table.contains(part), "{part} in {table}");
+        }
+
+        runs.popup
+            .show_custom(DagRunPopUp::clear(&"dag".into(), &["manual_1".into()]));
+        assert!(drawn(&mut runs).contains("Clear this DAG Run?"));
     }
 
     #[test]

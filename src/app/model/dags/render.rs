@@ -1,114 +1,70 @@
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Row, StatefulWidget, Table, Widget};
 use time::OffsetDateTime;
 
 use crate::airflow::model::common::DagRunState;
-use crate::ui::common::create_headers;
 use crate::ui::constants::AirflowStateColor;
 use crate::ui::theme::theme;
 
-use super::popup::DagPopUp;
 use super::DagModel;
 
-impl Widget for &mut DagModel {
-    fn render(self, area: Rect, buf: &mut ratatui::buffer::Buffer) {
-        let content_area = self.table.render_with_filter(area, buf);
+impl DagModel {
+    pub(super) fn draw_dags(&mut self, area: Rect, buf: &mut Buffer) {
         let theme = theme();
-
-        let headers = ["Active", "Name", "Owners", "Schedule", "Next Run", "Stats"];
-        let header_row = create_headers(headers);
-        let header = Row::new(header_row).style(theme.table_header_style);
-        let rows: Vec<Row> = self
-            .table
-            .items()
-            .enumerate()
-            .map(|(idx, item)| {
-                Row::new(vec![
-                    if item.is_paused {
-                        Line::from(Span::styled("𖣘", Style::default().fg(theme.text_primary)))
-                    } else {
-                        Line::from(Span::styled("𖣘", Style::default().fg(theme.dag_active)))
+        let columns = [
+            ("Active", Constraint::Length(6)),
+            ("Name", Constraint::Fill(2)),
+            ("Owners", Constraint::Max(20)),
+            ("Schedule", Constraint::Length(10)),
+            ("Next Run", Constraint::Length(10)),
+            ("Stats", Constraint::Length(30)),
+        ];
+        self.table.render_rows(area, buf, columns, |item| {
+            [
+                if item.is_paused {
+                    Line::from(Span::styled("𖣘", Style::default().fg(theme.text_primary)))
+                } else {
+                    Line::from(Span::styled("𖣘", Style::default().fg(theme.dag_active)))
+                },
+                Line::from(Span::styled(
+                    item.dag_id.to_string(),
+                    Style::default().add_modifier(Modifier::BOLD),
+                )),
+                Line::from(item.owners.join(", ")),
+                Line::from(
+                    item.timetable_description
+                        .clone()
+                        .unwrap_or_else(|| "None".to_string()),
+                )
+                .style(Style::default().fg(theme.schedule_fg)),
+                Line::from(item.next_dagrun_create_after.map_or_else(
+                    || "None".to_string(),
+                    convert_datetimeoffset_to_human_readable_remaining_time,
+                )),
+                Line::from(self.dag_stats.get(&item.dag_id).map_or_else(
+                    || vec![Span::styled("None".to_string(), Style::default())],
+                    |stats| {
+                        stats
+                            .iter()
+                            .map(|stat| {
+                                Span::styled(
+                                    format!("{:>7}", stat.count),
+                                    match (&stat.state, stat.count) {
+                                        (DagRunState::Running | DagRunState::Failed, 0) => {
+                                            Style::default().fg(AirflowStateColor::None.into())
+                                        }
+                                        _ => Style::default()
+                                            .fg(AirflowStateColor::from(&stat.state).into()),
+                                    },
+                                )
+                            })
+                            .collect::<Vec<Span>>()
                     },
-                    Line::from(Span::styled(
-                        item.dag_id.to_string(),
-                        Style::default().add_modifier(Modifier::BOLD),
-                    )),
-                    Line::from(item.owners.join(", ")),
-                    Line::from(
-                        item.timetable_description
-                            .clone()
-                            .unwrap_or_else(|| "None".to_string()),
-                    )
-                    .style(Style::default().fg(theme.schedule_fg)),
-                    Line::from(item.next_dagrun_create_after.map_or_else(
-                        || "None".to_string(),
-                        convert_datetimeoffset_to_human_readable_remaining_time,
-                    )),
-                    Line::from(self.dag_stats.get(&item.dag_id).map_or_else(
-                        || vec![Span::styled("None".to_string(), Style::default())],
-                        |stats| {
-                            stats
-                                .iter()
-                                .map(|stat| {
-                                    Span::styled(
-                                        format!("{:>7}", stat.count),
-                                        match (&stat.state, stat.count) {
-                                            (DagRunState::Running | DagRunState::Failed, 0) => {
-                                                Style::default().fg(AirflowStateColor::None.into())
-                                            }
-                                            _ => Style::default()
-                                                .fg(AirflowStateColor::from(&stat.state).into()),
-                                        },
-                                    )
-                                })
-                                .collect::<Vec<Span>>()
-                        },
-                    )),
-                ])
-                .style(self.table.row_style(idx))
-            })
-            .collect();
-        let table = Table::new(
-            rows,
-            &[
-                Constraint::Length(6),
-                Constraint::Fill(2),
-                Constraint::Max(20),
-                Constraint::Length(10),
-                Constraint::Length(10),
-                Constraint::Length(30),
-            ],
-        )
-        .header(header)
-        .block({
-            let block = Block::default()
-                .border_type(BorderType::Rounded)
-                .borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM)
-                .border_style(theme.border_style)
-                .title(" Press <?> to see available commands ");
-            if let Some(title) = self.table.status_title() {
-                block.title_bottom(title)
-            } else {
-                block
-            }
-        })
-        .row_highlight_style(theme.selected_row_style);
-
-        StatefulWidget::render(table, content_area, buf, self.table.state_mut());
-
-        if let Some(view) = &mut self.dag_code {
-            view.render(area, buf);
-        }
-
-        // Render any active popup (error, commands, or custom)
-        (&self.popup).render(area, buf);
-
-        // Render custom popups that need special handling
-        if let Some(DagPopUp::Trigger(trigger_popup)) = self.popup.custom_mut() {
-            trigger_popup.render(area, buf);
-        }
+                )),
+            ]
+        });
     }
 }
 

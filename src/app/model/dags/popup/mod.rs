@@ -1,3 +1,7 @@
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::widgets::Widget;
+
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::popup::trigger::TriggerDagRunPopUp;
 use crate::app::model::table_panel::PanelPopup;
@@ -18,6 +22,12 @@ impl PanelPopup for DagPopUp {
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
         match self {
             DagPopUp::Trigger(p) => p.update(event, ctx),
+        }
+    }
+
+    fn render(&mut self, area: Rect, buf: &mut Buffer) {
+        match self {
+            DagPopUp::Trigger(p) => p.render(area, buf),
         }
     }
 }

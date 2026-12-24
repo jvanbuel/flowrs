@@ -3,6 +3,10 @@ mod render;
 
 use graph::DagGraphPopup;
 
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::widgets::Widget;
+
 use crate::airflow::model::common::{DagRunKey, TaskId, TaskInstanceKey, TaskInstanceState};
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::popup::confirm::ConfirmPopup;
@@ -93,6 +97,13 @@ impl PanelPopup for TaskInstancePopUp {
         match self {
             TaskInstancePopUp::Confirm(p) => p.update(event, ctx),
             TaskInstancePopUp::Graph(p) => p.update(event, ctx),
+        }
+    }
+
+    fn render(&mut self, area: Rect, buf: &mut Buffer) {
+        match self {
+            TaskInstancePopUp::Confirm(p) => p.render(area, buf),
+            TaskInstancePopUp::Graph(p) => p.render(area, buf),
         }
     }
 

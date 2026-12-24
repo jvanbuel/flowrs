@@ -172,11 +172,12 @@ impl<T: Filterable> FilterableTable<T> {
     }
 
     /// The selected position within the filtered view.
+    #[cfg(test)]
     pub fn selected_position(&self) -> Option<usize> {
         self.view.state.selected()
     }
 
-    /// Mutable table state, for driving the ratatui `StatefulWidget` render.
+    /// The table state ratatui needs to draw the table; it holds the cursor.
     pub fn state_mut(&mut self) -> &mut TableState {
         &mut self.view.state
     }

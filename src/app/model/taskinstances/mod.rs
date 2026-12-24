@@ -4,6 +4,8 @@ mod render;
 
 use commands::TASK_COMMAND_POP_UP;
 use crossterm::event::KeyCode;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 
 use std::sync::Arc;
 
@@ -143,6 +145,10 @@ impl TablePanel for TaskInstanceModel {
 
     fn handle_keys(&mut self, key: KeyCode, ctx: &Path) -> KeyResult {
         self.keys(key, ctx)
+    }
+
+    fn draw_table(&mut self, area: Rect, buf: &mut Buffer) {
+        self.draw_task_instances(area, buf);
     }
 }
 

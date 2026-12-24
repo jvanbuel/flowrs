@@ -7,16 +7,6 @@ pub enum FilterKind {
     Enum(Vec<&'static str>),
 }
 
-impl FilterKind {
-    /// Get the available values for autocomplete (empty for `FreeText`)
-    pub fn values(&self) -> Vec<String> {
-        match self {
-            Self::FreeText => vec![],
-            Self::Enum(values) => values.iter().map(|s| (*s).to_string()).collect(),
-        }
-    }
-}
-
 /// Describes a field that can be filtered
 #[derive(Clone, Debug)]
 pub struct FilterableField {
@@ -179,15 +169,6 @@ pub trait Filterable {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_filter_kind_values() {
-        let free = FilterKind::FreeText;
-        assert_eq!(free.values().len(), 0);
-
-        let enumerated = FilterKind::Enum(vec!["running", "success", "failed"]);
-        assert_eq!(enumerated.values(), vec!["running", "success", "failed"]);
-    }
 
     #[test]
     fn test_filterable_field_constructors() {
