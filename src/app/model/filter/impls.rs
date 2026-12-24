@@ -14,8 +14,10 @@ impl_filterable! {
     primary: dag_id => |s: &Dag| Some(s.dag_id.to_string()),
     fields: [
         is_paused: enum["true", "false"] => |s: &Dag| Some(s.is_paused.to_string()),
-        owners => |s: &Dag| Some(s.owners.join(", ")),
-        tags => |s: &Dag| Some(s.tags.iter().map(|t| t.name.clone()).collect::<Vec<_>>().join(", ")),
+    ],
+    lists: [
+        owners => |s: &Dag| s.owners.clone(),
+        tags => |s: &Dag| s.tags.iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
     ]
 }
 
