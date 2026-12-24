@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.6](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.5...flowrs-tui-v0.18.6) - 2026-12-24
+
+### Added
+
+- clearer states, key hints and empty tables ([#870](https://github.com/jvanbuel/flowrs/pull/870))
+- make the tables easier to scan
+
+### Fixed
+
+- log in to Airflow 3 with a username and password
+- show the whole value while editing a trigger parameter
+- select a row when filtering
+- list a queued run without a logical date as the newest
+- keep DAG names visible on narrow terminals
+
+### Other
+
+- re-record the demo GIF ([#871](https://github.com/jvanbuel/flowrs/pull/871))
+- Fix the new Clippy lint in Rust 1.101
+- Do not follow redirects when logging in
+- Keep the cursor and visual selection on their rows while filtering
+
 ## [0.18.5](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.4...flowrs-tui-v0.18.5) - 2026-12-24
 
 ### Other
