@@ -72,6 +72,7 @@ impl FilterState {
     }
 
     /// Get confirmed conditions only (not including in-progress typing)
+    #[cfg(test)]
     pub fn confirmed_conditions(&self) -> &[FilterCondition] {
         match self {
             Self::Inactive => &[],
@@ -82,17 +83,8 @@ impl FilterState {
     }
 
     /// Get the current autocomplete state if any
+    #[cfg(test)]
     pub const fn autocomplete(&self) -> Option<&AutocompleteState> {
-        match self {
-            Self::Inactive => None,
-            Self::Default { autocomplete, .. }
-            | Self::AttributeSelection { autocomplete, .. }
-            | Self::ValueInput { autocomplete, .. } => Some(autocomplete),
-        }
-    }
-
-    /// Get mutable reference to autocomplete state
-    pub const fn autocomplete_mut(&mut self) -> Option<&mut AutocompleteState> {
         match self {
             Self::Inactive => None,
             Self::Default { autocomplete, .. }

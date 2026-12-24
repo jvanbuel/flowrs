@@ -13,6 +13,7 @@ pub struct AutocompleteState {
 
 impl AutocompleteState {
     /// Create an `AutocompleteState` with initial typed text and candidates (for tests)
+    #[cfg(test)]
     pub fn with_typed(typed: impl Into<String>, candidates: Vec<String>) -> Self {
         Self {
             typed: typed.into(),

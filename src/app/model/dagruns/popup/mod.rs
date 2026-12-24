@@ -2,6 +2,10 @@ pub mod trigger;
 
 use trigger::TriggerDagRunPopUp;
 
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::widgets::Widget;
+
 use crate::airflow::model::common::{DagId, DagRunId, DagRunKey, DagRunState};
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::popup::confirm::ConfirmPopup;
@@ -71,6 +75,14 @@ impl PanelPopup for DagRunPopUp {
             DagRunPopUp::Confirm(p) => p.update(event, ctx),
             DagRunPopUp::Trigger(p) => p.update(event, ctx),
             DagRunPopUp::Graph(p) => p.update(event, ctx),
+        }
+    }
+
+    fn render(&mut self, area: Rect, buf: &mut Buffer) {
+        match self {
+            DagRunPopUp::Confirm(p) => p.render(area, buf),
+            DagRunPopUp::Trigger(p) => p.render(area, buf),
+            DagRunPopUp::Graph(p) => p.render(area, buf),
         }
     }
 

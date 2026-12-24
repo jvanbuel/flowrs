@@ -4,6 +4,8 @@ pub mod popup;
 mod render;
 
 use crossterm::event::KeyCode;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -202,6 +204,16 @@ impl TablePanel for DagRunModel {
 
     fn handle_keys(&mut self, key: KeyCode, ctx: &Path) -> KeyResult {
         self.keys(key, ctx)
+    }
+
+    fn draw_table(&mut self, area: Rect, buf: &mut Buffer) {
+        self.draw_runs(area, buf);
+    }
+
+    fn draw_overlay(&mut self, area: Rect, buf: &mut Buffer) {
+        if let Some(view) = &mut self.dag_code {
+            view.render(area, buf);
+        }
     }
 }
 

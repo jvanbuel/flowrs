@@ -2,8 +2,10 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, Row, StatefulWidget, Table};
 
 use crate::app::model::filter::Filterable;
+use crate::ui::common::create_headers;
 use crate::ui::theme::theme;
 
 use super::FilterableTable;
@@ -24,10 +26,46 @@ impl<T: Filterable> FilterableTable<T> {
         }
     }
 
+    /// Draw the rows in view, with the panel's border and status line.
+    ///
+    /// `columns` holds the header and width of each column, and `cells` gives
+    /// the cells of one row.
+    pub fn render_rows<const N: usize>(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        columns: [(&str, Constraint); N],
+        cells: impl Fn(&T) -> [Line<'static>; N],
+    ) {
+        let t = theme();
+        let header =
+            Row::new(create_headers(columns.map(|(name, _)| name))).style(t.table_header_style);
+        let rows: Vec<Row> = self
+            .items()
+            .enumerate()
+            .map(|(idx, item)| Row::new(cells(item)).style(self.row_style(idx)))
+            .collect();
+
+        let mut block = Block::default()
+            .border_type(BorderType::Rounded)
+            .borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM)
+            .border_style(t.border_style)
+            .title(" Press <?> to see available commands ");
+        if let Some(status) = self.status_title() {
+            block = block.title_bottom(status);
+        }
+
+        let table = Table::new(rows, columns.map(|(_, width)| width))
+            .header(header)
+            .block(block)
+            .row_highlight_style(t.selected_row_style);
+        StatefulWidget::render(table, area, buf, self.state_mut());
+    }
+
     /// Returns the style for a row based on its index and visual selection state.
     ///
     /// Uses `MARKED_STYLE` for visually selected rows, alternating `DEFAULT_STYLE`/`ALT_ROW_STYLE` otherwise.
-    pub fn row_style(&self, idx: usize) -> Style {
+    fn row_style(&self, idx: usize) -> Style {
         let t = theme();
         if self
             .visual_selection()
@@ -45,7 +83,7 @@ impl<T: Filterable> FilterableTable<T> {
     /// Returns the bottom title line for table blocks, showing visual mode and/or filter status.
     ///
     /// Returns None if neither visual mode nor filter is active.
-    pub fn status_title(&self) -> Option<Line<'static>> {
+    fn status_title(&self) -> Option<Line<'static>> {
         let filter_text = self.filter.filter_display();
         match (self.visual_anchor.is_some(), filter_text) {
             (true, Some(filter)) => Some(Line::from(vec![

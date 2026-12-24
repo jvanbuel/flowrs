@@ -132,18 +132,6 @@ impl FilterStateMachine {
         self.space_just_pressed = false;
     }
 
-    /// Clear all stored conditions (used when user wants to reset filter completely)
-    pub fn clear(&mut self) {
-        self.stored_conditions.clear();
-        self.state = FilterState::Inactive;
-        self.space_just_pressed = false;
-    }
-
-    /// Get the stored conditions (for filtering even when inactive)
-    pub fn stored_conditions(&self) -> &[FilterCondition] {
-        &self.stored_conditions
-    }
-
     /// Update the primary field name and available values for autocomplete.
     /// Call this when data is loaded/updated to enable autocomplete suggestions.
     pub fn set_primary_values(&mut self, field_name: &str, values: Vec<String>) {
@@ -761,19 +749,6 @@ mod tests {
         // Continue typing
         h.type_str("ag");
         h.assert_condition(0, "dag_run_id", "my_dag");
-    }
-
-    #[test]
-    fn test_clear_removes_stored_conditions() {
-        let mut h = TestHarness::new();
-
-        h.activate();
-        h.add_filter("s", "r");
-        h.send(&[Key::Esc]);
-
-        h.fsm.clear();
-        assert_eq!(h.fsm.active_conditions().len(), 0);
-        assert_eq!(h.fsm.stored_conditions().len(), 0);
     }
 
     #[test]
