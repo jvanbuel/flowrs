@@ -55,8 +55,9 @@ impl TriggerDagRunPopUp {
     }
 }
 
-/// Display width (in columns) of a param's rendered value, including the
-/// decorations `value_cell` adds around it (bool symbol, enum position).
+/// Display width (in columns) of a param's rendered value, including what
+/// `value_cell` adds to it (bool symbol, enum position, or the cursor after
+/// the last character while editing).
 fn value_display_width(entry: &ParamEntry) -> usize {
     match &entry.kind {
         ParamKind::Bool => "\u{2717} false".chars().count(),
@@ -64,7 +65,7 @@ fn value_display_width(entry: &ParamEntry) -> usize {
             let n = opts.len();
             entry.value.chars().count() + format!("  ({n}/{n})").chars().count()
         }
-        _ => entry.value.chars().count(),
+        _ => entry.value.chars().count() + 1,
     }
 }
 

@@ -195,6 +195,24 @@ mod tests {
     }
 
     #[test]
+    fn editing_the_longest_value_keeps_its_first_character_in_view() {
+        crate::ui::theme::init_theme(flowrs_config::Theme::Dark);
+
+        let schema = serde_json::json!({
+            "key": {"value": "example_value", "schema": {"type": "string"}},
+        });
+        let mut popup = TriggerDagRunPopUp::new(DagId::from("d"), Some(&schema));
+        popup.editing = true;
+        popup.cursor_pos = "example_value".len();
+
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        (&mut popup).render(area, &mut buf);
+
+        assert!(buffer_text(&buf).contains(" example_value"));
+    }
+
+    #[test]
     fn renders_param_table_without_panicking() {
         crate::ui::theme::init_theme(flowrs_config::Theme::Dark);
 
