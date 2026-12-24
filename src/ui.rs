@@ -1,4 +1,3 @@
-use crate::app::model::table_panel;
 use crate::app::navigation::Level;
 use crate::app::state::App;
 use crate::ui::tabs::{TabBar, TAB_BAR_HEIGHT};
@@ -95,37 +94,9 @@ pub fn draw_ui(f: &mut Frame, app: &mut App, is_loading: bool) {
     f.render_widget(tab_bar, tab_area);
 
     // Only frame has the ability to set the cursor position, so we need to control the cursor filter from here
-    match app.navigation.level() {
-        Level::Environments => {
-            table_panel::render(&mut app.configs, panel_area, f.buffer_mut());
-            if app.configs.table.filter().is_active() {
-                f.set_cursor_position(app.configs.table.filter().cursor_position);
-            }
-        }
-        Level::Dags => {
-            table_panel::render(&mut app.dags, panel_area, f.buffer_mut());
-            if app.dags.table.filter().is_active() {
-                f.set_cursor_position(app.dags.table.filter().cursor_position);
-            }
-        }
-        Level::DagRuns => {
-            table_panel::render(&mut app.dagruns, panel_area, f.buffer_mut());
-            if app.dagruns.table.filter().is_active() {
-                f.set_cursor_position(app.dagruns.table.filter().cursor_position);
-            }
-        }
-        Level::TaskInstances => {
-            table_panel::render(&mut app.task_instances, panel_area, f.buffer_mut());
-            if app.task_instances.table.filter().is_active() {
-                f.set_cursor_position(app.task_instances.table.filter().cursor_position);
-            }
-        }
-        Level::Logs => {
-            app.logs.render(panel_area, f.buffer_mut());
-            if let Some(position) = app.logs.search_cursor_position {
-                f.set_cursor_position(position);
-            }
-        }
+    let (panel, _) = app.active_panel();
+    if let Some(position) = panel.render(panel_area, f.buffer_mut()) {
+        f.set_cursor_position(position);
     }
 
     // Render global warning popup on top of all panels

@@ -1,6 +1,10 @@
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Position, Rect};
 use ratatui::widgets::TableState;
 
-use super::{events::custom::FlowrsEvent, navigation::Path, worker::WorkerMessage};
+use super::events::custom::FlowrsEvent;
+use super::navigation::{Path, Selection};
+use super::worker::WorkerMessage;
 
 pub mod config;
 pub mod dagruns;
@@ -65,6 +69,19 @@ pub trait Model {
         event: &FlowrsEvent,
         ctx: &Path,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>);
+}
+
+/// What the app needs from the panel on screen, whichever that is.
+pub trait Panel: Model {
+    /// The row under the cursor, which going forward selects.
+    fn selection(&self) -> Option<Selection>;
+
+    /// Show `errors` in a popup over the panel.
+    fn show_error(&mut self, errors: Vec<String>);
+
+    /// Draw the panel. Returns where the terminal cursor goes while the user
+    /// is typing into the panel's filter or search bar.
+    fn render(&mut self, area: Rect, buf: &mut Buffer) -> Option<Position>;
 }
 
 #[derive(Debug, Clone, Default)]

@@ -5,18 +5,20 @@ mod text;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use ratatui::layout::Position;
-use ratatui::widgets::ScrollbarState;
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Position, Rect};
+use ratatui::widgets::{ScrollbarState, Widget};
 
 use crate::airflow::model::common::{Log, OpenItem};
 use crate::app::events::custom::FlowrsEvent;
+use crate::app::navigation::Selection;
 use crate::app::worker::{Action, WorkerMessage};
 
 use search::{Search, SearchData};
 use text::LogText;
 
 use super::popup::error::ErrorPopup;
-use super::Model;
+use super::{Model, Panel};
 
 /// Represents the log viewer's scroll behavior.
 ///
@@ -283,6 +285,22 @@ impl Model for LogModel {
         }
 
         (None, vec![])
+    }
+}
+
+impl Panel for LogModel {
+    /// There is no level below the logs.
+    fn selection(&self) -> Option<Selection> {
+        None
+    }
+
+    fn show_error(&mut self, errors: Vec<String>) {
+        self.error_popup = Some(ErrorPopup::from_strings(errors));
+    }
+
+    fn render(&mut self, area: Rect, buf: &mut Buffer) -> Option<Position> {
+        Widget::render(&mut *self, area, buf);
+        self.search_cursor_position
     }
 }
 

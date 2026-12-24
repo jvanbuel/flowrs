@@ -112,7 +112,7 @@ Configuration structure:
 - `WorkerMessage` (`message.rs`) is either a `Refresh`, which fetches data flowrs keeps and is what `Navigation` returns, or an `Action`, which the user asked for with a key press and is never dropped
 
 ### Panel Architecture
-Five main panels implement the `Model` trait (src/app/model.rs):
+Five main panels implement the `Model` and `Panel` traits (src/app/model.rs). `App::active_panel()` gives the one on screen as a `Panel`, for whatever needs it without caring which it is:
 - `Config` (`Level::Environments`): Server configuration selection
 - `Dag` (`Level::Dags`): DAG listing and filtering
 - `DAGRun` (`Level::DagRuns`): DAG run instances
@@ -122,7 +122,7 @@ Five main panels implement the `Model` trait (src/app/model.rs):
 Each panel has:
 - A model that handles state and logic
 - A `StatefulTable<T>` for rendering
-- An `update()` method that returns `(Option<FlowrsEvent>, Vec<WorkerMessage>)`. The four table panels implement `TablePanel` (`src/app/model/table_panel.rs`) and delegate to `table_panel::update()`, which fixes the order keys go in, topmost first: the panel's popup, the error/commands popup, a full-screen view (DAG code), the filter, visual selection, table navigation, then the panel's own keys. Logs has its own `update()`
+- An `update()` method that returns `(Option<FlowrsEvent>, Vec<WorkerMessage>)`. The four table panels implement `TablePanel` (`src/app/model/table_panel.rs`), whose shared `update()` fixes the order keys go in, topmost first: the panel's popup, the error/commands popup, a full-screen view (DAG code), the filter, visual selection, table navigation, then the panel's own keys. Logs has its own `update()`. Implementing `TablePanel` also gives a panel its `Model` and `Panel` impls, which draw the filter, the table, a full-screen view and the popup in one order; the panel supplies `draw_table()`, usually one call to `FilterableTable::render_rows()` with its columns and cells
 - A `selection()` method reporting the row under the cursor, and a `reset_view()` method that forgets view state (cursor, task graph, log try) tied to a previous selection; rows always come from the environment cache via `sync_panel`
 - Popup submodules in `src/app/model/popup/` for modal interactions. A popup that only asks a question (clear, mark, trigger without params) is a `ConfirmPopup` (`confirm.rs`), built with the messages each answer sends
 
@@ -172,10 +172,10 @@ Each panel has:
 
 ### Adding a New Panel
 1. Create model in `src/app/model/<name>.rs`
-2. Implement `Model` trait with `update()` method; for a table panel, implement `TablePanel` (and `PanelPopup` for its popup enum) and delegate to `table_panel::update()`
+2. For a table panel, implement `TablePanel` (and `PanelPopup` for its popup enum); otherwise implement `Model` and `Panel`
 3. Add a variant to `Level` (and, if it can be selected, `Selection`) in `src/app/navigation.rs`, and extend `Path`, `select()` and `refreshes()` (which also drives polling)
-4. Add UI rendering in `src/ui.rs`
-5. Dispatch the new level in `App::update_active_panel()`, `App::go_forward()`, `App::apply()` and `App::sync_panel()`
+4. For a table panel, implement `Filterable` for its rows in `src/app/model/filter/impls.rs`; `FilterableTable::set_items()` fills the filter's suggestions from it
+5. Add the new level to `App::active_panel()`, `App::apply()` and `App::sync_panel()`, and a tab in `src/ui.rs`
 
 ## Managed Services
 

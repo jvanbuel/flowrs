@@ -10,13 +10,12 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::airflow::model::common::{DagRun, DagRunId, DagRunKey};
-use crate::app::events::custom::FlowrsEvent;
 use crate::app::navigation::{Path, Selection};
 
-use super::table_panel::{self, TablePanel};
-use super::{FilterableTable, KeyResult, Model, Popup};
+use super::table_panel::TablePanel;
+use super::{FilterableTable, KeyResult, Popup};
 use crate::airflow::model::common::OpenItem;
-use crate::app::worker::{Action, Refresh, WorkerMessage};
+use crate::app::worker::{Action, Refresh};
 use commands::DAGRUN_COMMAND_POP_UP;
 use popup::DagRunPopUp;
 
@@ -84,12 +83,6 @@ impl DagRunModel {
     /// Get the currently selected DAG run
     pub fn current(&self) -> Option<&DagRun> {
         self.table.current()
-    }
-
-    /// The DAG run under the cursor, as a navigation selection.
-    pub fn selection(&self) -> Option<Selection> {
-        self.current()
-            .map(|dag_run| Selection::DagRun(dag_run.dag_run_id.clone()))
     }
 
     /// Forget view state tied to the previously selected DAG.
@@ -202,6 +195,11 @@ impl TablePanel for DagRunModel {
         self.handle_dag_code_viewer(key)
     }
 
+    fn selection(&self) -> Option<Selection> {
+        self.current()
+            .map(|dag_run| Selection::DagRun(dag_run.dag_run_id.clone()))
+    }
+
     fn handle_keys(&mut self, key: KeyCode, ctx: &Path) -> KeyResult {
         self.keys(key, ctx)
     }
@@ -217,19 +215,11 @@ impl TablePanel for DagRunModel {
     }
 }
 
-impl Model for DagRunModel {
-    fn update(
-        &mut self,
-        event: &FlowrsEvent,
-        ctx: &Path,
-    ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
-        table_panel::update(self, event, ctx)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::events::custom::FlowrsEvent;
+    use crate::app::model::Model;
 
     #[test]
     fn test_duration_gauge_ratios() {
