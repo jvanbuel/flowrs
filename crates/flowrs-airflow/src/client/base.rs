@@ -1,5 +1,6 @@
 use log::{debug, warn};
 use reqwest::header::AUTHORIZATION;
+use reqwest::redirect::Policy;
 use reqwest::{Method, RequestBuilder, Response, StatusCode, Url};
 use std::fmt;
 use std::time::Duration;
@@ -66,18 +67,22 @@ impl BaseClient {
             }
         }
 
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(config.timeout_secs))
-            .tls_danger_accept_invalid_certs(config.insecure)
-            .build()?;
+        let client_builder = || {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(config.timeout_secs))
+                .tls_danger_accept_invalid_certs(config.insecure)
+        };
+        let client = client_builder().build()?;
 
         let auth_provider = match (&config.auth, &config.version) {
             (AirflowAuth::Basic(credentials), AirflowVersion::V3) => {
                 let login_url = endpoint
                     .join("auth/token")
                     .map_err(|e| AirflowError::invalid_url(config.endpoint.clone(), e))?;
+                // A redirect could send the password in the body elsewhere.
+                let login_client = client_builder().redirect(Policy::none()).build()?;
                 Box::new(LoginProvider::new(
-                    client.clone(),
+                    login_client,
                     login_url,
                     credentials.clone(),
                 ))

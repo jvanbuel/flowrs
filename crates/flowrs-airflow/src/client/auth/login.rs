@@ -16,6 +16,7 @@ use crate::error::{AirflowError, Result, SNIPPET_LEN};
 /// Airflow 3's API does not accept HTTP Basic auth. It takes a token, which
 /// `POST /auth/token` hands out for a username and password.
 pub(crate) struct LoginProvider {
+    /// Must not follow redirects, which would pass on the password.
     client: Client,
     login_url: Url,
     credentials: BasicAuth,
@@ -51,6 +52,12 @@ impl LoginProvider {
             .send()
             .await?;
         let status = response.status();
+        if status.is_redirection() {
+            return Err(AirflowError::Auth {
+                provider: "Airflow login",
+                message: "the server redirects the login, and flowrs does not send a password to another address; use the address it redirects to as the endpoint".to_string(),
+            });
+        }
         if !status.is_success() {
             let body = read_body_prefix(response, SNIPPET_LEN * 4).await;
             return Err(AirflowError::status(
