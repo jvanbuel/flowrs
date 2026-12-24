@@ -72,7 +72,7 @@ impl DagRunModel {
                     date.format(&ROW_TIME_FORMAT)
                         .expect("Date formatting with TIME_FORMAT should succeed")
                 } else {
-                    "None".to_string()
+                    "-".to_string()
                 }),
                 Line::from(item.run_type.to_string()),
                 duration_cell,
