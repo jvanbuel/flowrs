@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.5](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.4...flowrs-tui-v0.18.5) - 2026-12-24
+
+### Other
+
+- Look up the active panel in one place
+- Draw every table panel with the same code
+- Fill filter suggestions in FilterableTable
+- Keep discovered servers out of FlowrsConfig
+- Keep the current environment only in the navigation path
+- Remove duplication in config commands and managed services
+- Share one popup for the clear, mark and trigger confirmations
+- Split pending changes and task logs out of environment_state.rs ([#849](https://github.com/jvanbuel/flowrs/pull/849))
+
 ## [0.18.4](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.3...flowrs-tui-v0.18.4) - 2026-12-23
 
 ### Fixed
