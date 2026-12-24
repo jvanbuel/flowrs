@@ -65,6 +65,9 @@ pub struct DagRun {
     pub dag_id: String,
     #[serde(default, with = "time::serde::iso8601::option")]
     pub logical_date: Option<OffsetDateTime>,
+    /// When the run may start. Airflow 3 only.
+    #[serde(default, with = "time::serde::iso8601::option")]
+    pub run_after: Option<OffsetDateTime>,
     #[serde(default, with = "time::serde::iso8601::option")]
     pub start_date: Option<OffsetDateTime>,
     #[serde(default, with = "time::serde::iso8601::option")]

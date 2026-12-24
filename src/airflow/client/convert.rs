@@ -48,6 +48,7 @@ impl From<model::DagRunList> for DagRunList {
                         dag_id: run.dag_id.into(),
                         dag_run_id: run.dag_run_id?.into(),
                         logical_date: run.logical_date,
+                        run_after: run.run_after,
                         end_date: run.end_date,
                         start_date: run.start_date,
                         run_type: RunType::from(run.run_type.as_str()),

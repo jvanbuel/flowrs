@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -283,13 +284,9 @@ impl EnvironmentStateContainer {
                 dag_id,
                 mut dag_runs,
             } => {
-                // Newest first; a run without a logical date is placed by its
-                // start date.
-                dag_runs.sort_by(|a, b| {
-                    b.logical_date
-                        .or(b.start_date)
-                        .cmp(&a.logical_date.or(a.start_date))
-                });
+                // Newest first. Airflow 3 runs can lack a logical date; those
+                // are placed by `run_after`, which a queued run has too.
+                dag_runs.sort_by_key(|run| Reverse(run.logical_date.or(run.run_after)));
                 env.fetched_dag_runs.insert(dag_id, dag_runs.into());
             }
             Fetched::TaskInstances {
@@ -562,13 +559,13 @@ mod tests {
     }
 
     #[test]
-    fn a_dag_run_without_a_logical_date_is_placed_by_its_start_date() {
+    fn a_queued_dag_run_without_a_logical_date_is_placed_by_when_it_may_start() {
         let mut cache = cache();
         let ticket = cache.begin_fetch("prod");
         let manual = DagRun {
             dag_id: "a".into(),
             dag_run_id: "manual".into(),
-            start_date: Some(datetime!(2026-10-06 00:00 UTC)),
+            run_after: Some(datetime!(2026-10-06 00:00 UTC)),
             ..Default::default()
         };
 
