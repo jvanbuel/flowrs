@@ -4,6 +4,8 @@
 # with a few finished runs, and a flowrs config holding only that server:
 # - point XDG_CONFIG_HOME at a separate directory, so no real environments show
 # - set active_server, so flowrs opens on the DAG list
+# - move ~/.flowrs away if it exists: with two config files flowrs opens on a
+#   warning, which swallows the keys below
 #
 # Git LFS stores the GIF. jj does not run LFS filters, so commit the pointer
 # that `git lfs clean` prints, and upload the file with `git lfs push`.
