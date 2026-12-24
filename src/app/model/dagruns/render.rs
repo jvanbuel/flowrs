@@ -130,8 +130,7 @@ impl Widget for &mut DagRunModel {
 
         // Render custom popups that need special handling
         match self.popup.custom_mut() {
-            Some(DagRunPopUp::Clear(popup)) => popup.render(area, buf),
-            Some(DagRunPopUp::Mark(popup)) => popup.render(area, buf),
+            Some(DagRunPopUp::Confirm(popup)) => popup.render(area, buf),
             Some(DagRunPopUp::Trigger(popup)) => popup.render(area, buf),
             Some(DagRunPopUp::Graph(popup)) => popup.render(area, buf),
             None => {}

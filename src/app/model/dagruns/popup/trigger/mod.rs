@@ -8,7 +8,10 @@ use ratatui::widgets::TableState;
 
 use crate::app::{
     events::custom::FlowrsEvent,
-    model::{popup::SelectedButton, Model},
+    model::{
+        popup::{confirm::ConfirmPopup, SelectedButton},
+        Model,
+    },
     worker::{Action, WorkerMessage},
 };
 
@@ -25,6 +28,8 @@ pub(crate) enum FocusZone {
 #[derive(Debug)]
 pub struct TriggerDagRunPopUp {
     pub dag_id: DagId,
+    /// Shown instead of the form when the DAG has no params.
+    confirm: Option<ConfirmPopup>,
     pub(crate) params: Vec<ParamEntry>,
     pub(crate) active_param: usize,
     pub(crate) editing: bool,
@@ -38,9 +43,18 @@ pub struct TriggerDagRunPopUp {
 
 impl TriggerDagRunPopUp {
     pub fn new(dag_id: DagId, raw_params: Option<&serde_json::Value>) -> Self {
+        let params = build_params(raw_params);
+        let confirm = params.is_empty().then(|| {
+            let trigger = Action::TriggerDagRun {
+                dag_id: dag_id.clone(),
+                conf: None,
+            };
+            ConfirmPopup::yes_no("Trigger a new DAG Run?", vec![trigger.into()])
+        });
         Self {
             dag_id,
-            params: build_params(raw_params),
+            confirm,
+            params,
             active_param: 0,
             editing: false,
             cursor_pos: 0,
@@ -48,10 +62,6 @@ impl TriggerDagRunPopUp {
             focus: FocusZone::Params,
             selected_button: SelectedButton::default(),
         }
-    }
-
-    pub(crate) fn has_params(&self) -> bool {
-        !self.params.is_empty()
     }
 
     fn build_conf_and_validate(&mut self) -> Option<serde_json::Value> {
@@ -110,57 +120,19 @@ impl Model for TriggerDagRunPopUp {
     fn update(
         &mut self,
         event: &FlowrsEvent,
-        _ctx: &crate::app::navigation::Path,
+        ctx: &crate::app::navigation::Path,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
+        if let Some(confirm) = &mut self.confirm {
+            return confirm.update(event, ctx);
+        }
         if let FlowrsEvent::Key(key_event) = event {
-            if self.has_params() {
-                return self.update_with_params(key_event.code, *key_event);
-            }
-            return self.update_simple(key_event.code, *key_event);
+            return self.update_with_params(key_event.code, *key_event);
         }
         (Some(event.clone()), vec![])
     }
 }
 
 impl TriggerDagRunPopUp {
-    fn update_simple(
-        &mut self,
-        code: KeyCode,
-        key_event: crossterm::event::KeyEvent,
-    ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
-        match code {
-            KeyCode::Enter => {
-                // On Enter, we always return the key event, so the parent can close the popup
-                // If Yes is selected, we also return a WorkerMessage to trigger the dag run
-                if self.selected_button.is_yes() {
-                    return (
-                        Some(FlowrsEvent::Key(key_event)),
-                        vec![Action::TriggerDagRun {
-                            dag_id: self.dag_id.clone(),
-                            conf: None,
-                        }
-                        .into()],
-                    );
-                }
-                return (Some(FlowrsEvent::Key(key_event)), vec![]);
-            }
-            KeyCode::Char('j' | 'k' | 'h' | 'l')
-            | KeyCode::Down
-            | KeyCode::Up
-            | KeyCode::Left
-            | KeyCode::Right => {
-                self.selected_button.toggle();
-                return (None, vec![]);
-            }
-            KeyCode::Char('q') | KeyCode::Esc => {
-                // On Esc, we always return the key event, so the parent can close the popup, without clearing the dag run
-                return (Some(FlowrsEvent::Key(key_event)), vec![]);
-            }
-            _ => {}
-        }
-        (Some(FlowrsEvent::Key(key_event)), vec![])
-    }
-
     fn update_with_params(
         &mut self,
         code: KeyCode,

@@ -5,7 +5,6 @@ use super::state::environment_state::FetchTicket;
 use super::state::pending::{Patch, PatchId};
 use super::state::{App, Outcome};
 use crate::airflow::client::FlowrsClient;
-use crate::airflow::model::common::{DagRunState, TaskInstanceState};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::task::{Id, JoinSet};
 
@@ -247,7 +246,7 @@ impl Dispatcher {
                     &environment,
                     Patch::DagRunState {
                         run: run.clone(),
-                        state: DagRunState::from(&status),
+                        state: status.clone(),
                     },
                 );
                 tasks.spawn(dagruns::handle_mark_dag_run(context, run, status, patch));
@@ -266,7 +265,7 @@ impl Dispatcher {
                     &environment,
                     Patch::TaskInstanceState {
                         task_instance: task_instance.clone(),
-                        state: TaskInstanceState::from(&status),
+                        state: status.clone(),
                     },
                 );
                 tasks.spawn(taskinstances::handle_mark_task_instance(
@@ -298,7 +297,9 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::airflow::model::common::{Dag, DagId, DagRunKey, TaskInstance, TaskInstanceKey};
+    use crate::airflow::model::common::{
+        Dag, DagId, DagRunKey, TaskInstance, TaskInstanceKey, TaskInstanceState,
+    };
     use crate::app::model::Popup;
     use crate::app::navigation::Level;
     use crate::app::state::environment_state::Fetched;

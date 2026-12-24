@@ -16,9 +16,7 @@ use super::table_panel::{self, TablePanel};
 use super::{FilterableTable, KeyResult, Model, Popup};
 use crate::airflow::model::common::OpenItem;
 use crate::app::worker::{Action, WorkerMessage};
-use popup::clear::ClearTaskInstancePopup;
 use popup::graph::DagGraphPopup;
-use popup::mark::MarkTaskInstancePopup;
 use popup::TaskInstancePopUp;
 
 /// Model for the Task Instance panel, managing the list of task instances and their filtering.
@@ -80,9 +78,8 @@ impl TaskInstanceModel {
                 let task_ids = self.selected_task_ids();
                 if !task_ids.is_empty() {
                     if let Some(run) = ctx.dag_run_key() {
-                        self.popup.show_custom(TaskInstancePopUp::Mark(
-                            MarkTaskInstancePopup::new(task_ids, run.clone()),
-                        ));
+                        self.popup
+                            .show_custom(TaskInstancePopUp::mark(run, &task_ids));
                     }
                 }
                 KeyResult::Consumed
@@ -91,12 +88,10 @@ impl TaskInstanceModel {
                 let task_ids = self.selected_task_ids();
                 if let Some(run) = ctx.dag_run_key() {
                     if !task_ids.is_empty() {
-                        self.popup.show_custom(TaskInstancePopUp::Clear(
-                            ClearTaskInstancePopup::new(
-                                run.clone(),
-                                task_ids,
-                                self.clears_single_map_index,
-                            ),
+                        self.popup.show_custom(TaskInstancePopUp::clear(
+                            run,
+                            &task_ids,
+                            self.clears_single_map_index,
                         ));
                     }
                 }

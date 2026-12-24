@@ -1,24 +1,64 @@
-pub mod clear;
-pub mod mark;
 pub mod trigger;
 
-use clear::ClearDagRunPopup;
-use mark::MarkDagRunPopup;
 use trigger::TriggerDagRunPopUp;
 
+use crate::airflow::model::common::{DagId, DagRunId, DagRunKey, DagRunState};
 use crate::app::events::custom::FlowrsEvent;
+use crate::app::model::popup::confirm::ConfirmPopup;
 use crate::app::model::table_panel::PanelPopup;
 use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
 use crate::app::model::Model;
 use crate::app::navigation::Path;
-use crate::app::worker::WorkerMessage;
+use crate::app::worker::{Action, WorkerMessage};
 
 #[derive(Debug)]
 pub enum DagRunPopUp {
-    Clear(ClearDagRunPopup),
-    Mark(MarkDagRunPopup),
+    /// Clear or mark the selected DAG runs.
+    Confirm(ConfirmPopup),
     Trigger(TriggerDagRunPopUp),
     Graph(DagGraphPopup),
+}
+
+impl DagRunPopUp {
+    /// Ask whether to clear `dag_run_ids`.
+    pub fn clear(dag_id: &DagId, dag_run_ids: &[DagRunId]) -> Self {
+        let message = match dag_run_ids {
+            [_] => "Clear this DAG Run?".to_string(),
+            _ => format!("Clear {} DAG Runs?", dag_run_ids.len()),
+        };
+        let clear = dag_run_ids
+            .iter()
+            .map(|dag_run_id| {
+                let run = DagRunKey::new(dag_id.clone(), dag_run_id.clone());
+                Action::ClearDagRun { run }.into()
+            })
+            .collect();
+        Self::Confirm(ConfirmPopup::yes_no(message, clear))
+    }
+
+    /// Ask which state to mark `dag_run_ids` as.
+    pub fn mark(dag_id: &DagId, dag_run_ids: &[DagRunId]) -> Self {
+        let mark_as = |status: DagRunState| {
+            dag_run_ids
+                .iter()
+                .map(|dag_run_id| {
+                    Action::MarkDagRun {
+                        run: DagRunKey::new(dag_id.clone(), dag_run_id.clone()),
+                        status: status.clone(),
+                    }
+                    .into()
+                })
+                .collect()
+        };
+        Self::Confirm(ConfirmPopup::choose(
+            "Mark status as",
+            vec![
+                ("Success", mark_as(DagRunState::Success)),
+                ("Failed", mark_as(DagRunState::Failed)),
+                ("Queued", mark_as(DagRunState::Queued)),
+            ],
+        ))
+    }
 }
 
 impl PanelPopup for DagRunPopUp {
@@ -28,14 +68,13 @@ impl PanelPopup for DagRunPopUp {
         ctx: &Path,
     ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
         match self {
-            DagRunPopUp::Clear(p) => p.update(event, ctx),
-            DagRunPopUp::Mark(p) => p.update(event, ctx),
+            DagRunPopUp::Confirm(p) => p.update(event, ctx),
             DagRunPopUp::Trigger(p) => p.update(event, ctx),
             DagRunPopUp::Graph(p) => p.update(event, ctx),
         }
     }
 
     fn acts_on_selection(&self) -> bool {
-        matches!(self, DagRunPopUp::Clear(_) | DagRunPopUp::Mark(_))
+        matches!(self, DagRunPopUp::Confirm(_))
     }
 }
