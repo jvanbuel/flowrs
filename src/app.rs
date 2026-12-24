@@ -29,7 +29,7 @@ where
 
     log::info!("Initializing environment state");
     // Clone servers to avoid borrow checker issues
-    let servers = app.config.servers.clone();
+    let servers = app.configs.table.all().to_vec();
 
     // Initialize all environments with their clients
     let mut failures = std::collections::HashMap::new();

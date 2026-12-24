@@ -21,7 +21,8 @@ use crate::app::model::Model;
 use crate::app::navigation::{Level, Move, Navigation, Selection};
 use crate::app::worker::{Refresh, WorkerMessage};
 use environment_state::{EnvironmentStateContainer, FetchTicket, Fetched};
-use flowrs_config::FlowrsConfig;
+use flowrs_airflow::managed_services::expand::Discovery;
+use flowrs_config::{AirflowConfig, FlowrsConfig};
 use pending::{Patch, PatchId};
 use throbber_widgets_tui::ThrobberState;
 
@@ -52,15 +53,17 @@ pub struct App {
 impl App {
     #[allow(dead_code, reason = "constructor used only in tests")]
     pub fn new(config: FlowrsConfig) -> Self {
-        Self::new_with_errors_and_warnings(config, vec![], vec![])
+        Self::new_with_discovery_and_warnings(config, Discovery::default(), vec![])
     }
 
-    pub fn new_with_errors_and_warnings(
+    /// `config` holds the servers in the config file, and `discovery` those of
+    /// managed services; the environments panel lists both.
+    pub fn new_with_discovery_and_warnings(
         config: FlowrsConfig,
-        errors: Vec<String>,
+        discovery: Discovery,
         warnings: Vec<String>,
     ) -> Self {
-        let servers = config.servers.clone();
+        let servers = with_discovered(config.servers.clone(), discovery.servers);
         let active_server = config
             .active_server
             .clone()
@@ -93,8 +96,8 @@ impl App {
         };
         // Startup errors (such as a managed service that could not be
         // discovered) show on whichever panel the app opens on.
-        if !errors.is_empty() {
-            app.show_error(errors);
+        if !discovery.errors.is_empty() {
+            app.show_error(discovery.errors);
         }
         app
     }
@@ -307,6 +310,32 @@ impl App {
     }
 }
 
+/// `servers` followed by the `discovered` ones. One whose name is taken gets
+/// its service added to the name, such as `prod (MWAA)`: clients are looked up
+/// by name, so two servers sharing one would send actions to the wrong server.
+fn with_discovered(
+    mut servers: Vec<AirflowConfig>,
+    discovered: Vec<AirflowConfig>,
+) -> Vec<AirflowConfig> {
+    for mut server in discovered {
+        let name = server.name.clone();
+        let service = server
+            .managed
+            .map_or_else(|| "discovered".to_string(), |service| service.to_string());
+        let mut count = 1;
+        while servers.iter().any(|other| other.name == server.name) {
+            server.name = if count == 1 {
+                format!("{name} ({service})")
+            } else {
+                format!("{name} ({service} {count})")
+            };
+            count += 1;
+        }
+        servers.push(server);
+    }
+    servers
+}
+
 /// The level whose rows a patch changes.
 const fn patch_level(patch: &Patch) -> Level {
     match patch {
@@ -318,7 +347,8 @@ const fn patch_level(patch: &Patch) -> Level {
 
 #[cfg(test)]
 mod tests {
-    use flowrs_config::FlowrsConfig;
+    use flowrs_airflow::managed_services::expand::Discovery;
+    use flowrs_config::{FlowrsConfig, ManagedService};
 
     use super::{App, Outcome};
     use crate::airflow::graph::TaskGraph;
@@ -520,10 +550,53 @@ mod tests {
     }
 
     #[test]
+    fn discovered_servers_are_listed_under_a_name_of_their_own() {
+        let config = CONFIG.replace("active_server = \"prod\"", "active_server = \"new\"");
+        let config = FlowrsConfig::parse_toml(&config).unwrap();
+        let discovered = |name: &str| {
+            let mut server = config.servers[0].clone();
+            server.name = name.to_string();
+            server.managed = Some(ManagedService::Mwaa);
+            server
+        };
+        let discovery = Discovery {
+            servers: vec![discovered("prod"), discovered("prod"), discovered("new")],
+            errors: vec![],
+        };
+
+        let app = App::new_with_discovery_and_warnings(config, discovery, vec![]);
+
+        let names: Vec<_> = app
+            .configs
+            .table
+            .all()
+            .iter()
+            .map(|server| server.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "prod",
+                "dev",
+                "broken",
+                "prod (MWAA)",
+                "prod (MWAA 2)",
+                "new"
+            ]
+        );
+        // The active server can be a discovered one.
+        assert!(app.is_showing("new"));
+        assert_eq!(app.config.servers.len(), 3, "the config is as in the file");
+    }
+
+    #[test]
     fn startup_errors_show_on_the_panel_the_app_opens_on() {
-        let app = App::new_with_errors_and_warnings(
+        let app = App::new_with_discovery_and_warnings(
             FlowrsConfig::parse_toml(CONFIG).unwrap(),
-            vec!["MWAA discovery failed: no credentials".into()],
+            Discovery {
+                servers: vec![],
+                errors: vec!["MWAA discovery failed: no credentials".into()],
+            },
             vec![],
         );
         assert_eq!(app.navigation.level(), Level::Dags);

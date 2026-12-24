@@ -23,9 +23,7 @@ impl RemoveCommand {
             .prompt()?,
             Some(ref name) => name.clone(),
         };
-        config
-            .servers
-            .retain(|server| server.name != name && server.managed.is_none());
+        config.servers.retain(|server| server.name != name);
         config.write_to_file(&crate::CONFIG_PATHS)?;
 
         println!("✅ Config '{name}' removed successfully!");

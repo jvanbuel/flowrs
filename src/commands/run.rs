@@ -12,9 +12,7 @@ use crate::app::run_app;
 use crate::app::state::App;
 use crate::CONFIG_PATHS;
 use anyhow::Result;
-use flowrs_airflow::managed_services::expand::{
-    expand_managed_services, Discovery, ManagedServiceConfig,
-};
+use flowrs_airflow::managed_services::expand::{expand_managed_services, ManagedServiceConfig};
 use flowrs_config::FlowrsConfig;
 
 struct FileLogger {
@@ -63,7 +61,7 @@ impl RunCommand {
 
         // Read config file
         let path = self.file.as_ref().map(PathBuf::from);
-        let mut config = FlowrsConfig::from_file(path.as_ref(), &CONFIG_PATHS)?;
+        let config = FlowrsConfig::from_file(path.as_ref(), &CONFIG_PATHS)?;
         let ms_config = ManagedServiceConfig {
             services: config.managed_services.clone(),
             gcc_regions: config
@@ -73,11 +71,7 @@ impl RunCommand {
                 .unwrap_or_default(),
             gcc_projects: config.gcc.as_ref().and_then(|c| c.projects.clone()),
         };
-        let Discovery {
-            servers: new_servers,
-            errors,
-        } = expand_managed_services(ms_config).await;
-        config.extend_servers(new_servers);
+        let discovery = expand_managed_services(ms_config).await;
 
         // Generate warnings for legacy config conflict (only when no explicit --file)
         let mut warnings = Vec::new();
@@ -101,7 +95,7 @@ impl RunCommand {
         let mut terminal = ratatui::init();
         std::io::stdout().execute(EnableFocusChange)?;
 
-        let app = App::new_with_errors_and_warnings(config, errors, warnings);
+        let app = App::new_with_discovery_and_warnings(config, discovery, warnings);
         let result = run_app(&mut terminal, app).await;
 
         info!("Shutting down the terminal...");

@@ -51,7 +51,7 @@ impl AddCommand {
 
         config
             .servers
-            .retain(|server| server.name != new_config.name && server.managed.is_none());
+            .retain(|server| server.name != new_config.name);
         config.servers.push(new_config);
 
         config.write_to_file(&crate::CONFIG_PATHS)?;

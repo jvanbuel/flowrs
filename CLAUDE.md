@@ -83,7 +83,7 @@ Flowrs stores configuration in TOML format, following the XDG Base Directory Spe
 
 Config paths are managed via `CONFIG_PATHS` static in `src/main.rs`, which uses `ConfigPaths` from `crates/flowrs-config/src/paths.rs`. Writes always go to the XDG path; reads check XDG first, then legacy. A warning popup is shown if both files exist.
 
-The TUI never writes its in-memory config, which includes discovered servers. When the user enters another environment, `run_app` calls `FlowrsConfig::save_active_server()`, which reads the file again and changes only `active_server`.
+The TUI never writes its in-memory config. Discovered servers are not in it: `App` lists them on the environments panel after the configured ones. When the user enters another environment, `run_app` calls `FlowrsConfig::save_active_server()`, which reads the file again and changes only `active_server`.
 
 Configuration structure:
 - `servers`: Array of Airflow server configurations
@@ -185,7 +185,7 @@ Feature-gated integrations in `crates/flowrs-airflow/src/managed_services/`:
 - **Astronomer** (`astronomer` feature): Astronomer API via `ASTRO_API_TOKEN`
 - **Cloud Composer** (`composer` feature): GCP Composer via google-cloud-auth
 
-All features are enabled by default. A discovered server whose name is taken is renamed by `FlowrsConfig::extend_servers()`, for example to `prod (MWAA)`, since clients are keyed by name. Each `get_*_environment_servers()` returns a `Discovery` with pre-configured auth, recording failures with `Discovery::fail()` rather than returning an error.
+All features are enabled by default. A discovered server whose name is taken is renamed when `App` is created (`with_discovered()` in `src/app/state/mod.rs`), for example to `prod (MWAA)`, since clients are keyed by name. Each `get_*_environment_servers()` returns a `Discovery` with pre-configured auth, recording failures with `Discovery::fail()` rather than returning an error.
 
 ## Navigation
 
