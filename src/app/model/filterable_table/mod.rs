@@ -196,6 +196,10 @@ impl<T: Filterable> FilterableTable<T> {
     pub fn handle_filter_key(&mut self, key_event: &KeyEvent) -> KeyResult {
         if self.filter.update(key_event, &T::filterable_fields()) {
             self.apply_filter();
+            // Keep a row selected, so the next key has something to act on.
+            let last = self.len().checked_sub(1);
+            let position = self.view.state.selected().unwrap_or(0);
+            self.view.state.select(last.map(|last| position.min(last)));
             KeyResult::Consumed
         } else {
             KeyResult::Ignored
@@ -713,6 +717,30 @@ mod tests {
             ["amy", "zoe, jr"],
             "each owner once"
         );
+    }
+
+    #[test]
+    fn filtering_keeps_a_row_selected() {
+        use crossterm::event::KeyModifiers;
+
+        let mut table: FilterableTable<TestItem> = FilterableTable::new();
+        table.set_items(
+            ["a", "b", "bb"]
+                .map(|id| TestItem {
+                    id: id.to_string(),
+                    status: String::new(),
+                })
+                .to_vec(),
+        );
+        let mut press = |code| {
+            table.handle_filter_key(&KeyEvent::new(code, KeyModifiers::NONE));
+            table.current().map(|item| item.id.clone())
+        };
+
+        press(KeyCode::Char('/'));
+        assert_eq!(press(KeyCode::Char('b')).as_deref(), Some("b"));
+        assert_eq!(press(KeyCode::Char('x')), None, "nothing matches");
+        assert_eq!(press(KeyCode::Backspace).as_deref(), Some("b"));
     }
 
     #[test]
