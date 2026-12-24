@@ -15,14 +15,14 @@ impl TaskInstanceModel {
     pub(super) fn draw_task_instances(&mut self, area: Rect, buf: &mut Buffer) {
         // The legend wraps onto as many rows as the panel width requires; reserve
         // exactly that height at the bottom and let the table fill the rest.
-        let legend = Paragraph::new(gantt_legend_line())
+        let legend = Paragraph::new(gantt_legend_line(self.table.items(), &self.gantt_data))
             .wrap(Wrap { trim: true })
             .alignment(Alignment::Center);
         #[expect(
             clippy::cast_possible_truncation,
             reason = "value is bounded by terminal/layout dimensions and stays well within the target integer range"
         )]
-        let legend_height = legend.line_count(area.width).max(1) as u16;
+        let legend_height = legend.line_count(area.width) as u16;
 
         let [content_area, legend_area] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(legend_height)]).areas(area);

@@ -35,7 +35,7 @@ impl Widget for &mut LogModel {
         }
 
         let tab_titles = (0..self.all.len())
-            .map(|i| format!("Task {}", i + 1))
+            .map(|i| format!("Try {}", i + 1))
             .collect::<Vec<String>>();
 
         let tabs = Tabs::new(tab_titles)
