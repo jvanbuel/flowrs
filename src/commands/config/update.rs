@@ -40,14 +40,11 @@ impl UpdateCommand {
             .with_validator(validate_endpoint)
             .prompt()?;
 
-        let insecure = if self.insecure || airflow_config.insecure {
-            inquire::Confirm::new("Allow insecure SSL connections? (danger)")
+        let insecure = (self.insecure || airflow_config.insecure)
+            && inquire::Confirm::new("Allow insecure SSL connections? (danger)")
                 .with_help_message("Disables TLS certificate verification (MITM risk). Use only for local/dev port-forwarded endpoints.")
                 .with_default(airflow_config.insecure)
-                .prompt()?
-        } else {
-            false
-        };
+                .prompt()?;
 
         let auth = prompt_auth()?;
 
