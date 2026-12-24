@@ -156,10 +156,13 @@ impl FlowrsClient {
         map_index: i64,
         task_try: u32,
     ) -> Result<Log> {
-        Ok(self
+        let log = self
             .client
             .fetch_task_logs(dag_id, dag_run_id, task_id, map_index, task_try)
-            .await?
-            .into())
+            .await?;
+        Ok(Log {
+            try_number: task_try,
+            content: log.content,
+        })
     }
 }

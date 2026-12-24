@@ -3,7 +3,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Clear, Paragraph, Widget},
+    widgets::{Clear, Paragraph, Widget, Wrap},
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -72,16 +72,14 @@ impl Widget for &PanelCommands {
 
         // The borders take two rows and two columns.
         let width = lines.iter().map(Line::width).max().unwrap_or(0) + 2;
-        let height = lines.len() + 2;
-        let popup_area = centered_rect(
-            area,
-            u16::try_from(width).unwrap_or(u16::MAX),
-            u16::try_from(height).unwrap_or(u16::MAX),
-        );
+        let width = u16::try_from(width).unwrap_or(u16::MAX).min(area.width);
+        let text = Paragraph::new(lines).wrap(Wrap { trim: false });
+        let height = text.line_count(width.saturating_sub(2)) + 2;
+        let height = u16::try_from(height).unwrap_or(u16::MAX);
+        let popup_area = centered_rect(area, width, height);
 
         Clear.render(popup_area, buf);
-        Paragraph::new(lines)
-            .block(titled_popup_block(self.title, t.purple))
+        text.block(titled_popup_block(self.title, t.purple))
             .render(popup_area, buf);
     }
 }
@@ -110,6 +108,22 @@ mod tests {
         assert_eq!(hints(45), " Enter open  t trigger  / filter  ? help  ");
         assert_eq!(hints(35), " Enter open  / filter  ? help  ");
         assert_eq!(hints(10), "");
+    }
+
+    #[test]
+    fn long_help_wraps_in_a_narrow_window() {
+        let area = Rect::new(0, 0, 40, 24);
+        let mut buf = Buffer::empty(area);
+
+        (&COMMANDS).render(area, &mut buf);
+
+        let text: String = buf
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(text.contains("Right)"), "{text}");
+        assert!(text.contains("Ctrl-c)"), "{text}");
     }
 
     #[test]

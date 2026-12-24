@@ -139,6 +139,7 @@ impl<T: Filterable> FilterableTable<T> {
     /// text is kept.
     pub fn clear(&mut self) {
         self.all = Arc::default();
+        self.update_suggestions();
         self.loaded = false;
         self.view = StatefulTable::new(Vec::new());
         self.visual_anchor = None;
@@ -623,6 +624,19 @@ mod tests {
             table.handle_visual_mode_key(KeyCode::Char('x')),
             KeyResult::Ignored
         ));
+    }
+
+    #[test]
+    fn a_cleared_table_suggests_nothing_from_its_old_rows() {
+        let mut table = FilterableTable::new();
+        table.set_items(vec![item("alpha")]);
+        table.set_fetched_items(None);
+
+        for code in [KeyCode::Char('/'), KeyCode::Tab, KeyCode::Enter] {
+            table.handle_filter_key(&KeyEvent::new(code, KeyModifiers::NONE));
+        }
+
+        assert_eq!(table.filter().filter_display(), None);
     }
 
     #[test]
