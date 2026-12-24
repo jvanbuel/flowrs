@@ -6,6 +6,7 @@ use crate::app::model::dagruns::popup::DagRunPopUp;
 use crate::app::model::dagruns::DagCodeView;
 use crate::app::model::dags::popup::DagPopUp;
 use crate::app::model::taskinstances::popup::graph::DagGraphPopup;
+use crate::app::model::Panel;
 use crate::app::navigation::{Level, Selection};
 use crate::app::worker::Refresh;
 

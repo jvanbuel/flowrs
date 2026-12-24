@@ -11,15 +11,14 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use crate::airflow::model::common::{Dag, DagId, DagStatistic};
-use crate::app::events::custom::FlowrsEvent;
 use crate::app::navigation::{Path, Selection};
 use commands::DAG_COMMAND_POP_UP;
 
 use super::dagruns::DagCodeView;
-use super::table_panel::{self, TablePanel};
-use super::{FilterableTable, KeyResult, Model, Popup};
+use super::table_panel::TablePanel;
+use super::{FilterableTable, KeyResult, Popup};
 use crate::airflow::model::common::OpenItem;
-use crate::app::worker::{Action, Refresh, WorkerMessage};
+use crate::app::worker::{Action, Refresh};
 use popup::DagPopUp;
 
 /// Model for the DAG panel, managing the list of DAGs and their filtering.
@@ -47,13 +46,6 @@ impl Default for DagModel {
 }
 
 impl DagModel {
-    /// The DAG under the cursor, as a navigation selection.
-    pub fn selection(&self) -> Option<Selection> {
-        self.table
-            .current()
-            .map(|dag| Selection::Dag(dag.dag_id.clone()))
-    }
-
     /// Forget view state tied to the previously selected environment.
     pub fn reset_view(&mut self) {
         self.table.reset_cursor();
@@ -147,6 +139,12 @@ impl TablePanel for DagModel {
         self.handle_dag_code_viewer(key)
     }
 
+    fn selection(&self) -> Option<Selection> {
+        self.table
+            .current()
+            .map(|dag| Selection::Dag(dag.dag_id.clone()))
+    }
+
     fn handle_keys(&mut self, key: KeyCode, _ctx: &Path) -> KeyResult {
         self.keys(key)
     }
@@ -159,15 +157,5 @@ impl TablePanel for DagModel {
         if let Some(view) = &mut self.dag_code {
             view.render(area, buf);
         }
-    }
-}
-
-impl Model for DagModel {
-    fn update(
-        &mut self,
-        event: &FlowrsEvent,
-        ctx: &Path,
-    ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
-        table_panel::update(self, event, ctx)
     }
 }

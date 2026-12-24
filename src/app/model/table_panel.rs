@@ -15,17 +15,17 @@
 //! A key none of them consumes falls through to the app, which moves between
 //! panels on Enter and Esc.
 //!
-//! [`render`] draws the same parts, topmost last.
+//! [`Panel::render`] draws the same parts, topmost last.
 
 use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::widgets::Widget;
 
 use super::filter::Filterable;
-use super::{FilterableTable, KeyResult, Popup};
+use super::{FilterableTable, KeyResult, Model, Panel, Popup};
 use crate::app::events::custom::FlowrsEvent;
-use crate::app::navigation::Path;
+use crate::app::navigation::{Path, Selection};
 use crate::app::worker::WorkerMessage;
 
 /// A popup a panel opens over its table. While open it gets every key; it
@@ -55,8 +55,8 @@ impl PanelPopup for () {
     fn render(&mut self, _: Rect, _: &mut Buffer) {}
 }
 
-/// A panel built around a [`FilterableTable`]; [`update`] handles its keys and
-/// [`render`] draws it.
+/// A panel built around a [`FilterableTable`]; [`update`] handles its keys, and
+/// it is a [`Panel`] through the methods here.
 pub trait TablePanel {
     type Row: Filterable;
     type PopUp: PanelPopup;
@@ -71,6 +71,9 @@ pub trait TablePanel {
         KeyResult::Ignored
     }
 
+    /// The row under the cursor, as a navigation selection.
+    fn selection(&self) -> Option<Selection>;
+
     /// The panel's own keys, once nothing above them took the key.
     fn handle_keys(&mut self, key: KeyCode, ctx: &Path) -> KeyResult;
 
@@ -81,17 +84,40 @@ pub trait TablePanel {
     fn draw_overlay(&mut self, _area: Rect, _buf: &mut Buffer) {}
 }
 
-/// Draw a table panel, with whatever is open on top of its table.
-pub fn render<P: TablePanel>(panel: &mut P, area: Rect, buf: &mut Buffer) {
-    let table_area = panel.table_and_popup().0.render_with_filter(area, buf);
-    panel.draw_table(table_area, buf);
-    panel.draw_overlay(area, buf);
-    panel.table_and_popup().1.render(area, buf);
+impl<P: TablePanel> Model for P {
+    fn update(
+        &mut self,
+        event: &FlowrsEvent,
+        ctx: &Path,
+    ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
+        update(self, event, ctx)
+    }
+}
+
+impl<P: TablePanel> Panel for P {
+    fn selection(&self) -> Option<Selection> {
+        TablePanel::selection(self)
+    }
+
+    fn show_error(&mut self, errors: Vec<String>) {
+        self.table_and_popup().1.show_error(errors);
+    }
+
+    /// Draw the table, with whatever is open on top of it.
+    fn render(&mut self, area: Rect, buf: &mut Buffer) -> Option<Position> {
+        let table_area = self.table_and_popup().0.render_with_filter(area, buf);
+        self.draw_table(table_area, buf);
+        self.draw_overlay(area, buf);
+        let (table, popup) = self.table_and_popup();
+        popup.render(area, buf);
+        let filter = table.filter();
+        filter.is_active().then_some(filter.cursor_position)
+    }
 }
 
 /// Handle an event for a table panel. Only keys are handled; ticks and other
 /// events fall through to the app.
-pub fn update<P: TablePanel>(
+fn update<P: TablePanel>(
     panel: &mut P,
     event: &FlowrsEvent,
     ctx: &Path,
@@ -155,7 +181,7 @@ mod tests {
     use crate::app::model::dagruns::{DagCodeView, DagRunModel};
     use crate::app::model::dags::DagModel;
     use crate::app::model::taskinstances::TaskInstanceModel;
-    use crate::app::model::Model;
+    use crate::app::model::{Model, Panel};
     use crate::app::navigation::Path;
 
     fn press(model: &mut impl Model, code: KeyCode) {
@@ -168,7 +194,7 @@ mod tests {
         let drawn = |runs: &mut DagRunModel| {
             let area = Rect::new(0, 0, 120, 12);
             let mut buf = Buffer::empty(area);
-            super::render(runs, area, &mut buf);
+            runs.render(area, &mut buf);
             let text: String = buf
                 .content()
                 .iter()

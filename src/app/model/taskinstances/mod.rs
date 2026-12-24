@@ -11,13 +11,12 @@ use std::sync::Arc;
 
 use crate::airflow::graph::TaskGraph;
 use crate::airflow::model::common::{GanttData, TaskId, TaskInstance};
-use crate::app::events::custom::FlowrsEvent;
 use crate::app::navigation::{Path, Selection};
 
-use super::table_panel::{self, TablePanel};
-use super::{FilterableTable, KeyResult, Model, Popup};
+use super::table_panel::TablePanel;
+use super::{FilterableTable, KeyResult, Popup};
 use crate::airflow::model::common::OpenItem;
-use crate::app::worker::{Action, WorkerMessage};
+use crate::app::worker::Action;
 use popup::graph::DagGraphPopup;
 use popup::TaskInstancePopUp;
 
@@ -54,15 +53,6 @@ impl TaskInstanceModel {
     pub fn reset_view(&mut self) {
         self.table.reset_cursor();
         self.gantt_data = GanttData::default();
-    }
-
-    /// The task instance under the cursor, as a navigation selection.
-    pub fn selection(&self) -> Option<Selection> {
-        self.table.current().map(|ti| Selection::TaskInstance {
-            task_id: ti.task_id.clone(),
-            map_index: ti.map_index,
-            try_number: ti.try_number,
-        })
     }
 
     /// Returns selected `(task_id, map_index)` pairs for passing to mark/clear popups
@@ -143,21 +133,19 @@ impl TablePanel for TaskInstanceModel {
         (&mut self.table, &mut self.popup)
     }
 
+    fn selection(&self) -> Option<Selection> {
+        self.table.current().map(|ti| Selection::TaskInstance {
+            task_id: ti.task_id.clone(),
+            map_index: ti.map_index,
+            try_number: ti.try_number,
+        })
+    }
+
     fn handle_keys(&mut self, key: KeyCode, ctx: &Path) -> KeyResult {
         self.keys(key, ctx)
     }
 
     fn draw_table(&mut self, area: Rect, buf: &mut Buffer) {
         self.draw_task_instances(area, buf);
-    }
-}
-
-impl Model for TaskInstanceModel {
-    fn update(
-        &mut self,
-        event: &FlowrsEvent,
-        ctx: &Path,
-    ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
-        table_panel::update(self, event, ctx)
     }
 }

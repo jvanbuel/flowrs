@@ -15,10 +15,9 @@ use std::collections::HashMap;
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::DagRunModel;
 use crate::app::model::dags::DagModel;
-use crate::app::model::popup::error::ErrorPopup;
 use crate::app::model::popup::warning::WarningPopup;
-use crate::app::model::Model;
-use crate::app::navigation::{Level, Move, Navigation, Selection};
+use crate::app::model::Panel;
+use crate::app::navigation::{Level, Move, Navigation, Path, Selection};
 use crate::app::worker::{Refresh, WorkerMessage};
 use environment_state::{EnvironmentStateContainer, FetchTicket, Fetched};
 use flowrs_airflow::managed_services::expand::Discovery;
@@ -121,16 +120,20 @@ impl App {
             );
         }
 
-        // Taking `&mut self` lets the panel field and `navigation` be borrowed
-        // as disjoint fields, so the path does not need to be cloned per event.
-        let path = self.navigation.path();
-        match self.navigation.level() {
-            Level::Environments => self.configs.update(event, path),
-            Level::Dags => self.dags.update(event, path),
-            Level::DagRuns => self.dagruns.update(event, path),
-            Level::TaskInstances => self.task_instances.update(event, path),
-            Level::Logs => self.logs.update(event, path),
-        }
+        let (panel, path) = self.active_panel();
+        panel.update(event, path)
+    }
+
+    /// The panel on screen, and the path to what it shows.
+    pub fn active_panel(&mut self) -> (&mut dyn Panel, &Path) {
+        let panel: &mut dyn Panel = match self.navigation.level() {
+            Level::Environments => &mut self.configs,
+            Level::Dags => &mut self.dags,
+            Level::DagRuns => &mut self.dagruns,
+            Level::TaskInstances => &mut self.task_instances,
+            Level::Logs => &mut self.logs,
+        };
+        (panel, self.navigation.path())
     }
 
     /// `text` with the credentials of any URL in it hidden, so that an error
@@ -183,26 +186,13 @@ impl App {
 
     /// Show an error popup on whichever panel is currently active.
     pub fn show_error(&mut self, errors: Vec<String>) {
-        match self.navigation.level() {
-            Level::Environments => self.configs.popup.show_error(errors),
-            Level::Dags => self.dags.popup.show_error(errors),
-            Level::DagRuns => self.dagruns.popup.show_error(errors),
-            Level::TaskInstances => self.task_instances.popup.show_error(errors),
-            Level::Logs => self.logs.error_popup = Some(ErrorPopup::from_strings(errors)),
-        }
+        self.active_panel().0.show_error(errors);
     }
 
     /// Move forward onto the item under the active panel's cursor, and
     /// return the refreshes the new level needs.
     pub fn go_forward(&mut self) -> Vec<Refresh> {
-        let selection = match self.navigation.level() {
-            Level::Environments => self.configs.selection(),
-            Level::Dags => self.dags.selection(),
-            Level::DagRuns => self.dagruns.selection(),
-            Level::TaskInstances => self.task_instances.selection(),
-            Level::Logs => None,
-        };
-        let Some(selection) = selection else {
+        let Some(selection) = self.active_panel().0.selection() else {
             return vec![];
         };
 

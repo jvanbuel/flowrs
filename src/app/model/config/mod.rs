@@ -3,15 +3,14 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::text::Line;
 
-use crate::app::events::custom::FlowrsEvent;
 use crate::app::navigation::{Path, Selection};
-use crate::app::worker::{Action, WorkerMessage};
+use crate::app::worker::Action;
 use flowrs_config::AirflowConfig;
 
 mod commands;
 
-use super::table_panel::{self, TablePanel};
-use super::{FilterableTable, KeyResult, Model, Popup};
+use super::table_panel::TablePanel;
+use super::{FilterableTable, KeyResult, Popup};
 use commands::CONFIG_COMMAND_POP_UP;
 
 #[derive(Debug)]
@@ -31,13 +30,6 @@ impl ConfigModel {
             table,
             popup: Popup::None,
         }
-    }
-
-    /// The environment under the cursor, as a navigation selection.
-    pub fn selection(&self) -> Option<Selection> {
-        self.table
-            .current()
-            .map(|config| Selection::Environment(config.name.clone()))
     }
 
     /// Handle model-specific keys
@@ -71,6 +63,12 @@ impl TablePanel for ConfigModel {
         (&mut self.table, &mut self.popup)
     }
 
+    fn selection(&self) -> Option<Selection> {
+        self.table
+            .current()
+            .map(|config| Selection::Environment(config.name.clone()))
+    }
+
     fn handle_keys(&mut self, key: KeyCode, _ctx: &Path) -> KeyResult {
         self.keys(key)
     }
@@ -100,22 +98,15 @@ impl TablePanel for ConfigModel {
     }
 }
 
-impl Model for ConfigModel {
-    fn update(
-        &mut self,
-        event: &FlowrsEvent,
-        ctx: &Path,
-    ) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
-        table_panel::update(self, event, ctx)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crossterm::event::{KeyEvent, KeyModifiers};
     use flowrs_config::FlowrsConfig;
 
     use super::*;
+    use crate::app::events::custom::FlowrsEvent;
+    use crate::app::model::Model;
+    use crate::app::worker::WorkerMessage;
 
     #[test]
     fn o_opens_the_environment_under_the_cursor() {
