@@ -718,3 +718,27 @@ async fn a_wrong_password_is_reported_by_the_login() {
         "got: {error}"
     );
 }
+
+#[tokio::test]
+async fn a_redirected_login_does_not_pass_on_the_password() {
+    let airflow = Airflow::v2().await;
+    let elsewhere = wiremock::MockServer::start().await;
+    Mock::given(path("/auth/token"))
+        .respond_with(
+            ResponseTemplate::new(307)
+                .insert_header("location", format!("{}/auth/token", elsewhere.uri())),
+        )
+        .with_priority(1)
+        .mount(&airflow.server)
+        .await;
+
+    let error = airflow
+        .client
+        .get_dag_stats(vec!["etl"])
+        .await
+        .unwrap_err()
+        .to_string();
+
+    assert!(error.contains("redirects the login"), "got: {error}");
+    assert!(elsewhere.received_requests().await.unwrap().is_empty());
+}
