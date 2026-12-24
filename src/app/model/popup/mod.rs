@@ -1,4 +1,5 @@
 pub mod commands_help;
+pub mod confirm;
 pub mod error;
 pub mod warning;
 
@@ -125,6 +126,15 @@ pub fn popup_area(area: Rect, percent_x: u16, percent_y: u16) -> Rect {
     area
 }
 
+/// Center a `width` × `height` rect within `area` (clamped to fit).
+pub fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    let x = area.x + (area.width - width) / 2;
+    let y = area.y + (area.height - height) / 2;
+    Rect::new(x, y, width, height)
+}
+
 /// Represents which button is currently selected in a confirmation popup.
 ///
 /// Replaces a raw `bool` to make the selected state self-documenting and
@@ -171,41 +181,53 @@ pub fn themed_button(text: &str, selected: bool) -> Paragraph<'_> {
     )
 }
 
-/// Render the standard centered Yes / No button pair into `area`.
-/// `active` dims the highlight when the buttons aren't the focused zone.
-pub fn render_yes_no(area: Rect, buffer: &mut Buffer, yes_selected: bool, active: bool) {
+/// Columns between two buttons.
+const BUTTON_SPACING: u16 = 2;
+
+/// The width of a button: its label, a space on each side, and the borders.
+fn button_width(label: &str) -> u16 {
+    u16::try_from(label.len() + 4).unwrap_or(u16::MAX).max(8)
+}
+
+/// The width of a row of buttons as drawn by [`render_buttons`].
+fn button_row_width(labels: &[&str]) -> u16 {
+    labels
+        .iter()
+        .map(|label| button_width(label) + BUTTON_SPACING)
+        .sum::<u16>()
+        .saturating_sub(BUTTON_SPACING)
+}
+
+/// Render a centered row of buttons into `area`, with `selected` highlighted.
+pub fn render_buttons(area: Rect, buffer: &mut Buffer, labels: &[&str], selected: Option<usize>) {
     if area.height == 0 {
         return;
     }
-    let [_, yes, _, no, _] = Layout::horizontal([
-        Constraint::Fill(1),
-        Constraint::Length(8),
-        Constraint::Length(2),
-        Constraint::Length(8),
-        Constraint::Fill(1),
-    ])
-    .areas(area);
-    if area.height >= 3 {
-        themed_button("Yes", active && yes_selected).render(yes, buffer);
-        themed_button("No", active && !yes_selected).render(no, buffer);
-    } else {
-        // Too short for bordered buttons — the border would swallow the label
-        // and leave two blank boxes. Fall back to flat highlighted labels.
-        let t = theme();
-        let style = |selected: bool| {
-            if selected {
+    let buttons = Layout::horizontal(labels.iter().map(|label| button_width(label)))
+        .flex(Flex::Center)
+        .spacing(BUTTON_SPACING)
+        .split(area);
+    for (i, (label, &button)) in labels.iter().zip(buttons.iter()).enumerate() {
+        let selected = selected == Some(i);
+        if area.height >= 3 {
+            themed_button(label, selected).render(button, buffer);
+        } else {
+            // Too short for bordered buttons: the border would swallow the
+            // label and leave blank boxes. Fall back to flat labels.
+            let t = theme();
+            let style = if selected {
                 t.button_selected
             } else {
                 t.button_default
-            }
-        };
-        Paragraph::new("Yes")
-            .style(style(active && yes_selected))
-            .centered()
-            .render(Rect { height: 1, ..yes }, buffer);
-        Paragraph::new("No")
-            .style(style(active && !yes_selected))
-            .centered()
-            .render(Rect { height: 1, ..no }, buffer);
+            };
+            let row = Rect {
+                height: 1,
+                ..button
+            };
+            Paragraph::new(*label)
+                .style(style)
+                .centered()
+                .render(row, buffer);
+        }
     }
 }

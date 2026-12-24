@@ -1,8 +1,7 @@
 use log::debug;
 
 use super::Context;
-use crate::airflow::model::common::{DagId, DagRunKey};
-use crate::app::model::dagruns::popup::mark::MarkState;
+use crate::airflow::model::common::{DagId, DagRunKey, DagRunState};
 use crate::app::state::environment_state::Fetched;
 use crate::app::state::pending::PatchId;
 use crate::app::state::Outcome;
@@ -40,7 +39,7 @@ pub async fn handle_clear_dag_run(context: Context, run: DagRunKey) {
 pub async fn handle_mark_dag_run(
     context: Context,
     run: DagRunKey,
-    status: MarkState,
+    status: DagRunState,
     patch: PatchId,
 ) {
     debug!("Marking dag_run: {run}");

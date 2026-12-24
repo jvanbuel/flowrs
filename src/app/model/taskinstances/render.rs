@@ -111,8 +111,7 @@ impl Widget for &mut TaskInstanceModel {
 
         // Render custom popups that need special handling
         match self.popup.custom_mut() {
-            Some(TaskInstancePopUp::Clear(popup)) => popup.render(area, buffer),
-            Some(TaskInstancePopUp::Mark(popup)) => popup.render(area, buffer),
+            Some(TaskInstancePopUp::Confirm(popup)) => popup.render(area, buffer),
             Some(TaskInstancePopUp::Graph(popup)) => popup.render(area, buffer),
             None => {}
         }

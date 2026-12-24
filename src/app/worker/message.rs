@@ -1,8 +1,8 @@
 //! The requests a panel or navigation can ask the worker for.
 
-use crate::airflow::model::common::{DagId, DagRunKey, OpenItem, TaskInstanceKey};
-use crate::app::model::dagruns::popup::mark::MarkState;
-use crate::app::model::taskinstances::popup::mark::MarkState as TaskMarkState;
+use crate::airflow::model::common::{
+    DagId, DagRunKey, DagRunState, OpenItem, TaskInstanceKey, TaskInstanceState,
+};
 
 #[derive(Debug)]
 pub enum WorkerMessage {
@@ -93,14 +93,14 @@ pub enum Action {
     },
     MarkDagRun {
         run: DagRunKey,
-        status: MarkState,
+        status: DagRunState,
     },
     ClearTaskInstance {
         task_instance: TaskInstanceKey,
     },
     MarkTaskInstance {
         task_instance: TaskInstanceKey,
-        status: TaskMarkState,
+        status: TaskInstanceState,
     },
     OpenItem(OpenItem),
     /// Open the web UI of the environment `name`, active or not.

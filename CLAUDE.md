@@ -124,7 +124,7 @@ Each panel has:
 - A `StatefulTable<T>` for rendering
 - An `update()` method that returns `(Option<FlowrsEvent>, Vec<WorkerMessage>)`. The four table panels implement `TablePanel` (`src/app/model/table_panel.rs`) and delegate to `table_panel::update()`, which fixes the order keys go in, topmost first: the panel's popup, the error/commands popup, a full-screen view (DAG code), the filter, visual selection, table navigation, then the panel's own keys. Logs has its own `update()`
 - A `selection()` method reporting the row under the cursor, and a `reset_view()` method that forgets view state (cursor, task graph, log try) tied to a previous selection; rows always come from the environment cache via `sync_panel`
-- Popup submodules in `src/app/model/popup/` for modal interactions
+- Popup submodules in `src/app/model/popup/` for modal interactions. A popup that only asks a question (clear, mark, trigger without params) is a `ConfirmPopup` (`confirm.rs`), built with the messages each answer sends
 
 ### Navigation (src/app/navigation.rs)
 `Navigation` owns where the user is (see `GLOSSARY.md`): the `Path` (selected environment > DAG > DAG run > task instance) and the `Level` being shown. Panels never build navigation messages:

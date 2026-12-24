@@ -3,7 +3,7 @@
 
 use ratatui::{
     buffer::Buffer,
-    layout::{Constraint, Flex, Layout, Rect},
+    layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::Span,
     widgets::{
@@ -12,7 +12,7 @@ use ratatui::{
 };
 
 use crate::{
-    app::model::popup::{popup_area, render_yes_no},
+    app::model::popup::{centered_rect, render_buttons},
     ui::theme::theme,
 };
 
@@ -26,48 +26,15 @@ const PARAMS_POPUP_MAX_H_PCT: u16 = 85;
 
 impl Widget for &mut TriggerDagRunPopUp {
     fn render(self, area: Rect, buffer: &mut Buffer) {
-        if self.has_params() {
-            self.render_with_params(area, buffer);
+        if let Some(confirm) = &self.confirm {
+            confirm.render(area, buffer);
         } else {
-            self.render_simple(area, buffer);
+            self.render_with_params(area, buffer);
         }
     }
 }
 
 impl TriggerDagRunPopUp {
-    fn render_simple(&mut self, area: Rect, buffer: &mut Buffer) {
-        let t = theme();
-        // Smaller popup: 40% width, auto height
-        let area = popup_area(area, 40, 30);
-
-        let popup_block = Block::default()
-            .border_type(BorderType::Rounded)
-            .borders(Borders::ALL)
-            .border_style(t.border_style)
-            .style(t.default_style);
-
-        // Use inner area for content layout to avoid overlapping the border
-        let inner = popup_block.inner(area);
-
-        let [_, header, options, _] = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(2),
-            Constraint::Length(3),
-            Constraint::Min(1),
-        ])
-        .flex(Flex::Center)
-        .areas(inner);
-
-        let text = Paragraph::new("Trigger a new DAG Run?")
-            .style(t.default_style)
-            .centered();
-
-        Clear.render(area, buffer);
-        popup_block.render(area, buffer);
-        text.render(header, buffer);
-        render_yes_no(options, buffer, self.selected_button.is_yes(), true);
-    }
-
     fn render_with_params(&mut self, area: Rect, buffer: &mut Buffer) {
         let t = theme();
 
@@ -162,11 +129,12 @@ impl TriggerDagRunPopUp {
         StatefulWidget::render(table, table_area, buffer, &mut self.table_state);
 
         // Buttons (highlight only when the buttons zone is focused).
-        render_yes_no(
+        let selected = usize::from(!self.selected_button.is_yes());
+        render_buttons(
             buttons_area,
             buffer,
-            self.selected_button.is_yes(),
-            self.focus == FocusZone::Buttons,
+            &["Yes", "No"],
+            (self.focus == FocusZone::Buttons).then_some(selected),
         );
 
         // Context-aware key legend (the controls aren't otherwise discoverable).
@@ -182,15 +150,6 @@ impl TriggerDagRunPopUp {
             .centered()
             .render(legend_area, buffer);
     }
-}
-
-/// Center a `width` × `height` rect within `area` (clamped to fit).
-fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
-    let width = width.min(area.width);
-    let height = height.min(area.height);
-    let x = area.x + (area.width - width) / 2;
-    let y = area.y + (area.height - height) / 2;
-    Rect::new(x, y, width, height)
 }
 
 #[cfg(test)]

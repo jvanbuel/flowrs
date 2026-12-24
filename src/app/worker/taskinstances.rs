@@ -4,8 +4,9 @@ use futures::stream::{self, StreamExt};
 use log::debug;
 
 use super::Context;
-use crate::airflow::model::common::{DagRunKey, GanttData, TaskId, TaskInstanceKey};
-use crate::app::model::taskinstances::popup::mark::MarkState;
+use crate::airflow::model::common::{
+    DagRunKey, GanttData, TaskId, TaskInstanceKey, TaskInstanceState,
+};
 use crate::app::state::pending::PatchId;
 use crate::app::state::Outcome;
 
@@ -104,7 +105,7 @@ pub async fn handle_clear_task_instance(context: Context, task_instance: TaskIns
 pub async fn handle_mark_task_instance(
     context: Context,
     task_instance: TaskInstanceKey,
-    status: MarkState,
+    status: TaskInstanceState,
     patch: PatchId,
 ) {
     debug!("Marking task_instance: {task_instance}");

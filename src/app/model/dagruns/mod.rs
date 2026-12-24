@@ -16,8 +16,6 @@ use super::{FilterableTable, KeyResult, Model, Popup};
 use crate::airflow::model::common::OpenItem;
 use crate::app::worker::{Action, Refresh, WorkerMessage};
 use commands::DAGRUN_COMMAND_POP_UP;
-use popup::clear::ClearDagRunPopup;
-use popup::mark::MarkDagRunPopup;
 use popup::DagRunPopUp;
 
 pub use dag_code_view::DagCodeView;
@@ -134,10 +132,7 @@ impl DagRunModel {
                 if let Some(dag_id) = ctx.dag_id() {
                     if !dag_run_ids.is_empty() {
                         self.popup
-                            .show_custom(DagRunPopUp::Mark(MarkDagRunPopup::new(
-                                dag_run_ids,
-                                dag_id.clone(),
-                            )));
+                            .show_custom(DagRunPopUp::mark(dag_id, &dag_run_ids));
                     }
                 }
                 KeyResult::Consumed
@@ -171,10 +166,7 @@ impl DagRunModel {
                 if let Some(dag_id) = ctx.dag_id() {
                     if !dag_run_ids.is_empty() {
                         self.popup
-                            .show_custom(DagRunPopUp::Clear(ClearDagRunPopup::new(
-                                dag_run_ids,
-                                dag_id.clone(),
-                            )));
+                            .show_custom(DagRunPopUp::clear(dag_id, &dag_run_ids));
                     }
                 }
                 KeyResult::Consumed

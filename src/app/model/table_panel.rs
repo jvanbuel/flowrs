@@ -121,9 +121,11 @@ pub fn update<P: TablePanel>(
 mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    use crate::airflow::model::common::Dag;
+    use crate::airflow::model::common::{Dag, DagRun};
     use crate::app::events::custom::FlowrsEvent;
     use crate::app::model::config::ConfigModel;
+    use crate::app::model::dagruns::popup::trigger::TriggerDagRunPopUp;
+    use crate::app::model::dagruns::popup::DagRunPopUp;
     use crate::app::model::dagruns::{DagCodeView, DagRunModel};
     use crate::app::model::dags::DagModel;
     use crate::app::model::taskinstances::TaskInstanceModel;
@@ -192,5 +194,31 @@ mod tests {
 
         press(&mut dags, KeyCode::Char('g'));
         assert_eq!(dags.table.selected_position(), Some(0), "gg");
+    }
+
+    #[test]
+    fn closing_a_clear_or_mark_popup_ends_the_visual_selection() {
+        let selected_after = |popup: DagRunPopUp| {
+            let mut runs = DagRunModel::default();
+            let run = |id: &str| DagRun {
+                dag_run_id: id.into(),
+                ..DagRun::default()
+            };
+            runs.table.set_items(vec![run("a"), run("b")]);
+            for key in ['j', 'V', 'j'] {
+                press(&mut runs, KeyCode::Char(key));
+            }
+            assert_eq!(runs.table.visual_selection_count(), 2);
+            runs.popup.show_custom(popup);
+            press(&mut runs, KeyCode::Esc);
+            assert!(runs.popup.is_none());
+            runs.table.selected_ids(|run| run.dag_run_id.clone()).len()
+        };
+        let (dag_id, ids) = ("dag".into(), ["a".into(), "b".into()]);
+
+        assert_eq!(selected_after(DagRunPopUp::clear(&dag_id, &ids)), 1);
+        assert_eq!(selected_after(DagRunPopUp::mark(&dag_id, &ids)), 1);
+        let trigger = DagRunPopUp::Trigger(TriggerDagRunPopUp::new(dag_id, None));
+        assert_eq!(selected_after(trigger), 2);
     }
 }
