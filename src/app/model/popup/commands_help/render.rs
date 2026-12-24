@@ -2,42 +2,128 @@ use ratatui::{
     buffer::Buffer,
     layout::Rect,
     style::{Modifier, Style},
-    text::{Line, Span, Text},
-    widgets::{Clear, Paragraph, Widget, Wrap},
+    text::{Line, Span},
+    widgets::{Clear, Paragraph, Widget},
 };
+use unicode_width::UnicodeWidthStr;
 
-use crate::app::model::popup::popup_area;
+use crate::app::model::popup::centered_rect;
 use crate::ui::common::titled_popup_block;
 use crate::ui::theme::theme;
 
-use super::CommandPopUp;
+use super::{Command, PanelCommands, SHARED_COMMANDS};
 
-impl Widget for &CommandPopUp<'_> {
+impl PanelCommands {
+    /// The main keys in one line of at most `width` columns.
+    ///
+    /// In a narrow line the panel's own keys give way first, the last one
+    /// before the others.
+    pub fn hints(&self, width: usize) -> Line<'static> {
+        let shared: Vec<_> = SHARED_COMMANDS.iter().filter_map(hint).collect();
+        let own: Vec<_> = self.commands.iter().filter_map(hint).collect();
+        let (open, rest) = shared.split_at(1);
+
+        (0..=own.len())
+            .rev()
+            .map(|shown| {
+                let hints = open.iter().chain(&own[..shown]).chain(rest);
+                let mut spans = vec![Span::raw(" ")];
+                spans.extend(hints.flatten().cloned());
+                Line::from(spans)
+            })
+            .find(|line| line.width() <= width)
+            .unwrap_or_default()
+    }
+}
+
+/// The key and its word, with the space up to the next hint.
+fn hint(command: &Command) -> Option<[Span<'static>; 2]> {
+    let t = theme();
+    let key = Style::default()
+        .fg(t.text_primary)
+        .add_modifier(Modifier::BOLD);
+    command.hint.map(|hint| {
+        [
+            Span::styled(command.key, key),
+            Span::styled(format!(" {hint}  "), Style::default().fg(t.text_muted)),
+        ]
+    })
+}
+
+impl Widget for &PanelCommands {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let t = theme();
-        let popup_area = popup_area(area, 80, 80);
-        let popup = titled_popup_block(&self.title, t.purple);
+        let all = || self.commands.iter().chain(SHARED_COMMANDS);
+        let key_width = all().map(|c| c.key.width()).max().unwrap_or(0);
+        let line = |command: &Command| {
+            Line::from(vec![
+                Span::styled(
+                    format!(" {:<key_width$}  ", command.key),
+                    Style::default().add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(format!("{} ", command.description)),
+            ])
+        };
+        let mut lines: Vec<Line> = self.commands.iter().map(line).collect();
+        if !lines.is_empty() {
+            lines.push(Line::default());
+        }
+        lines.extend(SHARED_COMMANDS.iter().map(line));
+
+        // The borders take two rows and two columns.
+        let width = lines.iter().map(Line::width).max().unwrap_or(0) + 2;
+        let height = lines.len() + 2;
+        let popup_area = centered_rect(
+            area,
+            u16::try_from(width).unwrap_or(u16::MAX),
+            u16::try_from(height).unwrap_or(u16::MAX),
+        );
 
         Clear.render(popup_area, buf);
+        Paragraph::new(lines)
+            .block(titled_popup_block(self.title, t.purple))
+            .render(popup_area, buf);
+    }
+}
 
-        let text = self
-            .commands
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COMMANDS: PanelCommands = PanelCommands {
+        title: "Test",
+        commands: &[
+            Command::main("t", "trigger", "Trigger a DAG run"),
+            Command::main("p", "pause", "Pause or unpause the DAG"),
+            Command::new("x", "Something rare"),
+        ],
+    };
+
+    #[test]
+    fn hints_drop_the_panels_last_keys_to_fit() {
+        let hints = |width| COMMANDS.hints(width).to_string();
+
+        assert_eq!(
+            hints(80),
+            " Enter open  t trigger  p pause  / filter  ? help  "
+        );
+        assert_eq!(hints(45), " Enter open  t trigger  / filter  ? help  ");
+        assert_eq!(hints(35), " Enter open  / filter  ? help  ");
+        assert_eq!(hints(10), "");
+    }
+
+    #[test]
+    fn the_help_popup_fits_its_text() {
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+
+        (&COMMANDS).render(area, &mut buf);
+
+        let row = |y| -> String { (0..80).map(|x| buf[(x, y)].symbol()).collect() };
+        let text: Vec<String> = (0..24).map(row).collect();
+        assert!(text
             .iter()
-            .map(|c| {
-                Line::from(vec![
-                    Span::styled(
-                        format!("<{}>: ", c.key_binding),
-                        Style::default().add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(
-                        format!("{} - {}", c.name, c.description),
-                        Style::default().fg(theme().text_primary),
-                    ),
-                ])
-            })
-            .collect::<Text>();
-
-        let command_paragraph = Paragraph::new(text).wrap(Wrap { trim: true }).block(popup);
-        command_paragraph.render(popup_area, buf);
+            .any(|row| row.contains("│ t       Trigger a DAG run ")));
+        assert!(text.iter().any(|row| row.contains("Quit (also Ctrl-c)")));
     }
 }

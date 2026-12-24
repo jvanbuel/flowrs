@@ -8,6 +8,7 @@ use crate::ui::common::state_symbol;
 use crate::ui::constants::AirflowStateColor;
 use crate::ui::gantt::{create_gantt_bar, gantt_legend_line};
 
+use super::commands::COMMANDS;
 use super::TaskInstanceModel;
 
 impl TaskInstanceModel {
@@ -37,35 +38,36 @@ impl TaskInstanceModel {
             ("Tries", Constraint::Length(5)),
             ("Gantt", Constraint::Length(gantt_width)),
         ];
-        self.table.render_rows(content_area, buf, columns, |item| {
-            [
-                Line::from(if item.map_index >= 0 {
-                    match item.rendered_map_index.as_deref() {
-                        Some(name) if !name.is_empty() => {
-                            format!("{}[{name}]", item.task_id)
+        self.table
+            .render_rows(content_area, buf, &COMMANDS, columns, |item| {
+                [
+                    Line::from(if item.map_index >= 0 {
+                        match item.rendered_map_index.as_deref() {
+                            Some(name) if !name.is_empty() => {
+                                format!("{}[{name}]", item.task_id)
+                            }
+                            _ => format!("{}[{}]", item.task_id, item.map_index),
                         }
-                        _ => format!("{}[{}]", item.task_id, item.map_index),
-                    }
-                } else {
-                    item.task_id.to_string()
-                }),
-                Line::from(
-                    calculate_duration(item).map_or_else(|| "-".to_string(), format_duration),
-                ),
-                Line::from(state_symbol(
-                    item.state
-                        .as_ref()
-                        .map_or(AirflowStateColor::None, AirflowStateColor::from),
-                )),
-                Line::from(item.try_number.to_string()),
-                create_gantt_bar(
-                    &self.gantt_data,
-                    &item.task_id,
-                    item.map_index,
-                    gantt_width.into(),
-                ),
-            ]
-        });
+                    } else {
+                        item.task_id.to_string()
+                    }),
+                    Line::from(
+                        calculate_duration(item).map_or_else(|| "-".to_string(), format_duration),
+                    ),
+                    Line::from(state_symbol(
+                        item.state
+                            .as_ref()
+                            .map_or(AirflowStateColor::None, AirflowStateColor::from),
+                    )),
+                    Line::from(item.try_number.to_string()),
+                    create_gantt_bar(
+                        &self.gantt_data,
+                        &item.task_id,
+                        item.map_index,
+                        gantt_width.into(),
+                    ),
+                ]
+            });
 
         legend.render(legend_area, buf);
     }

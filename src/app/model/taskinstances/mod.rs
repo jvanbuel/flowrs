@@ -2,7 +2,7 @@ pub mod commands;
 pub mod popup;
 mod render;
 
-use commands::TASK_COMMAND_POP_UP;
+use commands::COMMANDS;
 use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use crate::airflow::graph::TaskGraph;
 use crate::airflow::model::common::{GanttData, TaskId, TaskInstance};
+use crate::app::model::popup::commands_help::PanelCommands;
 use crate::app::navigation::{Path, Selection};
 
 use super::table_panel::TablePanel;
@@ -89,10 +90,6 @@ impl TaskInstanceModel {
                 }
                 KeyResult::Consumed
             }
-            KeyCode::Char('?') => {
-                self.popup.show_commands(&TASK_COMMAND_POP_UP);
-                KeyResult::Consumed
-            }
             KeyCode::Char('d') => {
                 if let Some(graph) = &self.task_graph {
                     if !graph.is_empty() {
@@ -123,6 +120,7 @@ impl TablePanel for TaskInstanceModel {
     type Row = TaskInstance;
     type PopUp = TaskInstancePopUp;
     const VISUAL_MODE: bool = true;
+    const COMMANDS: &'static PanelCommands = &COMMANDS;
 
     fn table_and_popup(
         &mut self,

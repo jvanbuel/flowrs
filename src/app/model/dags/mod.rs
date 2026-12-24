@@ -11,8 +11,9 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use crate::airflow::model::common::{Dag, DagId, DagStatistic};
+use crate::app::model::popup::commands_help::PanelCommands;
 use crate::app::navigation::{Path, Selection};
-use commands::DAG_COMMAND_POP_UP;
+use commands::COMMANDS;
 
 use super::dagruns::DagCodeView;
 use super::table_panel::TablePanel;
@@ -78,10 +79,6 @@ impl DagModel {
                     KeyResult::Consumed
                 }
             }
-            KeyCode::Char('?') => {
-                self.popup.show_commands(&DAG_COMMAND_POP_UP);
-                KeyResult::Consumed
-            }
             KeyCode::Char('o') => {
                 if let Some(dag) = self.table.current() {
                     debug!("Selected dag: {}", dag.dag_id);
@@ -130,6 +127,7 @@ impl TablePanel for DagModel {
     type Row = Dag;
     type PopUp = DagPopUp;
     const VISUAL_MODE: bool = false;
+    const COMMANDS: &'static PanelCommands = &COMMANDS;
 
     fn table_and_popup(&mut self) -> (&mut FilterableTable<Dag>, &mut Popup<DagPopUp>) {
         (&mut self.table, &mut self.popup)

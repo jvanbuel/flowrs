@@ -3,15 +3,13 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::text::Line;
 
+use crate::app::model::popup::commands_help::PanelCommands;
 use crate::app::navigation::{Path, Selection};
 use crate::app::worker::Action;
 use flowrs_config::AirflowConfig;
 
-mod commands;
-
 use super::table_panel::TablePanel;
 use super::{FilterableTable, KeyResult, Popup};
-use commands::CONFIG_COMMAND_POP_UP;
 
 #[derive(Debug)]
 pub struct ConfigModel {
@@ -45,10 +43,6 @@ impl ConfigModel {
                 }
                 KeyResult::PassThrough
             }
-            KeyCode::Char('?') => {
-                self.popup.show_commands(&CONFIG_COMMAND_POP_UP);
-                KeyResult::Consumed
-            }
             _ => KeyResult::PassThrough,
         }
     }
@@ -58,6 +52,10 @@ impl TablePanel for ConfigModel {
     type Row = AirflowConfig;
     type PopUp = ();
     const VISUAL_MODE: bool = false;
+    const COMMANDS: &'static PanelCommands = &PanelCommands {
+        title: "Environment keys",
+        commands: &[],
+    };
 
     fn table_and_popup(&mut self) -> (&mut FilterableTable<AirflowConfig>, &mut Popup) {
         (&mut self.table, &mut self.popup)
@@ -80,21 +78,22 @@ impl TablePanel for ConfigModel {
             ("Managed", Constraint::Percentage(15)),
             ("Version", Constraint::Min(8)),
         ];
-        self.table.render_rows(area, buf, columns, |item| {
-            [
-                Line::from(item.name.clone()),
-                Line::from(item.endpoint.clone()),
-                Line::from(
-                    item.managed
-                        .as_ref()
-                        .map_or_else(|| "-".to_string(), ToString::to_string),
-                ),
-                Line::from(match item.version {
-                    flowrs_config::AirflowVersion::V2 => "v2",
-                    flowrs_config::AirflowVersion::V3 => "v3",
-                }),
-            ]
-        });
+        self.table
+            .render_rows(area, buf, Self::COMMANDS, columns, |item| {
+                [
+                    Line::from(item.name.clone()),
+                    Line::from(item.endpoint.clone()),
+                    Line::from(
+                        item.managed
+                            .as_ref()
+                            .map_or_else(|| "-".to_string(), ToString::to_string),
+                    ),
+                    Line::from(match item.version {
+                        flowrs_config::AirflowVersion::V2 => "v2",
+                        flowrs_config::AirflowVersion::V3 => "v3",
+                    }),
+                ]
+            });
     }
 }
 

@@ -11,6 +11,7 @@ use crate::ui::common::state_symbol;
 use crate::ui::constants::AirflowStateColor;
 use crate::ui::TIME_FORMAT;
 
+use super::commands::COMMANDS;
 use super::DagRunModel;
 
 // Parse the row time format once rather than on every row of every frame.
@@ -46,40 +47,41 @@ impl DagRunModel {
             ("Duration", Constraint::Fill(1)),
             ("Time", Constraint::Length(10)),
         ];
-        self.table.render_rows(area, buf, columns, |item| {
-            let state = AirflowStateColor::from(&item.state);
-            let state_color: Color = state.into();
+        self.table
+            .render_rows(area, buf, &COMMANDS, columns, |item| {
+                let state = AirflowStateColor::from(&item.state);
+                let state_color: Color = state.into();
 
-            let (duration_cell, time_cell) = if let Some(duration) = calculate_duration(item) {
-                (
-                    DagRunModel::create_duration_gauge(
-                        duration,
-                        max_duration,
-                        state_color,
-                        gauge_width,
-                    ),
-                    Line::from(format_duration(duration)),
-                )
-            } else {
-                (Line::from("-"), Line::from("-"))
-            };
-
-            [
-                Line::from(state_symbol(state)),
-                Line::from(Span::styled(
-                    item.dag_run_id.to_string(),
-                    Style::default().add_modifier(Modifier::BOLD),
-                )),
-                Line::from(if let Some(date) = item.logical_date {
-                    date.format(&ROW_TIME_FORMAT)
-                        .expect("Date formatting with TIME_FORMAT should succeed")
+                let (duration_cell, time_cell) = if let Some(duration) = calculate_duration(item) {
+                    (
+                        DagRunModel::create_duration_gauge(
+                            duration,
+                            max_duration,
+                            state_color,
+                            gauge_width,
+                        ),
+                        Line::from(format_duration(duration)),
+                    )
                 } else {
-                    "-".to_string()
-                }),
-                Line::from(item.run_type.to_string()),
-                duration_cell,
-                time_cell,
-            ]
-        });
+                    (Line::from("-"), Line::from("-"))
+                };
+
+                [
+                    Line::from(state_symbol(state)),
+                    Line::from(Span::styled(
+                        item.dag_run_id.to_string(),
+                        Style::default().add_modifier(Modifier::BOLD),
+                    )),
+                    Line::from(if let Some(date) = item.logical_date {
+                        date.format(&ROW_TIME_FORMAT)
+                            .expect("Date formatting with TIME_FORMAT should succeed")
+                    } else {
+                        "-".to_string()
+                    }),
+                    Line::from(item.run_type.to_string()),
+                    duration_cell,
+                    time_cell,
+                ]
+            });
     }
 }

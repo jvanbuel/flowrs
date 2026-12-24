@@ -10,13 +10,14 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use crate::airflow::model::common::{DagRun, DagRunId, DagRunKey};
+use crate::app::model::popup::commands_help::PanelCommands;
 use crate::app::navigation::{Path, Selection};
 
 use super::table_panel::TablePanel;
 use super::{FilterableTable, KeyResult, Popup};
 use crate::airflow::model::common::OpenItem;
 use crate::app::worker::{Action, Refresh};
-use commands::DAGRUN_COMMAND_POP_UP;
+use commands::COMMANDS;
 use popup::DagRunPopUp;
 
 pub use dag_code_view::DagCodeView;
@@ -132,10 +133,6 @@ impl DagRunModel {
                 }
                 KeyResult::Consumed
             }
-            KeyCode::Char('?') => {
-                self.popup.show_commands(&DAGRUN_COMMAND_POP_UP);
-                KeyResult::Consumed
-            }
             KeyCode::Char('d') => {
                 if let (Some(dag_id), Some(dag_run)) = (ctx.dag_id(), &self.current()) {
                     KeyResult::ConsumedWith(vec![Action::ShowDagGraph {
@@ -186,6 +183,7 @@ impl TablePanel for DagRunModel {
     type Row = DagRun;
     type PopUp = DagRunPopUp;
     const VISUAL_MODE: bool = true;
+    const COMMANDS: &'static PanelCommands = &COMMANDS;
 
     fn table_and_popup(&mut self) -> (&mut FilterableTable<DagRun>, &mut Popup<DagRunPopUp>) {
         (&mut self.table, &mut self.popup)

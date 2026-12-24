@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Row, StatefulWidget, Table};
 
 use crate::app::model::filter::Filterable;
+use crate::app::model::popup::commands_help::PanelCommands;
 use crate::ui::common::create_headers;
 use crate::ui::theme::theme;
 
@@ -26,7 +27,8 @@ impl<T: Filterable> FilterableTable<T> {
         }
     }
 
-    /// Draw the rows in view, with the panel's border and status line.
+    /// Draw the rows in view, with the panel's border, status line and the
+    /// hints for its main keys.
     ///
     /// `columns` holds the header and width of each column, and `cells` gives
     /// the cells of one row.
@@ -34,6 +36,7 @@ impl<T: Filterable> FilterableTable<T> {
         &mut self,
         area: Rect,
         buf: &mut Buffer,
+        commands: &PanelCommands,
         columns: [(&str, Constraint); N],
         cells: impl Fn(&T) -> [Line<'static>; N],
     ) {
@@ -50,10 +53,15 @@ impl<T: Filterable> FilterableTable<T> {
             .border_type(BorderType::Rounded)
             .borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM)
             .border_style(t.border_style)
-            .title(" Press <?> to see available commands ")
             .title_style(t.default_style);
-        if let Some(status) = self.status_title() {
-            block = block.title_bottom(status);
+        let status = self.status_title().unwrap_or_default();
+        // The corners and one column between the two titles
+        let width = usize::from(area.width).saturating_sub(status.width() + 3);
+        let hints = commands.hints(width);
+        for title in [status, hints.right_aligned()] {
+            if title.width() > 0 {
+                block = block.title_bottom(title);
+            }
         }
 
         let table = Table::new(rows, columns.map(|(_, width)| width))
