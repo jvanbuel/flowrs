@@ -1008,6 +1008,7 @@ mod tests {
                 logs: vec![(
                     complete,
                     Log {
+                        try_number: 1,
                         content: "*** Could not read served logs".into(),
                     },
                 )],

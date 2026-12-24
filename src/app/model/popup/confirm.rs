@@ -4,13 +4,14 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::Style,
     text::Line,
-    widgets::{Block, BorderType, Borders, Clear, Paragraph, Widget, Wrap},
+    widgets::{Clear, Paragraph, Widget, Wrap},
 };
 
 use super::{button_row_width, centered_rect, popup_area, render_buttons};
 use crate::app::{
     events::custom::FlowrsEvent, model::Model, navigation::Path, worker::WorkerMessage,
 };
+use crate::ui::common::popup_block;
 use crate::ui::theme::theme;
 
 /// A question with a row of answers, each sending its own messages.
@@ -111,11 +112,7 @@ impl Widget for &ConfirmPopup {
         let height = base.height.max(text_height.saturating_add(7));
         let popup = centered_rect(area, width, height);
 
-        let block = Block::default()
-            .border_type(BorderType::Rounded)
-            .borders(Borders::ALL)
-            .border_style(t.border_style)
-            .style(t.default_style);
+        let block = popup_block();
         let [_, text_area, buttons, _] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(text_height),

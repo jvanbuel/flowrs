@@ -13,16 +13,14 @@ impl App {
                     self.dags.table.clear();
                     return;
                 };
-                self.dags
-                    .table
-                    .set_items(self.environment_state.dags(environment));
+                let dags = self.environment_state.dags(environment);
+                self.dags.table.set_fetched_items(dags);
                 self.dags.dag_stats = self.environment_state.dag_stats(environment);
             }
             Level::DagRuns => {
                 if let (Some(environment), Some(dag_id)) = (path.environment(), path.dag_id()) {
-                    self.dagruns
-                        .table
-                        .set_items(self.environment_state.dag_runs(environment, dag_id));
+                    let runs = self.environment_state.dag_runs(environment, dag_id);
+                    self.dagruns.table.set_fetched_items(runs);
                 } else {
                     self.dagruns.table.clear();
                 }
@@ -34,9 +32,8 @@ impl App {
                         .environments
                         .get(environment.as_str())
                         .is_some_and(|env| env.client.clears_single_map_index());
-                    self.task_instances
-                        .table
-                        .set_items(self.environment_state.task_instances(environment, run));
+                    let instances = self.environment_state.task_instances(environment, run);
+                    self.task_instances.table.set_fetched_items(instances);
                     self.task_instances.task_graph =
                         self.environment_state.task_graph(environment, &run.dag_id);
                 } else {

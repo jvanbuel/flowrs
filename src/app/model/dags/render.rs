@@ -10,6 +10,7 @@ use crate::ui::common::truncate_cols;
 use crate::ui::constants::AirflowStateColor;
 use crate::ui::theme::theme;
 
+use super::commands::COMMANDS;
 use super::DagModel;
 
 /// Width every column but the name and the owners takes together, with the
@@ -42,38 +43,39 @@ impl DagModel {
             ("Next Run", Constraint::Length(10)),
             (COUNTS_HEADER, Constraint::Length(24)),
         ];
-        self.table.render_rows(area, buf, columns, |item| {
-            [
-                if item.is_paused {
-                    Line::from(Span::styled("𖣘", Style::default().fg(theme.text_primary)))
-                } else {
-                    Line::from(Span::styled("𖣘", Style::default().fg(theme.dag_active)))
-                },
-                Line::from(Span::styled(
-                    item.dag_id.to_string(),
-                    Style::default().add_modifier(Modifier::BOLD),
-                )),
-                Line::from(item.owners.join(", ")),
-                schedule(item).map_or_else(
-                    || Line::styled("manual", muted),
-                    |schedule| {
-                        Line::styled(
-                            truncate_cols(schedule, SCHEDULE_WIDTH.into()),
-                            Style::default().fg(theme.schedule_fg),
-                        )
+        self.table
+            .render_rows(area, buf, &COMMANDS, columns, |item| {
+                [
+                    if item.is_paused {
+                        Line::from(Span::styled("𖣘", Style::default().fg(theme.text_primary)))
+                    } else {
+                        Line::from(Span::styled("𖣘", Style::default().fg(theme.dag_active)))
                     },
-                ),
-                item.next_dagrun_create_after.map_or_else(
-                    || Line::styled("-", muted),
-                    |date| {
-                        Line::from(convert_datetimeoffset_to_human_readable_remaining_time(
-                            date,
-                        ))
-                    },
-                ),
-                run_counts(self.dag_stats.get(&item.dag_id)),
-            ]
-        });
+                    Line::from(Span::styled(
+                        item.dag_id.to_string(),
+                        Style::default().add_modifier(Modifier::BOLD),
+                    )),
+                    Line::from(item.owners.join(", ")),
+                    schedule(item).map_or_else(
+                        || Line::styled("manual", muted),
+                        |schedule| {
+                            Line::styled(
+                                truncate_cols(schedule, SCHEDULE_WIDTH.into()),
+                                Style::default().fg(theme.schedule_fg),
+                            )
+                        },
+                    ),
+                    item.next_dagrun_create_after.map_or_else(
+                        || Line::styled("-", muted),
+                        |date| {
+                            Line::from(convert_datetimeoffset_to_human_readable_remaining_time(
+                                date,
+                            ))
+                        },
+                    ),
+                    run_counts(self.dag_stats.get(&item.dag_id)),
+                ]
+            });
     }
 }
 

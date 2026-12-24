@@ -236,7 +236,7 @@ impl Model for LogModel {
                         };
                     }
                     KeyCode::Char('o') => {
-                        if self.current_log().is_some() {
+                        if let Some(log) = self.current_log() {
                             if let Some(task_instance) = ctx.task_instance_key() {
                                 return (
                                     Some(FlowrsEvent::Key(*key)),
@@ -244,11 +244,7 @@ impl Model for LogModel {
                                         dag_id: task_instance.run.dag_id.clone(),
                                         dag_run_id: task_instance.run.dag_run_id.clone(),
                                         task_id: task_instance.task_id.clone(),
-                                        #[expect(
-                                            clippy::cast_possible_truncation,
-                                            reason = "value is bounded by terminal/layout dimensions and stays well within the target integer range"
-                                        )]
-                                        task_try: (self.current + 1) as u32,
+                                        task_try: log.try_number,
                                     })
                                     .into()],
                                 );
@@ -319,7 +315,9 @@ mod tests {
         model.update_logs(
             contents
                 .iter()
-                .map(|content| Log {
+                .zip(1..)
+                .map(|(content, try_number)| Log {
+                    try_number,
                     content: (*content).to_string(),
                 })
                 .collect::<Vec<_>>(),
@@ -431,6 +429,7 @@ mod tests {
         press(&mut model, KeyCode::Enter);
 
         model.update_logs(vec![Log {
+            try_number: 1,
             content: "error\nnew line with error".to_string(),
         }]);
         assert_eq!(model.search.data().unwrap().matches.len(), 2);
@@ -459,8 +458,42 @@ mod tests {
 
     fn log(content: &str) -> Log {
         Log {
+            try_number: 1,
             content: content.to_string(),
         }
+    }
+
+    #[test]
+    fn a_try_keeps_its_number_when_an_earlier_one_is_missing() {
+        let mut model = LogModel::default();
+        model.update_logs(vec![Log {
+            try_number: 2,
+            ..log("second")
+        }]);
+        let area = ratatui::layout::Rect::new(0, 0, 40, 12);
+        let mut buf = ratatui::buffer::Buffer::empty(area);
+        ratatui::widgets::Widget::render(&mut model, area, &mut buf);
+        let shown: String = buf
+            .content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect();
+        assert!(shown.contains("Try 2"), "{shown}");
+
+        let ctx = Path::TaskInstance {
+            environment: "env".to_string(),
+            task_instance: TaskInstanceKey::new(DagRunKey::new("dag", "run"), "task", -1),
+            try_number: 2,
+        };
+        let open = FlowrsEvent::Key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::empty()));
+        let (_, messages) = model.update(&open, &ctx);
+        assert!(matches!(
+            messages.as_slice(),
+            [WorkerMessage::Action(Action::OpenItem(OpenItem::Log {
+                task_try: 2,
+                ..
+            }))]
+        ));
     }
 
     /// Regression test: pressing `o` to open the Airflow UI while the log list

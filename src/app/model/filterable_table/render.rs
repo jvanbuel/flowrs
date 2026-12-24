@@ -2,9 +2,12 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Row, StatefulWidget, Table};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Paragraph, Row, StatefulWidget, Table, Widget, Wrap,
+};
 
 use crate::app::model::filter::Filterable;
+use crate::app::model::popup::commands_help::PanelCommands;
 use crate::ui::common::create_headers;
 use crate::ui::theme::theme;
 
@@ -26,7 +29,8 @@ impl<T: Filterable> FilterableTable<T> {
         }
     }
 
-    /// Draw the rows in view, with the panel's border and status line.
+    /// Draw the rows in view, with the panel's border, status line and the
+    /// hints for its main keys.
     ///
     /// `columns` holds the header and width of each column, and `cells` gives
     /// the cells of one row.
@@ -34,6 +38,7 @@ impl<T: Filterable> FilterableTable<T> {
         &mut self,
         area: Rect,
         buf: &mut Buffer,
+        commands: &PanelCommands,
         columns: [(&str, Constraint); N],
         cells: impl Fn(&T) -> [Line<'static>; N],
     ) {
@@ -50,9 +55,15 @@ impl<T: Filterable> FilterableTable<T> {
             .border_type(BorderType::Rounded)
             .borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM)
             .border_style(t.border_style)
-            .title(" Press <?> to see available commands ");
-        if let Some(status) = self.status_title() {
-            block = block.title_bottom(status);
+            .title_style(t.default_style);
+        let status = self.status_title().unwrap_or_default();
+        // The corners and one column between the two titles
+        let width = usize::from(area.width).saturating_sub(status.width() + 3);
+        let hints = commands.hints(width);
+        for title in [status, hints.right_aligned()] {
+            if title.width() > 0 {
+                block = block.title_bottom(title);
+            }
         }
 
         let table = Table::new(rows, columns.map(|(_, width)| width))
@@ -60,6 +71,32 @@ impl<T: Filterable> FilterableTable<T> {
             .block(block)
             .row_highlight_style(t.selected_row_style);
         StatefulWidget::render(table, area, buf, self.state_mut());
+
+        if self.is_empty() {
+            // Below the header and a blank line, inside the borders
+            let message_area = Rect {
+                x: area.x + 1,
+                y: area.y + 2,
+                width: area.width.saturating_sub(2),
+                height: area.height.saturating_sub(3),
+            };
+            Paragraph::new(self.empty_message())
+                .style(Style::default().fg(t.text_muted))
+                .centered()
+                .wrap(Wrap { trim: true })
+                .render(message_area, buf);
+        }
+    }
+
+    /// Why the table shows no rows.
+    fn empty_message(&self) -> String {
+        if !self.loaded {
+            return "Loading...".to_string();
+        }
+        match self.filter.filter_display() {
+            Some(filter) if !self.all.is_empty() => format!("No {} match {filter}", T::PLURAL),
+            _ => T::NONE_EXIST.to_string(),
+        }
     }
 
     /// Returns the style for a row based on its index and visual selection state.

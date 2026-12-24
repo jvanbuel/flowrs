@@ -124,6 +124,7 @@ mod tests {
                         (
                             log_try,
                             Log {
+                                try_number: 1,
                                 content: content.to_string(),
                             },
                         )
@@ -245,6 +246,7 @@ mod tests {
                 logs: vec![(
                     complete(1),
                     Log {
+                        try_number: 1,
                         content: "*** Could not read served logs".to_string(),
                     },
                 )],

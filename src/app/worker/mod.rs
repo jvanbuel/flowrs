@@ -517,7 +517,13 @@ mod tests {
         finish(&mut dispatcher, &mut app).await;
 
         assert_eq!(requests_received(&server).await, 3);
-        assert_eq!(app.environment_state.dag_runs("prod", &dag_id).len(), 1);
+        assert_eq!(
+            app.environment_state
+                .dag_runs("prod", &dag_id)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[tokio::test]

@@ -6,8 +6,8 @@ use crate::airflow::model::common::dagrun::{DagRunState, RunType};
 use crate::airflow::model::common::dagstats::{DagStatistic, DagStatistics};
 use crate::airflow::model::common::taskinstance::TaskInstanceState;
 use crate::airflow::model::common::{
-    Dag, DagList, DagRun, DagRunList, DagStatsResponse, Log, Tag, Task, TaskInstance,
-    TaskInstanceList, TaskList, TaskTryGantt,
+    Dag, DagList, DagRun, DagRunList, DagStatsResponse, Tag, Task, TaskInstance, TaskInstanceList,
+    TaskList, TaskTryGantt,
 };
 
 impl From<model::Dag> for Dag {
@@ -121,14 +121,6 @@ impl From<model::TaskList> for TaskList {
                     downstream_task_ids: task.downstream_task_ids,
                 })
                 .collect(),
-        }
-    }
-}
-
-impl From<model::Log> for Log {
-    fn from(log: model::Log) -> Self {
-        Self {
-            content: log.content,
         }
     }
 }

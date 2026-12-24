@@ -4,9 +4,9 @@ use time::OffsetDateTime;
 
 use crate::airflow::model::common::gantt::GanttData;
 use crate::airflow::model::common::taskinstance::TaskInstanceState;
-use crate::airflow::model::common::TaskId;
+use crate::airflow::model::common::{TaskId, TaskInstance};
 
-use super::common::state_to_colored_square;
+use super::common::state_symbol;
 use super::constants::AirflowStateColor;
 
 /// Create a Gantt bar `Line` for a specific task, sized to `width` characters.
@@ -125,48 +125,64 @@ pub fn create_gantt_bar(
     Line::from(spans)
 }
 
-/// Single-line Gantt color key — the two lead-in phases followed by every task
-/// state the run segment can take — rendered as a legend beneath the
-/// task-instance Gantt column.
+/// The key to the symbols and colors on the task instances panel, in one line.
 ///
-/// Uses the same `■` swatch as the table's State column (`state_to_colored_square`)
-/// so the two line up visually. Labels come from each state's `Display` and
-/// colors from the `TaskInstanceState -> AirflowStateColor` mapping, so the
-/// legend stays in sync with how the bar itself is colored. States that map to
-/// no distinct color (e.g. `Deferred`, `Removed`) are intentionally omitted.
+/// It holds only the states in use: those of `tasks`, and what their Gantt
+/// bars show, which includes earlier tries and the time spent scheduled and
+/// queued.
 ///
-/// Each swatch is joined to its label with a non-breaking space (`\u{a0}`) while
+/// Each symbol is joined to its label with a non-breaking space (`\u{a0}`) while
 /// items are separated by regular spaces, so a `Paragraph` with `Wrap` reflows
 /// the legend onto multiple rows on narrow panels without ever splitting a
-/// swatch from its label.
-pub fn gantt_legend_line() -> Line<'static> {
+/// symbol from its label.
+pub fn gantt_legend_line<'a>(
+    tasks: impl Iterator<Item = &'a TaskInstance>,
+    gantt: &GanttData,
+) -> Line<'static> {
     // In the order Airflow phases progress, then terminal states.
-    let states = [
+    const ORDER: [TaskInstanceState; 12] = [
         TaskInstanceState::Scheduled,
         TaskInstanceState::Queued,
         TaskInstanceState::Running,
+        TaskInstanceState::Deferred,
+        TaskInstanceState::Restarting,
         TaskInstanceState::Success,
         TaskInstanceState::Failed,
         TaskInstanceState::UpForRetry,
         TaskInstanceState::UpForReschedule,
         TaskInstanceState::Skipped,
         TaskInstanceState::UpstreamFailed,
+        TaskInstanceState::Removed,
     ];
-    let mut spans: Vec<Span<'static>> = Vec::with_capacity(states.len() * 2);
-    for state in &states {
-        spans.push(state_to_colored_square(AirflowStateColor::from(state)));
-        spans.push(Span::raw(format!("\u{a0}{state}  ")));
+    let mut in_use = Vec::new();
+    for task in tasks {
+        in_use.extend(task.state.as_ref());
+        let key = (task.task_id.clone(), task.map_index);
+        for task_try in gantt.task_tries.get(&key).into_iter().flatten() {
+            in_use.extend(task_try.state.as_ref());
+            let scheduled = task_try
+                .scheduled_when
+                .map(|_| &TaskInstanceState::Scheduled);
+            let queued = task_try.queued_when.map(|_| &TaskInstanceState::Queued);
+            in_use.extend(scheduled.into_iter().chain(queued));
+        }
     }
-    Line::from(spans)
+    ORDER
+        .iter()
+        .filter(|state| in_use.contains(state))
+        .flat_map(|state| {
+            [
+                state_symbol(AirflowStateColor::from(state)),
+                Span::raw(format!("\u{a0}{state}  ")),
+            ]
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::airflow::model::common::gantt::GanttData;
-    use crate::airflow::model::common::taskinstance::TaskInstanceState;
-    use crate::airflow::model::common::TaskInstance;
-    use crate::ui::constants::AirflowStateColor;
+    use crate::airflow::model::common::gantt::TaskTryGantt;
     use time::macros::datetime;
 
     fn make_task(
@@ -184,6 +200,38 @@ mod tests {
             state,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_legend_holds_only_the_states_in_use() {
+        let mut retried = make_task(
+            "retried",
+            2,
+            Some(datetime!(2024-01-01 11:00:00 UTC)),
+            None,
+            Some(TaskInstanceState::Running),
+        );
+        retried.queued_when = Some(datetime!(2024-01-01 10:59:00 UTC));
+        let waiting = make_task("waiting", 0, None, None, None);
+        let tasks = [retried, waiting];
+        let mut gantt = GanttData::from_task_instances(&tasks);
+        gantt
+            .task_tries
+            .get_mut(&("retried".into(), tasks[0].map_index))
+            .unwrap()
+            .push(TaskTryGantt {
+                try_number: 1,
+                state: Some(TaskInstanceState::Failed),
+                ..Default::default()
+            });
+
+        let legend = |tasks: &[TaskInstance]| gantt_legend_line(tasks.iter(), &gantt).to_string();
+
+        assert_eq!(
+            legend(&tasks),
+            "○\u{a0}queued  ▶\u{a0}running  ✗\u{a0}failed  "
+        );
+        assert_eq!(legend(&tasks[1..]), "");
     }
 
     #[test]

@@ -135,7 +135,7 @@ fn enum_cell(entry: &ParamEntry, opts: &[String], value_width: usize) -> Text<'s
         .collect();
     if let Some(idx) = opts.iter().position(|o| *o == entry.value) {
         let tag = format!("({}/{})", idx + 1, opts.len());
-        let dim = Style::default().fg(t.purple_dim);
+        let dim = Style::default().fg(t.text_muted);
         let last_width = lines.last().map_or(0, |l| l.chars().count());
         if last_width + tag.chars().count() + 2 <= value_width {
             if let Some(last) = text.last_mut() {
@@ -184,7 +184,7 @@ fn row_info(entry: &ParamEntry) -> (String, Style) {
     } else if !entry.options().is_empty() {
         (
             entry.options().join("  |  "),
-            Style::default().fg(t.purple_dim),
+            Style::default().fg(t.text_muted),
         )
     } else {
         (String::new(), Style::default().fg(t.text_primary))

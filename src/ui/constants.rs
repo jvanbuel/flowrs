@@ -24,7 +24,9 @@ pub const ROTATING_LOGO: [&str; 16] = [
     include_str!("../../image/rotation/ascii/15.ascii"),
 ];
 
-#[derive(Debug)]
+/// How a DAG run or task state looks: its color, and a symbol so that it can
+/// be told apart without color.
+#[derive(Debug, Clone, Copy)]
 pub enum AirflowStateColor {
     Success,
     Failed,
@@ -35,7 +37,31 @@ pub enum AirflowStateColor {
     UpForReschedule,
     Skipped,
     UpstreamFailed,
+    Deferred,
+    Restarting,
+    Removed,
     None,
+}
+
+impl AirflowStateColor {
+    /// The state's symbol, one column wide.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Success => "✓",
+            Self::Failed => "✗",
+            Self::Running => "▶",
+            Self::Queued => "○",
+            Self::Scheduled => "◷",
+            Self::UpForRetry => "↻",
+            Self::UpForReschedule => "⇄",
+            Self::Skipped => "»",
+            Self::UpstreamFailed => "↑",
+            Self::Deferred => "‖",
+            Self::Restarting => "↺",
+            Self::Removed => "∅",
+            Self::None => "-",
+        }
+    }
 }
 
 impl From<AirflowStateColor> for Color {
@@ -52,7 +78,10 @@ impl From<AirflowStateColor> for Color {
             AirflowStateColor::UpForReschedule => t.state_up_for_reschedule,
             AirflowStateColor::Skipped => t.state_skipped,
             AirflowStateColor::UpstreamFailed => t.state_upstream_failed,
-            AirflowStateColor::None => Self::Reset,
+            AirflowStateColor::Deferred
+            | AirflowStateColor::Restarting
+            | AirflowStateColor::Removed
+            | AirflowStateColor::None => Self::Reset,
         }
     }
 }
@@ -82,7 +111,42 @@ impl From<&TaskInstanceState> for AirflowStateColor {
             TaskInstanceState::UpForReschedule => Self::UpForReschedule,
             TaskInstanceState::Skipped => Self::Skipped,
             TaskInstanceState::UpstreamFailed => Self::UpstreamFailed,
-            _ => Self::None,
+            TaskInstanceState::Deferred => Self::Deferred,
+            TaskInstanceState::Restarting => Self::Restarting,
+            TaskInstanceState::Removed => Self::Removed,
+            TaskInstanceState::Unknown => Self::None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use unicode_width::UnicodeWidthStr;
+
+    use super::AirflowStateColor as State;
+
+    #[test]
+    fn every_state_has_its_own_symbol_of_one_column() {
+        let symbols = [
+            State::Success,
+            State::Failed,
+            State::Running,
+            State::Queued,
+            State::Scheduled,
+            State::UpForRetry,
+            State::UpForReschedule,
+            State::Skipped,
+            State::UpstreamFailed,
+            State::Deferred,
+            State::Restarting,
+            State::Removed,
+            State::None,
+        ]
+        .map(State::symbol);
+
+        assert!(symbols.iter().all(|symbol| symbol.width() == 1));
+        assert_eq!(HashSet::from(symbols).len(), symbols.len());
     }
 }

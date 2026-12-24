@@ -122,7 +122,7 @@ Five main panels implement the `Model` and `Panel` traits (src/app/model.rs). `A
 Each panel has:
 - A model that handles state and logic
 - A `StatefulTable<T>` for rendering
-- An `update()` method that returns `(Option<FlowrsEvent>, Vec<WorkerMessage>)`. The four table panels implement `TablePanel` (`src/app/model/table_panel.rs`), whose shared `update()` fixes the order keys go in, topmost first: the panel's popup, the error/commands popup, a full-screen view (DAG code), the filter, visual selection, table navigation, then the panel's own keys. Logs has its own `update()`. Implementing `TablePanel` also gives a panel its `Model` and `Panel` impls, which draw the filter, the table, a full-screen view and the popup in one order; the panel supplies `draw_table()`, usually one call to `FilterableTable::render_rows()` with its columns and cells
+- An `update()` method that returns `(Option<FlowrsEvent>, Vec<WorkerMessage>)`. The four table panels implement `TablePanel` (`src/app/model/table_panel.rs`), whose shared `update()` fixes the order keys go in, topmost first: the panel's popup, the error/commands popup, a full-screen view (DAG code), the filter, visual selection, table navigation, the help popup (`?`), then the panel's own keys. A panel lists its keys in `COMMANDS`, which fills both the help popup and the hints below the table. Logs has its own `update()`. Implementing `TablePanel` also gives a panel its `Model` and `Panel` impls, which draw the filter, the table, a full-screen view and the popup in one order; the panel supplies `draw_table()`, usually one call to `FilterableTable::render_rows()` with its columns and cells
 - A `selection()` method reporting the row under the cursor, and a `reset_view()` method that forgets view state (cursor, task graph, log try) tied to a previous selection; rows always come from the environment cache via `sync_panel`
 - Popup submodules in `src/app/model/popup/` for modal interactions. A popup that only asks a question (clear, mark, trigger without params) is a `ConfirmPopup` (`confirm.rs`), built with the messages each answer sends
 
@@ -193,4 +193,4 @@ All features are enabled by default. A discovered server whose name is taken is 
 - `Ctrl+C` or `Ctrl+D`: Exit
 - `Enter` / `Right` / `l`: Move to next panel
 - `Esc` / `Left` / `h`: Move to previous panel
-- Panel-specific keys defined in popup command modules
+- Panel-specific keys are listed in each panel's `commands.rs`

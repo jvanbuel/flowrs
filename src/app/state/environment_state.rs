@@ -341,12 +341,12 @@ impl EnvironmentStateContainer {
         }
     }
 
-    /// The DAGs of `environment`, by `dag_id`.
-    pub fn dags(&self, environment: &str) -> Arc<[Dag]> {
+    /// The DAGs of `environment`, by `dag_id`, once fetched.
+    pub fn dags(&self, environment: &str) -> Option<Arc<[Dag]>> {
         self.environments
             .get(environment)
+            .filter(|env| env.newest_fetch.contains_key(&FetchKey::Dags))
             .map(|env| Arc::clone(&env.dags))
-            .unwrap_or_default()
     }
 
     /// The DAG statistics of `environment`, per DAG.
@@ -357,23 +357,25 @@ impl EnvironmentStateContainer {
             .unwrap_or_default()
     }
 
-    /// The runs of `dag_id` in `environment`, newest first.
-    pub fn dag_runs(&self, environment: &str, dag_id: &DagId) -> Arc<[DagRun]> {
+    /// The runs of `dag_id` in `environment`, newest first, once fetched.
+    pub fn dag_runs(&self, environment: &str, dag_id: &DagId) -> Option<Arc<[DagRun]>> {
         self.environments
             .get(environment)
             .and_then(|env| env.dag_runs.get(dag_id))
             .cloned()
-            .unwrap_or_default()
     }
 
-    /// The task instances of one DAG run in `environment`, in task graph
-    /// order once the DAG's graph is known.
-    pub fn task_instances(&self, environment: &str, run: &DagRunKey) -> Arc<[TaskInstance]> {
+    /// The task instances of one DAG run in `environment`, once fetched, in
+    /// task graph order once the DAG's graph is known.
+    pub fn task_instances(
+        &self,
+        environment: &str,
+        run: &DagRunKey,
+    ) -> Option<Arc<[TaskInstance]>> {
         self.environments
             .get(environment)
             .and_then(|env| env.task_instances.get(run))
             .cloned()
-            .unwrap_or_default()
     }
 
     /// The task graph of `dag_id` in `environment`, once fetched.
@@ -477,6 +479,7 @@ mod tests {
     fn run_ids(cache: &EnvironmentStateContainer, environment: &str) -> Vec<String> {
         cache
             .dag_runs(environment, &"a".into())
+            .unwrap_or_default()
             .iter()
             .map(|r| r.dag_run_id.to_string())
             .collect()
@@ -552,6 +555,7 @@ mod tests {
 
         let order: Vec<String> = cache
             .task_instances("prod", &monday())
+            .unwrap()
             .iter()
             .map(|ti| ti.task_id.to_string())
             .collect();
@@ -624,6 +628,6 @@ mod tests {
             },
         );
 
-        assert_eq!(cache.dag_runs("prod", &"b".into()).len(), 1);
+        assert_eq!(cache.dag_runs("prod", &"b".into()).unwrap().len(), 1);
     }
 }

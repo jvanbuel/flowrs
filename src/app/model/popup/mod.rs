@@ -13,7 +13,7 @@ use ratatui::{
 
 use crate::ui::theme::theme;
 
-use self::{commands_help::CommandPopUp, error::ErrorPopup};
+use self::{commands_help::PanelCommands, error::ErrorPopup};
 use super::table_panel::PanelPopup;
 use super::KeyResult;
 
@@ -29,7 +29,7 @@ pub enum Popup<T = ()> {
     /// Error popup (common to all panels)
     Error(ErrorPopup),
     /// Commands help popup (common to all panels)
-    Commands(&'static CommandPopUp<'static>),
+    Commands(&'static PanelCommands),
     /// Panel-specific popup
     Custom(T),
 }
@@ -71,7 +71,7 @@ impl<T> Popup<T> {
     }
 
     /// Show commands popup
-    pub fn show_commands(&mut self, commands: &'static CommandPopUp<'static>) {
+    pub fn show_commands(&mut self, commands: &'static PanelCommands) {
         *self = Popup::Commands(commands);
     }
 

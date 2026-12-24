@@ -161,7 +161,9 @@ mod tests {
     }
 
     fn monday_state(cache: &EnvironmentStateContainer, environment: &str) -> DagRunState {
-        cache.dag_runs(environment, &"a".into())[0].state.clone()
+        cache.dag_runs(environment, &"a".into()).unwrap()[0]
+            .state
+            .clone()
     }
 
     #[test]
@@ -259,10 +261,10 @@ mod tests {
                 is_paused: true,
             },
         );
-        assert!(cache.dags("prod")[0].is_paused);
+        assert!(cache.dags("prod").unwrap()[0].is_paused);
         cache.apply(&in_flight, Fetched::Dags(vec![dag]));
 
-        assert!(cache.dags("prod")[0].is_paused);
+        assert!(cache.dags("prod").unwrap()[0].is_paused);
     }
 
     #[test]
@@ -285,7 +287,7 @@ mod tests {
             },
         );
 
-        let instances = cache.task_instances("prod", &monday());
+        let instances = cache.task_instances("prod", &monday()).unwrap();
         assert_eq!(instances[0].state, Some(TaskInstanceState::Failed));
     }
 

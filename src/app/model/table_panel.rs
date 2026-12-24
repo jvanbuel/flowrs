@@ -10,7 +10,8 @@
 //! 4. the table filter (`/`, or every key while it is being edited)
 //! 5. visual selection (`V`, `Esc`), on panels that have it
 //! 6. table navigation (`j`, `k`, `G`, `gg`)
-//! 7. the panel's own keys
+//! 7. the help popup (`?`)
+//! 8. the panel's own keys
 //!
 //! A key none of them consumes falls through to the app, which moves between
 //! panels on Enter and Esc.
@@ -23,6 +24,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::widgets::Widget;
 
 use super::filter::Filterable;
+use super::popup::commands_help::PanelCommands;
 use super::{FilterableTable, KeyResult, Model, Panel, Popup};
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::navigation::{Path, Selection};
@@ -63,6 +65,9 @@ pub trait TablePanel {
 
     /// Whether `V` starts a visual selection.
     const VISUAL_MODE: bool;
+
+    /// The panel's own keys, for the help popup.
+    const COMMANDS: &'static PanelCommands;
 
     fn table_and_popup(&mut self) -> (&mut FilterableTable<Self::Row>, &mut Popup<Self::PopUp>);
 
@@ -162,6 +167,14 @@ fn update<P: TablePanel>(
                 .table_and_popup()
                 .0
                 .handle_navigation(key.code, after_g)
+        })
+        .or_else(|| {
+            if key.code == KeyCode::Char('?') {
+                panel.table_and_popup().1.show_commands(P::COMMANDS);
+                KeyResult::Consumed
+            } else {
+                KeyResult::Ignored
+            }
         })
         .or_else(|| panel.handle_keys(key.code, ctx));
     result.into_result(event)

@@ -8,7 +8,7 @@ impl Theme {
     pub fn light() -> Self {
         Self::build(&ThemePalette {
             text_primary: Color::Rgb(46, 46, 58),               // #2E2E3A
-            text_muted: Color::Rgb(120, 120, 132),              // #787884
+            text_muted: Color::Rgb(106, 106, 118),              // #6A6A76
             text_ghost: Color::Rgb(170, 170, 182),              // #AAAAB6
             purple: Color::Rgb(110, 86, 230),                   // #6E56E6
             purple_dim: Color::Rgb(155, 143, 204),              // #9B8FCC
@@ -22,6 +22,7 @@ impl Theme {
             marked_bg: Color::Rgb(216, 200, 255),               // #D8C8FF
             alt_row_bg: Color::Rgb(245, 245, 250),              // #F5F5FA
             schedule_fg: Color::Rgb(160, 120, 0),               // dark gold
+            shadow_bg: Color::Rgb(205, 205, 215),               // #CDCDD7
             dag_active: Color::Rgb(30, 144, 255),               // #1E90FF
             border_selected: Color::Rgb(0, 140, 100),           // accent
             state_success: Color::Rgb(0, 153, 0),               // #009900

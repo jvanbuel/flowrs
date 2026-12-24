@@ -14,6 +14,8 @@ use crate::ui::constants::AirflowStateColor;
 const NODE_HEIGHT: u16 = 3;
 /// Padding inside the node on each side of the task name.
 pub const NODE_PADDING: u16 = 1;
+/// Width of the state symbol and the space after it.
+pub const SYMBOL_WIDTH: u16 = 2;
 /// Vertical gap between nodes at the same level.
 const VERTICAL_SPACING: u16 = 2;
 /// Horizontal gap between columns for edge routing.
@@ -30,6 +32,8 @@ pub struct GraphNode {
     pub x: u16,
     pub y: u16,
     pub width: u16,
+    /// Shown before the task id; empty for a task that has no state.
+    pub symbol: &'static str,
     pub border_color: Color,
 }
 
@@ -72,7 +76,7 @@ impl DagGraphPopup {
             .map(|tasks| {
                 tasks
                     .iter()
-                    .map(|t| t.len() as u16 + 2 + 2 * NODE_PADDING)
+                    .map(|t| t.len() as u16 + SYMBOL_WIDTH + 2 + 2 * NODE_PADDING)
                     .max()
                     .unwrap_or(0)
             })
@@ -112,9 +116,9 @@ impl DagGraphPopup {
             for (row, task_id) in tasks.iter().enumerate() {
                 let y = MARGIN + y_offset + row as u16 * (NODE_HEIGHT + VERTICAL_SPACING);
                 let width = col_widths[level];
-                let border_color: Color = state_map
+                let state = state_map
                     .get(task_id.as_str())
-                    .map_or(Color::DarkGray, |s| AirflowStateColor::from(*s).into());
+                    .map(|state| AirflowStateColor::from(*state));
 
                 task_to_idx.insert(task_id.clone(), nodes.len());
                 nodes.push(GraphNode {
@@ -122,7 +126,8 @@ impl DagGraphPopup {
                     x: col_x[level],
                     y,
                     width,
-                    border_color,
+                    symbol: state.map_or("", AirflowStateColor::symbol),
+                    border_color: state.map_or(Color::DarkGray, Color::from),
                 });
             }
         }

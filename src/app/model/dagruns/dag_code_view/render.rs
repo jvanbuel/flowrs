@@ -1,11 +1,9 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::widgets::{
-    Block, BorderType, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, StatefulWidget,
-    Widget,
-};
+use ratatui::widgets::{Clear, Paragraph, Scrollbar, ScrollbarOrientation, StatefulWidget, Widget};
 
 use crate::app::model::popup::popup_area;
+use crate::ui::common::popup_block;
 use crate::ui::theme::theme;
 
 use super::DagCodeView;
@@ -15,13 +13,7 @@ impl DagCodeView {
         let area = popup_area(area, 60, 90);
         let t = theme();
 
-        let popup = Block::default()
-            .border_type(BorderType::Rounded)
-            .borders(Borders::ALL)
-            .title(" DAG Code ")
-            .border_style(t.border_style)
-            .style(t.default_style)
-            .title_style(t.title_style);
+        let popup = popup_block().title(" DAG Code ").title_style(t.title_style);
 
         #[expect(
             clippy::cast_possible_truncation,

@@ -1,75 +1,51 @@
+//! The keys of a table panel: all of them in the help popup, and the main ones
+//! as hints below the table.
+
 mod render;
 
 #[derive(Debug)]
-pub struct Command<'a> {
-    pub name: &'a str,
-    pub key_binding: &'a str,
-    pub description: &'a str,
+pub struct Command {
+    pub key: &'static str,
+    pub description: &'static str,
+    /// A word for the hints below the table, for a main key.
+    pub hint: Option<&'static str>,
 }
 
-#[derive(Debug)]
-pub struct CommandPopUp<'a> {
-    pub title: String,
-    pub commands: Vec<Command<'a>>,
-}
+impl Command {
+    /// A key that shows only in the help popup.
+    pub const fn new(key: &'static str, description: &'static str) -> Self {
+        Self {
+            key,
+            description,
+            hint: None,
+        }
+    }
 
-#[derive(Debug)]
-pub struct DefaultCommands(pub Vec<Command<'static>>);
-
-impl Default for DefaultCommands {
-    fn default() -> Self {
-        Self::new()
+    /// A main key, which also shows below the table.
+    pub const fn main(key: &'static str, hint: &'static str, description: &'static str) -> Self {
+        Self {
+            key,
+            description,
+            hint: Some(hint),
+        }
     }
 }
 
-impl DefaultCommands {
-    pub fn new() -> Self {
-        Self(vec![
-            Command {
-                name: "Enter",
-                key_binding: "Enter",
-                description: "Open the selected item",
-            },
-            Command {
-                name: "Filter",
-                key_binding: "/",
-                description: "Filter items",
-            },
-            Command {
-                name: "Open",
-                key_binding: "o",
-                description: "Open the selected item in the browser",
-            },
-            Command {
-                name: "Previous",
-                key_binding: "k / Up",
-                description: "Move to the previous item",
-            },
-            Command {
-                name: "Next",
-                key_binding: "j / Down",
-                description: "Move to the next item",
-            },
-            Command {
-                name: "Previous tab",
-                key_binding: "h / Left / Esc",
-                description: "Move to the previous tab",
-            },
-            Command {
-                name: "Next tab",
-                key_binding: "l / Right",
-                description: "Move to the next tab",
-            },
-            Command {
-                name: "Help",
-                key_binding: "?",
-                description: "Show help",
-            },
-            Command {
-                name: "Quit",
-                key_binding: "q / Ctrl-c",
-                description: "Quit",
-            },
-        ])
-    }
+/// The keys of one panel, shown together with [`SHARED_COMMANDS`].
+#[derive(Debug)]
+pub struct PanelCommands {
+    pub title: &'static str,
+    pub commands: &'static [Command],
 }
+
+/// The keys that do the same on every table panel.
+const SHARED_COMMANDS: &[Command] = &[
+    Command::main("Enter", "open", "Open the selected item (also l, Right)"),
+    Command::new("Esc", "Go back (also h, Left)"),
+    Command::new("j / k", "Move down or up (also Down, Up)"),
+    Command::new("gg / G", "Go to the first or last row"),
+    Command::main("/", "filter", "Filter the rows"),
+    Command::new("o", "Open the selected item in the browser"),
+    Command::main("?", "help", "Show or close this help"),
+    Command::new("q", "Quit (also Ctrl-c)"),
+];

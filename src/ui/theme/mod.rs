@@ -39,6 +39,8 @@ pub struct Theme {
     pub alt_row_bg: Color,
     pub dag_active: Color,
     pub schedule_fg: Color,
+    /// Behind popups, to set them apart from the table.
+    pub popup_shadow_style: Style,
     pub state_success: Color,
     pub state_failed: Color,
     pub state_running: Color,
