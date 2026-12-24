@@ -29,8 +29,6 @@ impl ConfigModel {
     pub fn new(configs: &[AirflowConfig]) -> Self {
         let mut table = FilterableTable::new();
         table.set_items(configs.to_vec());
-        let config_names: Vec<String> = configs.iter().map(|c| c.name.clone()).collect();
-        table.filter_mut().set_primary_values("name", config_names);
 
         Self {
             table,

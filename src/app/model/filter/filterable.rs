@@ -66,7 +66,9 @@ impl FilterableField {
 ///     primary: dag_id => |s| Some(s.dag_id.clone()),
 ///     fields: [
 ///         is_paused: enum["true", "false"] => |s| Some(s.is_paused.to_string()),
-///         owners => |s| Some(s.owners.join(", ")),
+///     ],
+///     lists: [
+///         owners => |s| s.owners.clone(),
 ///     ]
 /// }
 /// ```
@@ -78,6 +80,8 @@ macro_rules! impl_filterable {
         fields: [
             $( $field_name:ident $(: enum[$($variant:literal),+ $(,)?])? => $accessor:expr ),* $(,)?
         ]
+        // Free-text fields holding several values per row.
+        $(, lists: [ $( $list_name:ident => $list_accessor:expr ),* $(,)? ])?
         $(, row_key: $row_key:expr)? $(,)?
     ) => {
         impl $crate::app::model::filter::Filterable for $type {
@@ -87,6 +91,9 @@ macro_rules! impl_filterable {
                     $(
                         impl_filterable!(@field $field_name $(: enum[$($variant),+])?),
                     )*
+                    $($(
+                        impl_filterable!(@field $list_name),
+                    )*)?
                 ]
             }
 
@@ -96,9 +103,23 @@ macro_rules! impl_filterable {
                     $(
                         stringify!($field_name) => ($accessor)(self),
                     )*
+                    $($(
+                        stringify!($list_name) => Some(($list_accessor)(self).join(", ")),
+                    )*)?
                     _ => None,
                 }
             }
+
+            $(
+                fn get_field_values(&self, field_name: &str) -> Vec<String> {
+                    match field_name {
+                        $(
+                            stringify!($list_name) => ($list_accessor)(self),
+                        )*
+                        _ => self.get_field_value(field_name).into_iter().collect(),
+                    }
+                }
+            )?
 
             $(
                 fn row_key(&self) -> String {
@@ -130,6 +151,12 @@ pub trait Filterable {
 
     /// Get the value of a field by name for filtering
     fn get_field_value(&self, field_name: &str) -> Option<String>;
+
+    /// The separate values of a field, to suggest in the filter. A field that
+    /// holds a list, such as a DAG's owners, has one per entry.
+    fn get_field_values(&self, field_name: &str) -> Vec<String> {
+        self.get_field_value(field_name).into_iter().collect()
+    }
 
     /// Returns the name of the primary filter field.
     /// Default implementation finds the first field with `is_primary: true`.

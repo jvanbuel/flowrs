@@ -15,7 +15,7 @@ use std::sync::Arc;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::widgets::TableState;
 
-use super::filter::{filter_items, FilterStateMachine, Filterable};
+use super::filter::{filter_items, FilterKind, FilterStateMachine, Filterable};
 use super::{KeyResult, StatefulTable};
 
 /// A generic filterable, selectable table shared by the Dags, `DagRuns`, and
@@ -74,6 +74,7 @@ impl<T: Filterable> FilterableTable<T> {
             .and_then(|anchor| self.item_at(anchor))
             .map(Filterable::row_key);
         self.all = items.into();
+        self.update_suggestions();
         self.apply_filter();
         let followed =
             current_key.and_then(|key| self.items().position(|item| item.row_key() == key));
@@ -93,6 +94,22 @@ impl<T: Filterable> FilterableTable<T> {
             self.view
                 .state
                 .select((!self.is_empty()).then_some(position));
+        }
+    }
+
+    /// Suggest the values present in the items when the user types a filter.
+    fn update_suggestions(&mut self) {
+        for field in T::filterable_fields() {
+            let values = self
+                .all
+                .iter()
+                .flat_map(|item| item.get_field_values(field.name));
+            if field.is_primary {
+                // In row order, so the first suggestion is the topmost match.
+                self.filter.set_primary_values(field.name, values.collect());
+            } else if field.kind == FilterKind::FreeText {
+                self.filter.set_field_values(field.name, distinct(values));
+            }
         }
     }
 
@@ -169,11 +186,6 @@ impl<T: Filterable> FilterableTable<T> {
     /// Read-only access to the filter state (active flag, cursor, display).
     pub fn filter(&self) -> &FilterStateMachine {
         &self.filter
-    }
-
-    /// Mutable access to the filter state (e.g. to set autocomplete values).
-    pub fn filter_mut(&mut self) -> &mut FilterStateMachine {
-        &mut self.filter
     }
 
     /// Handles a key event for the filter.
@@ -283,6 +295,14 @@ impl<T: Filterable> FilterableTable<T> {
             _ => KeyResult::Ignored,
         }
     }
+}
+
+/// Collect autocomplete candidates: sorted, de-duplicated, blanks dropped.
+fn distinct(values: impl Iterator<Item = String>) -> Vec<String> {
+    let mut values: Vec<String> = values.filter(|v| !v.is_empty()).collect();
+    values.sort_unstable();
+    values.dedup();
+    values
 }
 
 #[cfg(test)]
@@ -659,5 +679,48 @@ mod tests {
 
         assert_eq!(table.visual_selection(), None);
         assert_eq!(selected(&table), ["a"]);
+    }
+
+    #[test]
+    fn typing_a_filter_suggests_the_values_present_in_the_items() {
+        use crate::airflow::model::common::Dag;
+        use crossterm::event::KeyModifiers;
+
+        let dag = |id: &str, owners: &[&str]| Dag {
+            dag_id: id.into(),
+            owners: owners.iter().map(|owner| (*owner).to_string()).collect(),
+            ..Dag::default()
+        };
+        let suggested = |typed: &str| {
+            let mut table = FilterableTable::new();
+            table.set_items(vec![dag("b", &["zoe, jr", "amy"]), dag("a", &["amy", ""])]);
+            for c in typed.chars() {
+                table.handle_filter_key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            }
+            table
+                .filter()
+                .state
+                .autocomplete()
+                .unwrap()
+                .candidates
+                .clone()
+        };
+
+        assert_eq!(suggested("/"), ["b", "a"], "names, in row order");
+        assert_eq!(
+            suggested("/:owners "),
+            ["amy", "zoe, jr"],
+            "each owner once"
+        );
+    }
+
+    #[test]
+    fn distinct_sorts_dedups_and_drops_blanks() {
+        let got = distinct(
+            ["bob", "alice", "bob", "", "alice"]
+                .into_iter()
+                .map(str::to_string),
+        );
+        assert_eq!(got, vec!["alice", "bob"]);
     }
 }
