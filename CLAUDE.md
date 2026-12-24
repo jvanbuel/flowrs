@@ -140,7 +140,7 @@ Each panel has:
 - `flowrs-airflow` returns `flowrs_airflow::AirflowError` (`error.rs`) from every fallible operation; the TUI converts it into `anyhow::Error` at the `FlowrsClient` boundary
 - `FlowrsClient` (in `src/airflow/client/`) wraps it and exposes the TUI-facing operations as inherent async methods
 - From impls in `src/airflow/client/convert.rs` convert API response types to TUI view models
-- Auth providers handle Basic, Token, Conveyor, MWAA, Astronomer, and Composer authentication
+- Auth providers handle Basic, Token, Conveyor, MWAA, Astronomer, and Composer authentication. Airflow 3 does not accept Basic: there `LoginProvider` trades the username and password for a token, and `BaseClient::execute()` logs in again and resends a request once when the server answers 401
 
 ### Data Flow
 1. User presses key → `EventGenerator` produces `FlowrsEvent`

@@ -1,6 +1,7 @@
 mod basic;
 mod command;
 mod cookie;
+mod login;
 mod static_token;
 
 use crate::error::Result;
@@ -8,9 +9,11 @@ use crate::error::Result;
 pub use basic::BasicAuthProvider;
 pub use command::CommandTokenProvider;
 pub use cookie::{CommandCookieProvider, CookieAuthProvider};
+pub(crate) use login::LoginProvider;
 pub use static_token::StaticTokenProvider;
 
 use async_trait::async_trait;
+use reqwest::header::HeaderValue;
 use reqwest::RequestBuilder;
 
 use crate::auth::{AirflowAuth, BasicAuth, CookieAuth, TokenSource};
@@ -30,6 +33,13 @@ use crate::managed_services::mwaa::MwaaAuthProvider;
 #[async_trait]
 pub trait AuthProvider: Send + Sync {
     async fn authenticate(&self, request: RequestBuilder) -> Result<RequestBuilder>;
+
+    /// Called when the server answered 401 to a request sent with the
+    /// `rejected` `Authorization` header. Returns the header to try again
+    /// with, or `None` if this method has nothing new to offer.
+    async fn renew(&self, _rejected: Option<&HeaderValue>) -> Result<Option<HeaderValue>> {
+        Ok(None)
+    }
 }
 
 /// Run the helper command of a command-based token or cookie once, by the
@@ -50,6 +60,9 @@ pub fn check_helper_command(auth: &AirflowAuth) -> Result<()> {
 }
 
 /// Create an auth provider from an `AirflowAuth` config enum variant.
+///
+/// A username and password become HTTP Basic auth, which only Airflow 2
+/// accepts; for Airflow 3, `BaseClient` logs in with them instead.
 pub fn create_auth_provider(auth: &AirflowAuth) -> Result<Box<dyn AuthProvider>> {
     match auth {
         AirflowAuth::Basic(BasicAuth { username, password }) => Ok(Box::new(BasicAuthProvider {

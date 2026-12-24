@@ -1,11 +1,12 @@
 use log::{debug, warn};
-use reqwest::{Method, RequestBuilder, Response, Url};
+use reqwest::header::AUTHORIZATION;
+use reqwest::{Method, RequestBuilder, Response, StatusCode, Url};
 use std::fmt;
 use std::time::Duration;
 
-use super::auth::{create_auth_provider, AuthProvider};
+use super::auth::{create_auth_provider, AuthProvider, LoginProvider};
 use crate::auth::AirflowAuth;
-use crate::config::AirflowConfig;
+use crate::config::{AirflowConfig, AirflowVersion};
 use crate::error::{AirflowError, Result, SNIPPET_LEN};
 
 /// Base HTTP client for Airflow API communication.
@@ -70,7 +71,19 @@ impl BaseClient {
             .tls_danger_accept_invalid_certs(config.insecure)
             .build()?;
 
-        let auth_provider = create_auth_provider(&config.auth)?;
+        let auth_provider = match (&config.auth, &config.version) {
+            (AirflowAuth::Basic(credentials), AirflowVersion::V3) => {
+                let login_url = endpoint
+                    .join("auth/token")
+                    .map_err(|e| AirflowError::invalid_url(config.endpoint.clone(), e))?;
+                Box::new(LoginProvider::new(
+                    client.clone(),
+                    login_url,
+                    credentials.clone(),
+                ))
+            }
+            _ => create_auth_provider(&config.auth)?,
+        };
 
         Ok(Self {
             client,
@@ -122,6 +135,9 @@ impl BaseClient {
 
     /// Send a request, turning a non-success status into [`AirflowError::Status`].
     ///
+    /// If the server answers 401 and the auth provider can log in again, the
+    /// request is sent once more; a rejected request had no effect.
+    ///
     /// The request is built rather than sent through `RequestBuilder::send` so that
     /// the method and URL are available for the error message, and the body is read
     /// instead of calling `error_for_status`, which discards Airflow's `detail`.
@@ -130,7 +146,15 @@ impl BaseClient {
         let method = request.method().clone();
         let url = request.url().clone();
 
-        let response = self.client.execute(request).await?;
+        let again = request.try_clone();
+        let mut response = self.client.execute(request).await?;
+        if let (StatusCode::UNAUTHORIZED, Some(mut again)) = (response.status(), again) {
+            let rejected = again.headers().get(AUTHORIZATION);
+            if let Some(authorization) = self.auth_provider.renew(rejected).await? {
+                again.headers_mut().insert(AUTHORIZATION, authorization);
+                response = self.client.execute(again).await?;
+            }
+        }
         let status = response.status();
         if status.is_success() {
             return Ok(response);
@@ -171,7 +195,7 @@ fn endpoint_is_loopback(url: &Url) -> bool {
 
 /// Read at most `max_bytes` of the response body, stopping at the first read
 /// error. Returns whatever was read so far (possibly nothing), lossily decoded.
-async fn read_body_prefix(mut response: Response, max_bytes: usize) -> String {
+pub(crate) async fn read_body_prefix(mut response: Response, max_bytes: usize) -> String {
     let mut buf = Vec::new();
     while buf.len() < max_bytes {
         match response.chunk().await {
