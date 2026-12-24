@@ -12,7 +12,6 @@ pub use outcome::Outcome;
 
 use std::collections::HashMap;
 
-use crate::airflow::model::common::EnvironmentKey;
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::DagRunModel;
 use crate::app::model::dags::DagModel;
@@ -157,24 +156,26 @@ impl App {
         out
     }
 
-    /// Open on the configured active server once the clients are built. When
-    /// its client could not be built (`failures` holds why, by server name)
-    /// there is no environment to show, so open the environment list and say
-    /// why, instead of a DAG list that polls with no environment.
-    pub fn enter_active_server(&mut self, failures: &HashMap<String, String>) {
-        let Some(name) = self.config.active_server.clone() else {
+    /// Call once the clients are built. When the client of the active server
+    /// flowrs opened on could not be built (`failures` holds why, by server
+    /// name) there is no environment to show, so open the environment list
+    /// and say why, instead of a DAG list that polls with no environment.
+    pub fn leave_unusable_server(&mut self, failures: &HashMap<String, String>) {
+        let Some(name) = self.navigation.path().environment().cloned() else {
             return;
         };
-        let key = EnvironmentKey::from(name.clone());
-        if self.environment_state.environments.contains_key(&key) {
-            self.environment_state.set_active_environment(key);
-        } else if self.navigation.level() == Level::Dags {
-            self.navigation = Navigation::new(None);
-            let reason = failures
-                .get(&name)
-                .map_or_else(|| "no client was built".to_string(), Clone::clone);
-            self.show_error(vec![format!("Failed to connect to '{name}': {reason}")]);
+        if self
+            .environment_state
+            .environments
+            .contains_key(name.as_str())
+        {
+            return;
         }
+        self.navigation = Navigation::new(None);
+        let reason = failures
+            .get(&name)
+            .map_or_else(|| "no client was built".to_string(), Clone::clone);
+        self.show_error(vec![format!("Failed to connect to '{name}': {reason}")]);
     }
 
     /// Show an error popup on whichever panel is currently active.
@@ -203,7 +204,7 @@ impl App {
         };
 
         if let Selection::Environment(name) = &selection {
-            if let Err(e) = self.activate_environment(name) {
+            if let Err(e) = self.connect(name) {
                 self.configs.popup.show_error(vec![e.to_string()]);
                 return vec![];
             }
@@ -221,7 +222,7 @@ impl App {
     }
 
     /// Store a fetch result in the environment that requested it, and show it
-    /// if that environment is the active one.
+    /// if that environment is on screen.
     pub fn apply_fetched(&mut self, ticket: &FetchTicket, fetched: Fetched) {
         let level = match &fetched {
             Fetched::Dags(_) | Fetched::DagStats(_) => Level::Dags,
@@ -229,7 +230,7 @@ impl App {
             Fetched::TaskInstances { .. } | Fetched::TaskGraph { .. } => Level::TaskInstances,
             Fetched::TaskLogs { .. } => Level::Logs,
         };
-        if self.environment_state.apply(ticket, fetched) {
+        if self.environment_state.apply(ticket, fetched) && self.is_showing(ticket.environment()) {
             self.sync_panel(level);
         }
     }
@@ -254,14 +255,19 @@ impl App {
         }
     }
 
-    /// Whether `environment` is the one on screen. A worker result for any
-    /// other environment must not reach the panels or popups.
+    /// Whether `environment` is the one on screen. On the environment list that
+    /// is the one last opened. A worker result for any other environment must
+    /// not reach the panels or popups.
     pub fn is_showing(&self, environment: &str) -> bool {
-        self.environment_state.active_environment.as_deref() == Some(environment)
+        self.navigation
+            .path()
+            .environment()
+            .is_some_and(|name| name == environment)
     }
 
-    /// Make the environment the active one, creating its client if needed.
-    fn activate_environment(&mut self, name: &str) -> anyhow::Result<()> {
+    /// Create the client of the environment `name` if it has none, so it can
+    /// be entered.
+    fn connect(&mut self, name: &str) -> anyhow::Result<()> {
         let config = self
             .configs
             .table
@@ -269,9 +275,7 @@ impl App {
             .iter()
             .find(|config| config.name == name)
             .ok_or_else(|| anyhow::anyhow!("Configuration '{name}' not found"))?;
-        self.environment_state.activate(config)?;
-        self.config.active_server = Some(name.to_string());
-        Ok(())
+        self.environment_state.connect(config)
     }
 
     /// Reset the view state of every level the move changed, then show the
@@ -292,8 +296,11 @@ impl App {
             }
         }
         if self.navigation.level() == Level::Logs {
-            if let Some(task_instance) = self.navigation.path().task_instance_key() {
-                self.environment_state.open_logs(task_instance);
+            let path = self.navigation.path();
+            if let (Some(environment), Some(task_instance)) =
+                (path.environment(), path.task_instance_key())
+            {
+                self.environment_state.open_logs(environment, task_instance);
             }
         }
         self.sync_panel(self.navigation.level());
@@ -366,7 +373,7 @@ mod tests {
     fn app_on_dag_list() -> App {
         let mut app = App::new(FlowrsConfig::parse_toml(CONFIG).unwrap());
         let prod = app.configs.table.all()[0].clone();
-        app.environment_state.activate(&prod).unwrap();
+        app.environment_state.connect(&prod).unwrap();
         fetch(&mut app, Fetched::Dags(vec![dag("a"), dag("b")]));
         fetch_runs(&mut app, "a", vec![dag_run("a", "run_a")]);
         fetch_runs(&mut app, "b", vec![dag_run("b", "run_b")]);
@@ -539,11 +546,11 @@ mod tests {
         let refreshes = app.go_forward();
 
         assert_eq!(app.navigation.level(), Level::Dags);
+        assert!(app.is_showing("dev"));
         assert_eq!(
-            app.environment_state.active_environment.as_deref(),
+            app.navigation.path().environment().map(String::as_str),
             Some("dev")
         );
-        assert_eq!(app.config.active_server.as_deref(), Some("dev"));
         assert_eq!(app.dags.table.all(), []);
         assert_eq!(app.navigation.path().dag_id(), None);
         assert_eq!(refreshes, [Refresh::Dags]);
@@ -559,10 +566,7 @@ mod tests {
 
         assert_eq!(refreshes, []);
         assert_eq!(app.navigation.level(), Level::Environments);
-        assert_eq!(
-            app.environment_state.active_environment.as_deref(),
-            Some("prod")
-        );
+        assert!(app.is_showing("prod"));
         assert!(matches!(app.configs.popup, Popup::Error(_)));
     }
 
@@ -651,7 +655,7 @@ mod tests {
 
         app.go_back();
         assert_eq!(app.navigation.level(), Level::Environments);
-        // `broken` has no client and is not the active environment.
+        // `broken` has no client and is not the environment last opened.
         app.receive("broken", failure());
         assert_eq!(shown_error(&app), Some(vec!["no browser".to_string()]));
     }
@@ -666,10 +670,11 @@ mod tests {
             "cookie over http".to_string(),
         )]);
 
-        app.enter_active_server(&failures);
+        app.leave_unusable_server(&failures);
 
         assert_eq!(app.navigation.level(), Level::Environments);
-        assert_eq!(app.environment_state.active_environment, None);
+        assert_eq!(app.navigation.path().environment(), None);
+        assert!(!app.is_showing("broken"));
         assert_eq!(
             shown_error(&app),
             Some(vec![
@@ -702,11 +707,9 @@ mod tests {
     fn an_active_server_with_a_client_opens_on_its_dag_list() {
         let mut app = App::new(FlowrsConfig::parse_toml(CONFIG).unwrap());
         let prod = app.configs.table.all()[0].clone();
-        app.environment_state.activate(&prod).unwrap();
-        // Only `enter_active_server` may make it the active environment.
-        app.environment_state.active_environment = None;
+        app.environment_state.connect(&prod).unwrap();
 
-        app.enter_active_server(&std::collections::HashMap::new());
+        app.leave_unusable_server(&std::collections::HashMap::new());
 
         assert_eq!(app.navigation.level(), Level::Dags);
         assert!(app.is_showing("prod"));
@@ -866,8 +869,7 @@ mod tests {
     fn params_of_an_environment_the_user_left_are_still_cached() {
         let mut app = app_on_dag_list();
         let dev = app.configs.table.all()[1].clone();
-        app.environment_state.activate(&dev).unwrap();
-        app.environment_state.active_environment = Some("prod".into());
+        app.environment_state.connect(&dev).unwrap();
 
         app.receive(
             "dev",

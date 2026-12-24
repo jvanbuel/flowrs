@@ -102,7 +102,7 @@ mod tests {
 
     fn extract_logs(cache: &EnvironmentStateContainer) -> Vec<String> {
         cache
-            .task_logs(&extract())
+            .task_logs("prod", &extract())
             .iter()
             .map(|log| log.content.clone())
             .collect()
@@ -225,7 +225,7 @@ mod tests {
             vec![(complete(1), "*** Could not read served logs")],
         );
 
-        cache.open_logs(&extract());
+        cache.open_logs("prod", &extract());
 
         assert_eq!(tries_to_fetch(&cache, 1), [complete(1)]);
         assert_eq!(extract_logs(&cache), ["*** Could not read served logs"]);
@@ -237,7 +237,7 @@ mod tests {
         extract_is(&mut cache, TaskInstanceState::Success);
         let in_flight = cache.begin_fetch("prod");
 
-        cache.open_logs(&extract());
+        cache.open_logs("prod", &extract());
         cache.apply(
             &in_flight,
             Fetched::TaskLogs {

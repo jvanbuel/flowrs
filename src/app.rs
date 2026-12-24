@@ -53,8 +53,8 @@ where
         }
     }
 
-    // Open on the active server if one was configured and it can be used
-    app.enter_active_server(&failures);
+    app.leave_unusable_server(&failures);
+    // What the config file names as the active server.
     let mut saved_active_server = app.config.active_server.clone();
 
     loop {
@@ -117,16 +117,16 @@ where
             }
         }
 
-        if app.config.active_server != saved_active_server {
-            saved_active_server.clone_from(&app.config.active_server);
-            if let (Some(path), Some(name)) = (&app.config.path, &saved_active_server) {
-                if let Err(e) = FlowrsConfig::save_active_server(path, name) {
+        if let Some(name) = active_server_to_save(&app, saved_active_server.as_deref()) {
+            if let Some(path) = &app.config.path {
+                if let Err(e) = FlowrsConfig::save_active_server(path, &name) {
                     log::error!("Failed to save the active server: {e:#}");
                 }
             }
+            saved_active_server = Some(name);
         }
 
-        // The messages are for the environment that is active now: after a
+        // The messages are for the environment that is on screen now: after a
         // switch, the new one.
         for message in messages {
             dispatcher.send(&mut app, message);
@@ -150,6 +150,85 @@ where
             if key.code == KeyCode::Char('q') {
                 return Ok(());
             }
+        }
+    }
+}
+
+/// The environment the user is in, if the config file names another one or
+/// none (`saved`) as the active server. Without an environment there is
+/// nothing to save, so a server that is unavailable this time stays saved.
+fn active_server_to_save(app: &App, saved: Option<&str>) -> Option<String> {
+    app.navigation
+        .path()
+        .environment()
+        .filter(|name| Some(name.as_str()) != saved)
+        .cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    /// An app started with `active_server` in its config, where `prod` and
+    /// `dev` have a client and `broken` cannot get one.
+    fn started_with(active_server: Option<&str>) -> App {
+        let mut config = FlowrsConfig::parse_toml(
+            r#"
+            [[servers]]
+            name = "prod"
+            endpoint = "http://localhost:8080"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+
+            [[servers]]
+            name = "dev"
+            endpoint = "http://localhost:8081"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+
+            [[servers]]
+            name = "broken"
+            endpoint = "http://airflow.example.com"
+            [servers.auth.Cookie]
+            cookie = "session=abc123"
+            "#,
+        )
+        .unwrap();
+        config.active_server = active_server.map(str::to_string);
+        let servers = config.servers.clone();
+        let mut app = App::new(config);
+        for server in &servers[..2] {
+            app.environment_state.connect(server).unwrap();
+        }
+        app.leave_unusable_server(&HashMap::new());
+        app
+    }
+
+    #[test]
+    fn the_active_server_is_saved_only_when_the_user_enters_another_one() {
+        // `gone` is not among the servers, like a discovered one that was not
+        // found this time.
+        for saved in [Some("prod"), Some("broken"), Some("gone"), None] {
+            let mut app = started_with(saved);
+            assert_eq!(active_server_to_save(&app, saved), None, "{saved:?}");
+
+            if app.navigation.level() != navigation::Level::Environments {
+                app.go_back();
+            }
+            assert_eq!(active_server_to_save(&app, saved), None, "{saved:?}");
+
+            app.configs.table.state_mut().select(Some(1));
+            app.go_forward();
+            assert_eq!(
+                active_server_to_save(&app, saved).as_deref(),
+                Some("dev"),
+                "{saved:?}"
+            );
+            assert_eq!(active_server_to_save(&app, Some("dev")), None);
         }
     }
 }

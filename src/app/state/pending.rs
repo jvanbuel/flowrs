@@ -160,8 +160,8 @@ mod tests {
         }
     }
 
-    fn monday_state(cache: &EnvironmentStateContainer) -> DagRunState {
-        cache.dag_runs(&"a".into())[0].state.clone()
+    fn monday_state(cache: &EnvironmentStateContainer, environment: &str) -> DagRunState {
+        cache.dag_runs(environment, &"a".into())[0].state.clone()
     }
 
     #[test]
@@ -176,7 +176,7 @@ mod tests {
 
         cache.patch("prod", mark_monday_failed());
 
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Failed);
     }
 
     #[test]
@@ -197,7 +197,7 @@ mod tests {
             vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
         );
 
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Failed);
     }
 
     #[test]
@@ -221,10 +221,10 @@ mod tests {
             &before_settling,
             vec![run("monday", datetime!(2026-10-05 00:00 UTC))],
         );
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Failed);
         fetch_runs(&mut cache, &after_settling, vec![succeeded]);
 
-        assert_eq!(monday_state(&cache), DagRunState::Success);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Success);
     }
 
     #[test]
@@ -238,7 +238,7 @@ mod tests {
 
         cache.settle("prod", marked, false);
 
-        assert_eq!(monday_state(&cache), DagRunState::Running);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Running);
     }
 
     #[test]
@@ -259,10 +259,10 @@ mod tests {
                 is_paused: true,
             },
         );
-        assert!(cache.dags()[0].is_paused);
+        assert!(cache.dags("prod")[0].is_paused);
         cache.apply(&in_flight, Fetched::Dags(vec![dag]));
 
-        assert!(cache.dags()[0].is_paused);
+        assert!(cache.dags("prod")[0].is_paused);
     }
 
     #[test]
@@ -285,7 +285,7 @@ mod tests {
             },
         );
 
-        let instances = cache.task_instances(&monday());
+        let instances = cache.task_instances("prod", &monday());
         assert_eq!(instances[0].state, Some(TaskInstanceState::Failed));
     }
 
@@ -303,9 +303,8 @@ mod tests {
 
         cache.patch("dev", mark_monday_failed());
 
-        assert_eq!(monday_state(&cache), DagRunState::Unknown);
-        cache.active_environment = Some("dev".into());
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Unknown);
+        assert_eq!(monday_state(&cache, "dev"), DagRunState::Failed);
     }
 
     #[test]
@@ -329,7 +328,7 @@ mod tests {
             },
         );
 
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Failed);
     }
 
     #[test]
@@ -351,8 +350,7 @@ mod tests {
 
         cache.settle("prod", marked.unwrap(), false);
 
-        cache.active_environment = Some("dev".into());
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
+        assert_eq!(monday_state(&cache, "dev"), DagRunState::Failed);
     }
 
     #[test]
@@ -377,7 +375,7 @@ mod tests {
         cache.settle("prod", first_failed, false);
 
         // The last mark the server accepted was Failed.
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Failed);
     }
 
     #[test]
@@ -402,7 +400,7 @@ mod tests {
         succeeded.state = DagRunState::Success;
         fetch_runs(&mut cache, &after_settling, vec![succeeded]);
 
-        assert_eq!(monday_state(&cache), DagRunState::Success);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Success);
     }
 
     #[test]
@@ -429,7 +427,7 @@ mod tests {
         succeeded.state = DagRunState::Success;
         fetch_runs(&mut cache, &snapshot, vec![succeeded]);
 
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Failed);
     }
 
     #[test]
@@ -452,11 +450,11 @@ mod tests {
         let mut succeeded = run("monday", datetime!(2026-10-05 00:00 UTC));
         succeeded.state = DagRunState::Success;
         fetch_runs(&mut cache, &snapshot, vec![succeeded]);
-        assert_eq!(monday_state(&cache), DagRunState::Success);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Success);
 
         // Its confirmation arrives late: the server may have applied it last.
         cache.settle("prod", failed, true);
 
-        assert_eq!(monday_state(&cache), DagRunState::Failed);
+        assert_eq!(monday_state(&cache, "prod"), DagRunState::Failed);
     }
 }

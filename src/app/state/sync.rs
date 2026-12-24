@@ -17,8 +17,14 @@ impl App {
         let path = self.navigation.path();
         match level {
             Level::Dags => {
-                self.dags.table.set_items(self.environment_state.dags());
-                self.dags.dag_stats = self.environment_state.dag_stats();
+                let Some(environment) = path.environment() else {
+                    self.dags.table.clear();
+                    return;
+                };
+                self.dags
+                    .table
+                    .set_items(self.environment_state.dags(environment));
+                self.dags.dag_stats = self.environment_state.dag_stats(environment);
                 let dag_ids: Vec<String> = self
                     .dags
                     .table
@@ -52,10 +58,10 @@ impl App {
                 self.dags.table.filter_mut().set_field_values("tags", tags);
             }
             Level::DagRuns => {
-                if let Some(dag_id) = path.dag_id() {
+                if let (Some(environment), Some(dag_id)) = (path.environment(), path.dag_id()) {
                     self.dagruns
                         .table
-                        .set_items(self.environment_state.dag_runs(dag_id));
+                        .set_items(self.environment_state.dag_runs(environment, dag_id));
                     let dag_run_ids: Vec<String> = self
                         .dagruns
                         .table
@@ -72,15 +78,17 @@ impl App {
                 }
             }
             Level::TaskInstances => {
-                if let Some(run) = path.dag_run_key() {
+                if let (Some(environment), Some(run)) = (path.environment(), path.dag_run_key()) {
                     self.task_instances.clears_single_map_index = self
                         .environment_state
-                        .get_active_environment()
+                        .environments
+                        .get(environment.as_str())
                         .is_some_and(|env| env.client.clears_single_map_index());
                     self.task_instances
                         .table
-                        .set_items(self.environment_state.task_instances(run));
-                    self.task_instances.task_graph = self.environment_state.task_graph(&run.dag_id);
+                        .set_items(self.environment_state.task_instances(environment, run));
+                    self.task_instances.task_graph =
+                        self.environment_state.task_graph(environment, &run.dag_id);
                     let task_ids: Vec<String> = self
                         .task_instances
                         .table
@@ -108,9 +116,11 @@ impl App {
                 }
             }
             Level::Logs => {
-                if let Some(task_instance) = path.task_instance_key() {
+                if let (Some(environment), Some(task_instance)) =
+                    (path.environment(), path.task_instance_key())
+                {
                     self.logs
-                        .update_logs(self.environment_state.task_logs(task_instance));
+                        .update_logs(self.environment_state.task_logs(environment, task_instance));
                 } else {
                     // Go through update_logs so the selected try is clamped and
                     // the search matches are refreshed, like any other update.

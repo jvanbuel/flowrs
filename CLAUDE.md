@@ -83,7 +83,7 @@ Flowrs stores configuration in TOML format, following the XDG Base Directory Spe
 
 Config paths are managed via `CONFIG_PATHS` static in `src/main.rs`, which uses `ConfigPaths` from `crates/flowrs-config/src/paths.rs`. Writes always go to the XDG path; reads check XDG first, then legacy. A warning popup is shown if both files exist.
 
-The TUI never writes its in-memory config, which includes discovered servers. When the active server changes, `run_app` calls `FlowrsConfig::save_active_server()`, which reads the file again and changes only `active_server`.
+The TUI never writes its in-memory config, which includes discovered servers. When the user enters another environment, `run_app` calls `FlowrsConfig::save_active_server()`, which reads the file again and changes only `active_server`.
 
 Configuration structure:
 - `servers`: Array of Airflow server configurations
@@ -127,12 +127,12 @@ Each panel has:
 - Popup submodules in `src/app/model/popup/` for modal interactions. A popup that only asks a question (clear, mark, trigger without params) is a `ConfirmPopup` (`confirm.rs`), built with the messages each answer sends
 
 ### Navigation (src/app/navigation.rs)
-`Navigation` owns where the user is (see `GLOSSARY.md`): the `Path` (selected environment > DAG > DAG run > task instance) and the `Level` being shown. Panels never build navigation messages:
+`Navigation` owns where the user is (see `GLOSSARY.md`): the `Path` (selected environment > DAG > DAG run > task instance) and the `Level` being shown. The environment in the path is the only record of which one the user is in: the cache takes the environment as an argument, and `active_server` in the config is only read at startup. Panels never build navigation messages:
 - Enter / Right / `l` not consumed by a panel → `App::go_forward()` takes the panel's `selection()` and calls `Navigation::select()`
 - Esc / Left / `h` not consumed by a panel → `App::go_back()`
 - Each step returns a `Move`: the shallowest level whose content changed (every panel at or below it gets `reset_view()`) plus the `Refresh`es for the new level
 - Selecting the item the user came back from keeps the deeper path; selecting a different item drops it
-- Environment switches happen here too: `App::go_forward()` activates the environment (creating its client) before navigating
+- Environment switches happen here too: `App::go_forward()` creates the environment's client if it has none, before navigating; if that fails the user stays where they are
 
 ### Client Architecture
 - `flowrs-airflow` provides `AirflowClient`, which speaks both API versions and returns the response types in `client/model.rs`; paged lists are read to `total_entries`, since a server may cap pages below the size asked for
