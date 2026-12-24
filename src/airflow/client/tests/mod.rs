@@ -10,10 +10,15 @@ mod v2;
 
 use flowrs_airflow::{AirflowAuth, AirflowConfig, AirflowVersion, BasicAuth};
 use serde_json::Value;
-use wiremock::matchers::{body_json, method, path, query_param};
+use wiremock::matchers::{body_json, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::FlowrsClient;
+
+/// What Airflow 3 answers a login with.
+fn login(token: &str) -> ResponseTemplate {
+    ResponseTemplate::new(201).set_body_json(serde_json::json!({ "access_token": token }))
+}
 
 /// A fake Airflow server and a client pointed at it.
 struct Airflow {
@@ -37,10 +42,17 @@ impl Airflow {
                 password: "airflow".to_string(),
             }),
             managed: None,
-            version,
+            version: version.clone(),
             timeout_secs: 5,
             insecure: false,
         };
+        if version == AirflowVersion::V3 {
+            Mock::given(method("POST"))
+                .and(path_regex("/auth/token$"))
+                .respond_with(login("first"))
+                .mount(&server)
+                .await;
+        }
         let client = FlowrsClient::new(&config).expect("client for the fake server");
         Self { server, client }
     }
@@ -85,9 +97,10 @@ impl Airflow {
             .await;
     }
 
-    /// The one request the server received.
+    /// The one request the server received, apart from logging in.
     async fn only_request(&self) -> wiremock::Request {
         let mut requests = self.server.received_requests().await.unwrap_or_default();
+        requests.retain(|request| !request.url.path().ends_with("/auth/token"));
         assert_eq!(requests.len(), 1, "expected exactly one request");
         requests.remove(0)
     }

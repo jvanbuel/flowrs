@@ -1,6 +1,7 @@
 mod common;
 
 use common::{create_test_client, should_run_for_api_version};
+use flowrs_config::AirflowVersion;
 
 #[tokio::test]
 async fn test_v1_list_dags() {
@@ -9,7 +10,7 @@ async fn test_v1_list_dags() {
         return;
     }
 
-    let client = create_test_client().expect("Failed to create test client");
+    let client = create_test_client(AirflowVersion::V2).expect("Failed to create test client");
     let result = client.list_dags().await;
 
     assert!(result.is_ok(), "Failed to list DAGs: {:?}", result.err());
@@ -28,7 +29,7 @@ async fn test_v1_dag_has_required_fields() {
         return;
     }
 
-    let client = create_test_client().expect("Failed to create test client");
+    let client = create_test_client(AirflowVersion::V2).expect("Failed to create test client");
     let dag_list = client.list_dags().await.expect("Failed to list DAGs");
 
     if let Some(dag) = dag_list.dags.first() {
@@ -43,7 +44,7 @@ async fn test_v1_get_dag_code() {
         return;
     }
 
-    let client = create_test_client().expect("Failed to create test client");
+    let client = create_test_client(AirflowVersion::V2).expect("Failed to create test client");
     let dag_list = client.list_dags().await.expect("Failed to list DAGs");
 
     if let Some(dag) = dag_list.dags.first() {
@@ -64,7 +65,7 @@ async fn test_v1_list_dagruns() {
         return;
     }
 
-    let client = create_test_client().expect("Failed to create test client");
+    let client = create_test_client(AirflowVersion::V2).expect("Failed to create test client");
     let dag_list = client.list_dags().await.expect("Failed to list DAGs");
 
     if let Some(dag) = dag_list.dags.first() {
@@ -84,7 +85,7 @@ async fn test_v1_list_tasks() {
         return;
     }
 
-    let client = create_test_client().expect("Failed to create test client");
+    let client = create_test_client(AirflowVersion::V2).expect("Failed to create test client");
     let dag_list = client.list_dags().await.expect("Failed to list DAGs");
 
     if let Some(dag) = dag_list.dags.first() {

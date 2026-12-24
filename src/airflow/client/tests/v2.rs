@@ -2,7 +2,10 @@
 
 use serde_json::{json, Value};
 
-use super::Airflow;
+use wiremock::matchers::{header, method, path};
+use wiremock::{Mock, ResponseTemplate};
+
+use super::{login, Airflow};
 use crate::airflow::model::common::{DagRunState, RunType, TaskInstanceState};
 
 fn dag(dag_id: &str, is_paused: bool) -> Value {
@@ -623,4 +626,95 @@ async fn list_task_instances_reads_past_a_server_page_limit() {
         .unwrap();
 
     assert_eq!(list.task_instances.len(), 45);
+}
+
+const DAG_STATS: &str = "/api/v2/dagStats";
+
+/// The `Authorization` header of every request but the logins, in order.
+async fn authorizations(airflow: &Airflow) -> Vec<String> {
+    let requests = airflow.server.received_requests().await.unwrap();
+    requests
+        .iter()
+        .filter(|request| request.url.path() != "/auth/token")
+        .map(|request| request.headers["authorization"].to_str().unwrap().into())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_username_and_password_log_in_once_for_all_requests() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get(DAG_STATS, json!({ "dags": [], "total_entries": 0 }))
+        .await;
+
+    let (one, two) = tokio::join!(
+        airflow.client.get_dag_stats(vec!["etl"]),
+        airflow.client.get_dag_stats(vec!["etl"]),
+    );
+    one.unwrap();
+    two.unwrap();
+
+    assert_eq!(authorizations(&airflow).await, ["Bearer first"; 2]);
+    let requests = airflow.server.received_requests().await.unwrap();
+    let logins: Vec<Value> = requests
+        .iter()
+        .filter(|request| request.url.path() == "/auth/token")
+        .map(|request| request.body_json().unwrap())
+        .collect();
+    assert_eq!(
+        logins,
+        [json!({ "username": "airflow", "password": "airflow" })]
+    );
+}
+
+#[tokio::test]
+async fn an_expired_login_is_renewed_and_the_request_sent_again() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get(DAG_STATS, json!({ "dags": [], "total_entries": 0 }))
+        .await;
+    airflow.client.get_dag_stats(vec!["etl"]).await.unwrap();
+
+    Mock::given(method("GET"))
+        .and(path(DAG_STATS))
+        .and(header("authorization", "Bearer first"))
+        .respond_with(ResponseTemplate::new(401))
+        .with_priority(1)
+        .mount(&airflow.server)
+        .await;
+    Mock::given(path("/auth/token"))
+        .respond_with(login("second"))
+        .with_priority(1)
+        .mount(&airflow.server)
+        .await;
+    airflow.client.get_dag_stats(vec!["etl"]).await.unwrap();
+
+    assert_eq!(
+        authorizations(&airflow).await,
+        ["Bearer first", "Bearer first", "Bearer second"]
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_password_is_reported_by_the_login() {
+    let airflow = Airflow::v2().await;
+    Mock::given(path("/auth/token"))
+        .respond_with(
+            ResponseTemplate::new(401).set_body_json(json!({ "detail": "Invalid credentials" })),
+        )
+        .with_priority(1)
+        .mount(&airflow.server)
+        .await;
+
+    let error = airflow
+        .client
+        .get_dag_stats(vec!["etl"])
+        .await
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        error.contains("POST /auth/token") && error.contains("Invalid credentials"),
+        "got: {error}"
+    );
 }
