@@ -42,16 +42,9 @@ pub struct FilterableTable<T> {
     pending_g: bool,
 }
 
-impl<T> Default for FilterableTable<T> {
+impl<T: Filterable> Default for FilterableTable<T> {
     fn default() -> Self {
-        Self {
-            all: Arc::default(),
-            view: StatefulTable::default(),
-            filter: FilterStateMachine::default(),
-            visual_anchor: None,
-            pending_g: false,
-            select_first_row: false,
-        }
+        Self::new()
     }
 }
 
@@ -61,7 +54,7 @@ impl<T: Filterable> FilterableTable<T> {
         Self {
             all: Arc::default(),
             view: StatefulTable::new(Vec::new()),
-            filter: FilterStateMachine::default(),
+            filter: FilterStateMachine::new(T::primary_field()),
             visual_anchor: None,
             select_first_row: false,
             pending_g: false,

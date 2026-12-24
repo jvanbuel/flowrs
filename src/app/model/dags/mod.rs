@@ -25,7 +25,6 @@ use popup::DagPopUp;
 pub struct DagModel {
     /// Filterable table containing all DAGs and filtered view
     pub table: FilterableTable<Dag>,
-    /// DAG statistics by `dag_id`
     /// DAG statistics by `dag_id`, shared with the environment cache.
     pub dag_stats: Arc<HashMap<DagId, Vec<DagStatistic>>>,
     /// Unified popup state (error, commands, or custom for this model)

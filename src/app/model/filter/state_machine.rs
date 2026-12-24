@@ -35,7 +35,7 @@ fn find_field_kind(field_name: &str, fields: &[FilterableField]) -> FilterKind {
 }
 
 /// The filter state machine that handles keyboard input and state transitions
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct FilterStateMachine {
     pub state: FilterState,
     /// Whether space was just pressed (for detecting `:` after space to chain filters)
@@ -45,7 +45,7 @@ pub struct FilterStateMachine {
     /// Cursor position, updated after each render
     pub cursor_position: Position,
     /// Name of the primary field (e.g., "`dag_id`", "name")
-    primary_field: Option<String>,
+    primary_field: String,
     /// Available values for primary field autocomplete (populated from actual data)
     primary_values: Vec<String>,
     /// Available values for each non-primary field (for `FreeText` field autocomplete)
@@ -53,8 +53,17 @@ pub struct FilterStateMachine {
 }
 
 impl FilterStateMachine {
-    pub fn new() -> Self {
-        Self::default()
+    /// Creates an inactive filter; text typed after '/' filters on `primary_field`.
+    pub fn new(primary_field: &str) -> Self {
+        Self {
+            state: FilterState::default(),
+            space_just_pressed: false,
+            stored_conditions: Vec::new(),
+            cursor_position: Position::default(),
+            primary_field: primary_field.to_string(),
+            primary_values: Vec::new(),
+            field_values: HashMap::new(),
+        }
     }
 
     /// Check if the filter is currently active (visible)
@@ -68,7 +77,7 @@ impl FilterStateMachine {
         if matches!(self.state, FilterState::Inactive) {
             self.stored_conditions.clone()
         } else {
-            self.state.active_conditions(self.primary_field.as_deref())
+            self.state.active_conditions(&self.primary_field)
         }
     }
 
@@ -76,13 +85,11 @@ impl FilterStateMachine {
     /// Restores previously stored conditions if any
     pub fn activate(&mut self) {
         // Separate primary condition from other conditions
-        let (primary, others): (Vec<_>, Vec<_>) =
-            self.stored_conditions.iter().cloned().partition(|c| {
-                // Match by field name or legacy is_primary flag
-                self.primary_field
-                    .as_ref()
-                    .map_or(c.is_primary, |f| &c.field == f)
-            });
+        let (primary, others): (Vec<_>, Vec<_>) = self
+            .stored_conditions
+            .iter()
+            .cloned()
+            .partition(|c| c.field == self.primary_field);
 
         // If there are non-primary conditions, go to AttributeSelection
         // (primary is only suggested when there are no other conditions)
@@ -120,7 +127,7 @@ impl FilterStateMachine {
     /// Deactivate the filter, storing current conditions for later restoration
     pub fn deactivate(&mut self) {
         // Store all active conditions (including in-progress typing) before going inactive
-        self.stored_conditions = self.state.active_conditions(self.primary_field.as_deref());
+        self.stored_conditions = self.state.active_conditions(&self.primary_field);
         self.state = FilterState::Inactive;
         self.space_just_pressed = false;
     }
@@ -140,13 +147,13 @@ impl FilterStateMachine {
     /// Update the primary field name and available values for autocomplete.
     /// Call this when data is loaded/updated to enable autocomplete suggestions.
     pub fn set_primary_values(&mut self, field_name: &str, values: Vec<String>) {
-        self.primary_field = Some(field_name.to_string());
+        self.primary_field = field_name.to_string();
         self.primary_values = values;
     }
 
     /// Get the primary field name
-    pub fn primary_field(&self) -> Option<&str> {
-        self.primary_field.as_deref()
+    pub fn primary_field(&self) -> &str {
+        &self.primary_field
     }
 
     /// Update the available values for a specific field's autocomplete
@@ -200,7 +207,7 @@ impl FilterStateMachine {
     ) -> Vec<FilterCondition> {
         let mut new_conditions = conditions.to_vec();
         if !typed.is_empty() {
-            new_conditions.push(FilterCondition::new(field, typed, false));
+            new_conditions.push(FilterCondition::new(field, typed));
         }
         new_conditions
     }
@@ -452,7 +459,7 @@ mod tests {
     impl TestHarness {
         fn new() -> Self {
             Self {
-                fsm: FilterStateMachine::new(),
+                fsm: FilterStateMachine::new("dag_run_id"),
                 fields: vec![
                     FilterableField::primary("dag_run_id"),
                     FilterableField::enumerated("state", vec!["running", "success", "failed"]),
@@ -527,12 +534,6 @@ mod tests {
             assert_eq!(conditions[index].field, field);
             assert_eq!(conditions[index].value, value);
         }
-
-        fn assert_primary_condition(&self, index: usize, value: &str) {
-            let conditions = self.fsm.active_conditions();
-            assert!(conditions[index].is_primary);
-            assert_eq!(conditions[index].value, value);
-        }
     }
 
     /// Key variants for cleaner test syntax
@@ -589,7 +590,7 @@ mod tests {
         h.type_str("my");
 
         h.assert_conditions_count(1);
-        h.assert_primary_condition(0, "my");
+        h.assert_condition(0, "dag_run_id", "my");
     }
 
     #[test]
@@ -747,10 +748,10 @@ mod tests {
         h.type_str("my_d");
 
         h.assert_conditions_count(1);
-        h.assert_primary_condition(0, "my_d");
+        h.assert_condition(0, "dag_run_id", "my_d");
 
         h.send(&[Key::Esc]);
-        h.assert_primary_condition(0, "my_d");
+        h.assert_condition(0, "dag_run_id", "my_d");
 
         // Reactivate - typed text restored in Default mode
         h.activate();
@@ -759,7 +760,7 @@ mod tests {
 
         // Continue typing
         h.type_str("ag");
-        h.assert_primary_condition(0, "my_dag");
+        h.assert_condition(0, "dag_run_id", "my_dag");
     }
 
     #[test]

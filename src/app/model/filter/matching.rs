@@ -3,13 +3,7 @@ use super::{FilterCondition, Filterable};
 /// Check if an item matches all filter conditions
 fn item_matches<T: Filterable>(item: &T, conditions: &[FilterCondition]) -> bool {
     conditions.iter().all(|cond| {
-        let field_name = if cond.is_primary {
-            T::primary_field()
-        } else {
-            &cond.field
-        };
-
-        item.get_field_value(field_name)
+        item.get_field_value(&cond.field)
             .as_ref()
             .is_some_and(|v| cond.matches(v))
     })
@@ -76,10 +70,10 @@ mod tests {
             status: "running".to_string(),
         };
 
-        let cond = FilterCondition::primary("item");
+        let cond = FilterCondition::new("id", "item");
         assert!(matches(&item, &[cond]));
 
-        let cond = FilterCondition::primary("other");
+        let cond = FilterCondition::new("id", "other");
         assert!(!matches(&item, &[cond]));
     }
 
@@ -90,10 +84,10 @@ mod tests {
             status: "running".to_string(),
         };
 
-        let cond = FilterCondition::new("status", "run", false);
+        let cond = FilterCondition::new("status", "run");
         assert!(matches(&item, &[cond]));
 
-        let cond = FilterCondition::new("status", "failed", false);
+        let cond = FilterCondition::new("status", "failed");
         assert!(!matches(&item, &[cond]));
     }
 
@@ -105,14 +99,14 @@ mod tests {
         };
 
         let conditions = vec![
-            FilterCondition::primary("my"),
-            FilterCondition::new("status", "running", false),
+            FilterCondition::new("id", "my"),
+            FilterCondition::new("status", "running"),
         ];
         assert!(matches(&item, &conditions));
 
         let conditions = vec![
-            FilterCondition::primary("my"),
-            FilterCondition::new("status", "failed", false),
+            FilterCondition::new("id", "my"),
+            FilterCondition::new("status", "failed"),
         ];
         assert!(!matches(&item, &conditions)); // Second doesn't match
     }
@@ -135,19 +129,19 @@ mod tests {
         ];
 
         // Filter by primary
-        let conditions = vec![FilterCondition::primary("item")];
+        let conditions = vec![FilterCondition::new("id", "item")];
         let filtered = filter_items(&items, &conditions);
         assert_eq!(filtered.len(), 2);
 
         // Filter by status
-        let conditions = vec![FilterCondition::new("status", "running", false)];
+        let conditions = vec![FilterCondition::new("status", "running")];
         let filtered = filter_items(&items, &conditions);
         assert_eq!(filtered.len(), 2);
 
         // Combined
         let conditions = vec![
-            FilterCondition::primary("item"),
-            FilterCondition::new("status", "running", false),
+            FilterCondition::new("id", "item"),
+            FilterCondition::new("status", "running"),
         ];
         let filtered = filter_items(&items, &conditions);
         assert_eq!(filtered.len(), 1);

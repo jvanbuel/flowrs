@@ -144,8 +144,6 @@ impl BaseClient {
     }
 }
 
-/// Whether the endpoint points at the local machine, where sending a cookie
-/// over plaintext HTTP is acceptable because the traffic never leaves the host.
 /// The provider name of an auth method that sends a web session, which must
 /// not cross the network in plaintext; `None` for other methods.
 const fn session_provider(auth: &AirflowAuth) -> Option<&'static str> {
@@ -160,6 +158,8 @@ const fn session_provider(auth: &AirflowAuth) -> Option<&'static str> {
     }
 }
 
+/// Whether the endpoint points at the local machine, where sending a cookie
+/// over plaintext HTTP is acceptable because the traffic never leaves the host.
 fn endpoint_is_loopback(url: &Url) -> bool {
     match url.host() {
         Some(url::Host::Domain(domain)) => domain == "localhost",

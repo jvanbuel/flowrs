@@ -1,15 +1,18 @@
 use crate::auth::{AirflowAuth, AstronomerAuth};
 use crate::client::auth::AuthProvider;
-use crate::config::{AirflowConfig, AirflowVersion, ManagedService};
+use crate::config::{AirflowConfig, ManagedService};
 use crate::managed_services::expand::Discovery;
+use crate::managed_services::{api_version, with_scheme};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use log::info;
 use reqwest::header::{HeaderMap, HeaderValue, USER_AGENT};
 use reqwest::RequestBuilder;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fmt;
+use std::future::Future;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -51,104 +54,68 @@ impl AstronomerClient {
 
     /// Lists all organizations
     pub async fn list_organizations(&self) -> Result<Vec<Organization>> {
-        const PAGE_SIZE: u32 = 100;
-        let mut all_organizations = Vec::new();
-        let mut offset = 0;
-
-        loop {
-            let url = format!(
-                "{}/organizations?offset={}&limit={}",
-                self.base_url, offset, PAGE_SIZE
-            );
-
-            let response = self
-                .client
-                .get(&url)
-                .bearer_auth(&self.api_token)
-                .send()
-                .await
-                .context("Failed to list Astronomer organizations")?;
-
-            if !response.status().is_success() {
-                anyhow::bail!("Failed to list organizations: HTTP {}", response.status());
-            }
-
-            let org_response: OrganizationsResponse = response
-                .json()
-                .await
-                .context("Failed to parse organizations response")?;
-
-            let items_count = org_response.organizations.len();
-            all_organizations.extend(org_response.organizations);
-
-            // Guard against infinite loops: break if no items or limit is zero
-            if items_count == 0 || org_response.limit == 0 {
-                break;
-            }
-
-            offset += org_response.limit;
-
-            // Stop if we've fetched all items
-            if offset >= org_response.total_count {
-                break;
-            }
-        }
-
-        Ok(all_organizations)
+        collect_pages(|offset| self.page("organizations", offset))
+            .await
+            .context("Failed to list organizations")
     }
 
     /// Lists all deployments for a specific organization
     pub async fn list_deployments(&self, organization_id: &str) -> Result<Vec<Deployment>> {
+        let path = format!("organizations/{organization_id}/deployments");
+        collect_pages(|offset| self.page(&path, offset))
+            .await
+            .with_context(|| {
+                format!("Failed to list deployments for organization {organization_id}")
+            })
+    }
+
+    /// Fetches the page of the list at `path` that starts at `offset`.
+    async fn page<T: DeserializeOwned>(&self, path: &str, offset: u32) -> Result<Page<T>> {
         const PAGE_SIZE: u32 = 100;
-        let mut all_deployments = Vec::new();
-        let mut offset = 0;
+        let url = format!("{}/{path}?offset={offset}&limit={PAGE_SIZE}", self.base_url);
 
-        loop {
-            let url = format!(
-                "{}/organizations/{}/deployments?offset={}&limit={}",
-                self.base_url, organization_id, offset, PAGE_SIZE
-            );
+        let response = self
+            .client
+            .get(&url)
+            .bearer_auth(&self.api_token)
+            .send()
+            .await?;
 
-            let response = self
-                .client
-                .get(&url)
-                .bearer_auth(&self.api_token)
-                .send()
-                .await
-                .context(format!(
-                    "Failed to list deployments for organization {organization_id}"
-                ))?;
-
-            if !response.status().is_success() {
-                anyhow::bail!(
-                    "Failed to list deployments for organization {}: HTTP {}",
-                    organization_id,
-                    response.status()
-                );
-            }
-
-            let deployment_response: DeploymentsResponse = response
-                .json()
-                .await
-                .context("Failed to parse deployments response")?;
-
-            let items_count = deployment_response.deployments.len();
-            all_deployments.extend(deployment_response.deployments);
-
-            // Guard against infinite loops: break if no items or limit is zero
-            if items_count == 0 || deployment_response.limit == 0 {
-                break;
-            }
-
-            offset += deployment_response.limit;
-
-            // Stop if we've fetched all items
-            if offset >= deployment_response.total_count {
-                break;
-            }
+        if !response.status().is_success() {
+            anyhow::bail!("HTTP {}", response.status());
         }
 
-        Ok(all_deployments)
+        response.json().await.context("Failed to parse response")
+    }
+}
+
+/// One page of an Astronomer list, which names its items after their type.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Page<T> {
+    #[serde(alias = "organizations", alias = "deployments")]
+    items: Vec<T>,
+    total_count: u32,
+    limit: u32,
+}
+
+/// Fetches pages by offset until all items are read. An empty page or a zero
+/// limit also ends the list, so a wrong total cannot loop forever.
+async fn collect_pages<T, F, Fut>(mut fetch: F) -> Result<Vec<T>>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: Future<Output = Result<Page<T>>>,
+{
+    let mut items = Vec::new();
+    let mut offset = 0;
+    loop {
+        let page = fetch(offset).await?;
+        let is_empty = page.items.is_empty();
+        items.extend(page.items);
+        offset += page.limit;
+        if is_empty || page.limit == 0 || offset >= page.total_count {
+            return Ok(items);
+        }
     }
 }
 
@@ -158,15 +125,6 @@ pub struct Organization {
     pub id: String,
     pub name: String,
     pub status: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct OrganizationsResponse {
-    organizations: Vec<Organization>,
-    total_count: u32,
-    offset: u32,
-    limit: u32,
 }
 
 /// Astronomer deployment metadata
@@ -179,15 +137,6 @@ pub struct Deployment {
     pub airflow_version: String,
     pub web_server_url: String,
     pub status: String,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DeploymentsResponse {
-    deployments: Vec<Deployment>,
-    total_count: u32,
-    offset: u32,
-    limit: u32,
 }
 
 pub struct AstronomerAuthProvider {
@@ -258,33 +207,18 @@ pub async fn get_astronomer_environment_servers() -> Discovery {
         };
 
         for deployment in deployments {
-            // Determine Airflow version from the version string
-            let version = if deployment.airflow_version.starts_with("2.") {
-                AirflowVersion::V2
-            } else if deployment.airflow_version.starts_with("3.") {
-                AirflowVersion::V3
-            } else {
-                discovery.fail(
-                    SERVICE,
-                    &anyhow::anyhow!(
-                        "deployment '{}/{}': unsupported Airflow version '{}'",
-                        org.name,
-                        deployment.name,
-                        deployment.airflow_version
-                    ),
-                );
-                continue;
+            let version = match api_version(&deployment.airflow_version) {
+                Ok(version) => version,
+                Err(e) => {
+                    discovery.fail(
+                        SERVICE,
+                        &e.context(format!("deployment '{}/{}'", org.name, deployment.name)),
+                    );
+                    continue;
+                }
             };
 
-            // Ensure the endpoint has a proper scheme and trailing slash
-            let mut endpoint = if deployment.web_server_url.starts_with("http://")
-                || deployment.web_server_url.starts_with("https://")
-            {
-                deployment.web_server_url.clone()
-            } else {
-                format!("https://{}", deployment.web_server_url)
-            };
-
+            let mut endpoint = with_scheme(&deployment.web_server_url);
             // Add trailing slash if not present (required for correct URL joining)
             if !endpoint.ends_with('/') {
                 endpoint.push('/');
@@ -339,5 +273,62 @@ mod tests {
             .to_str()
             .unwrap();
         assert_eq!(auth_header, "Bearer astro-token");
+    }
+
+    /// Serves `items` in pages of `limit`, claiming there are `total_count`.
+    async fn collect(items: &[u32], limit: u32, total_count: u32) -> (Vec<u32>, Vec<u32>) {
+        let mut offsets = Vec::new();
+        let collected = collect_pages(|offset| {
+            offsets.push(offset);
+            let items = items
+                .iter()
+                .copied()
+                .skip(offset as usize)
+                .take(limit as usize)
+                .collect();
+            async move {
+                Ok(Page {
+                    items,
+                    total_count,
+                    limit,
+                })
+            }
+        })
+        .await
+        .unwrap();
+        (collected, offsets)
+    }
+
+    #[tokio::test]
+    async fn every_page_is_read_by_the_limit_the_server_used() {
+        assert_eq!(
+            collect(&[1, 2, 3, 4, 5], 2, 5).await,
+            (vec![1, 2, 3, 4, 5], vec![0, 2, 4])
+        );
+        assert_eq!(collect(&[1, 2], 2, 2).await, (vec![1, 2], vec![0]));
+    }
+
+    #[tokio::test]
+    async fn an_empty_page_or_zero_limit_ends_the_list() {
+        assert_eq!(collect(&[1, 2], 2, 99).await, (vec![1, 2], vec![0, 2]));
+        assert_eq!(collect(&[1, 2], 0, 99).await, (vec![], vec![0]));
+    }
+
+    #[test]
+    fn a_page_reads_organizations_and_deployments() {
+        let organizations: Page<Organization> = serde_json::from_str(
+            r#"{"organizations": [{"id": "o1", "name": "Org", "status": "ACTIVE"}],
+                "totalCount": 1, "offset": 0, "limit": 100}"#,
+        )
+        .unwrap();
+        assert_eq!(organizations.items[0].id, "o1");
+
+        let deployments: Page<Deployment> = serde_json::from_str(
+            r#"{"deployments": [{"id": "d1", "name": "Prod", "organizationId": "o1",
+                "airflowVersion": "3.0.1", "webServerUrl": "example.com", "status": "HEALTHY"}],
+                "totalCount": 1, "offset": 0, "limit": 100}"#,
+        )
+        .unwrap();
+        assert_eq!(deployments.items[0].id, "d1");
     }
 }

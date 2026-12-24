@@ -1,15 +1,12 @@
 use std::path::PathBuf;
 
 use inquire::Select;
-use log::info;
-use strum::IntoEnumIterator;
 
 use super::model::UpdateCommand;
-use crate::commands::config::model::{prompt_cookie_auth, validate_endpoint, ConfigOption};
-use flowrs_config::{AirflowAuth, AirflowConfig, BasicAuth, FlowrsConfig, TokenSource};
+use crate::commands::config::model::{prompt_auth, validate_endpoint};
+use flowrs_config::{AirflowConfig, FlowrsConfig};
 
 use anyhow::{anyhow, Result};
-use flowrs_airflow::client::auth::check_helper_command;
 
 impl UpdateCommand {
     pub fn run(&self) -> Result<()> {
@@ -52,32 +49,12 @@ impl UpdateCommand {
             false
         };
 
-        let auth_type =
-            Select::new("authentication type", ConfigOption::iter().collect()).prompt()?;
+        let auth = prompt_auth()?;
 
         airflow_config.name = name;
         airflow_config.endpoint = endpoint;
         airflow_config.insecure = insecure;
-        match auth_type {
-            ConfigOption::BasicAuth => {
-                let username = inquire::Text::new("username").prompt()?;
-                let password = inquire::Password::new("password")
-                    .with_display_toggle_enabled()
-                    .prompt()?;
-
-                airflow_config.auth = AirflowAuth::Basic(BasicAuth { username, password });
-            }
-            ConfigOption::Token(_) => {
-                let cmd = inquire::Text::new("cmd").prompt()?;
-                info!("🔑 Running command: {cmd}");
-                let auth = AirflowAuth::Token(TokenSource::Command { cmd });
-                check_helper_command(&auth)?;
-                airflow_config.auth = auth;
-            }
-            ConfigOption::Cookie => {
-                airflow_config.auth = prompt_cookie_auth()?;
-            }
-        }
+        airflow_config.auth = auth;
 
         config.servers = servers;
         config.write_to_file(&crate::CONFIG_PATHS)?;
@@ -97,7 +74,7 @@ fn find_server(servers: &[AirflowConfig], name: &str) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use flowrs_config::{AirflowVersion, BasicAuth};
+    use flowrs_config::{AirflowAuth, AirflowVersion, BasicAuth};
 
     fn server(name: &str) -> AirflowConfig {
         AirflowConfig {

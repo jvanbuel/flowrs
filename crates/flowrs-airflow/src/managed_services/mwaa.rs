@@ -2,6 +2,7 @@ use crate::auth::{AirflowAuth, MwaaAuth, MwaaTokenType};
 use crate::client::auth::AuthProvider;
 use crate::config::{AirflowConfig, AirflowVersion, ManagedService};
 use crate::managed_services::expand::Discovery;
+use crate::managed_services::{api_version, with_scheme};
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use aws_config::BehaviorVersion;
@@ -218,7 +219,6 @@ struct LoginForm<'a> {
     token: &'a str,
 }
 
-/// Lists all MWAA environments and returns them as `AirflowConfig` instances
 /// Discover the MWAA environments the AWS credentials can see. An
 /// environment that cannot be set up is reported and the others are kept.
 pub async fn get_mwaa_environment_servers() -> Discovery {
@@ -247,30 +247,15 @@ pub async fn get_mwaa_environment_servers() -> Discovery {
 async fn environment_server(client: &MwaaClient, env_name: &str) -> Result<AirflowConfig> {
     let env = client.get_environment(env_name).await?;
 
-    // Determine Airflow version from the version string
-    let version = if env.airflow_version.starts_with("2.") {
-        AirflowVersion::V2
-    } else if env.airflow_version.starts_with("3.") {
-        AirflowVersion::V3
-    } else {
-        anyhow::bail!("unsupported Airflow version '{}'", env.airflow_version);
-    };
+    let version = api_version(&env.airflow_version)?;
 
     // Create web token and authenticate for this environment
     let web_token = client.create_web_login_token(env_name).await?;
     let auth_token = client.get_auth_token(&web_token, &version).await?;
 
-    // Ensure the endpoint has a proper scheme (MWAA webserver URLs may not include https://)
-    let endpoint =
-        if env.webserver_url.starts_with("http://") || env.webserver_url.starts_with("https://") {
-            env.webserver_url.clone()
-        } else {
-            format!("https://{}", env.webserver_url)
-        };
-
     Ok(AirflowConfig {
         name: env.name.clone(),
-        endpoint,
+        endpoint: with_scheme(&env.webserver_url),
         auth: AirflowAuth::Mwaa(MwaaAuth {
             token: auth_token,
             environment_name: env.name.clone(),

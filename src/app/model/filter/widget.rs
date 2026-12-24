@@ -77,8 +77,8 @@ impl FilterStateMachine {
                     clippy::cast_possible_truncation,
                     reason = "value is bounded by terminal/layout dimensions and stays well within the target integer range"
                 )]
-                if let Some(field) = self.primary_field() {
-                    let field_prefix = format!("{field}: ");
+                {
+                    let field_prefix = format!("{}: ", self.primary_field());
                     cursor_offset += field_prefix.len() as u16;
                     spans.push(Span::styled(
                         field_prefix,
