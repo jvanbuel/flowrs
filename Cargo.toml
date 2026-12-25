@@ -106,7 +106,9 @@ url = "2.5.7"
 webbrowser = "1.2.0"
 
 [dev-dependencies]
+portable-pty = "0.9.0"
 reqwest = { workspace = true }
+vt100 = "0.18.1"
 wiremock = "0.6.5"
 
 [profile.release]
