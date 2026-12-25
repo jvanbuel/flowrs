@@ -123,7 +123,18 @@ impl DagRunModel {
             return;
         };
 
-        let (loaded, total) = (runs.len(), query.total);
+        // Runs the user has just marked with another state no longer match.
+        let changed = runs
+            .iter()
+            .filter(|run| {
+                query
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| run.state != *state)
+            })
+            .count();
+        let loaded = runs.len() - changed;
+        let total = query.total.saturating_sub(changed);
         let partial = total > loaded;
         let label = match &wanted {
             Some(DagRunState::Success) => "successful".to_string(),
@@ -133,7 +144,7 @@ impl DagRunModel {
         let (note, empty) = match (query.state, wanted) {
             (Some(_), _) => (
                 partial.then(|| format!("{loaded} of {total} {label} runs loaded")),
-                runs.is_empty().then(|| format!("No {label} runs")),
+                (total == 0).then(|| format!("No {label} runs")),
             ),
             // Matches among the loaded runs show until the server answers.
             (None, Some(_)) if partial => (

@@ -692,6 +692,29 @@ mod tests {
         assert_eq!(shown_runs(&app), [] as [&str; 0]);
     }
 
+    #[test]
+    fn a_failed_run_marked_success_no_longer_counts_as_failed() {
+        let mut app = app_on_runs();
+        type_text(&mut app, "/:state failed");
+        press(&mut app, [KeyCode::Enter]);
+        let ids = ["failed_new", "failed_old"];
+        fetch_runs_in(&mut app, Some(DagRunState::Failed), 3, &ids);
+        let mark = |id: &str| Patch::DagRunState {
+            run: DagRunKey::new("a", id),
+            state: DagRunState::Success,
+        };
+
+        app.patch("prod", mark("failed_new"));
+        let drawn = drawn_runs(&mut app);
+        assert!(drawn.contains("1 of 2 failed runs loaded"), "{drawn}");
+
+        // One failed run is left on the server, so this is not the end.
+        app.patch("prod", mark("failed_old"));
+        let drawn = drawn_runs(&mut app);
+        assert!(drawn.contains("0 of 1 failed runs loaded"), "{drawn}");
+        assert!(!drawn.contains("No failed runs"), "{drawn}");
+    }
+
     /// The refreshes the next poll of the level on screen sends.
     fn next_poll(app: &mut App) -> Vec<Refresh> {
         for _ in 1..app.poll_tick_multiplier {

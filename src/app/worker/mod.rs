@@ -70,7 +70,7 @@ struct Running {
 #[derive(Debug)]
 pub struct Dispatcher {
     tasks: JoinSet<()>,
-    /// The running refreshes.
+    /// The running refreshes, of each only the latest.
     in_flight: HashMap<Id, Running>,
     /// Unbounded, so a handler never waits for the event loop.
     results_tx: UnboundedSender<RequestResult>,
@@ -230,6 +230,11 @@ impl Dispatcher {
                 tasks.spawn(dags::handle_get_dag_params(context, dag_id))
             }
         };
+        // A later refresh makes the result of an earlier one stale, so that one
+        // no longer counts as running.
+        self.in_flight.retain(|_, running| {
+            running.environment != environment || !refresh.overlaps(&running.refresh)
+        });
         self.in_flight.insert(
             task.id(),
             Running {
@@ -539,6 +544,41 @@ mod tests {
             .iter()
             .filter(|request| request.url.query().unwrap().contains("state=failed"));
         assert_eq!((requests.len(), filtered.count()), (2, 1));
+    }
+
+    #[tokio::test]
+    async fn clearing_the_state_filter_fetches_all_runs_while_the_first_refresh_runs() {
+        let server = MockServer::start().await;
+        let runs = json!({ "dag_runs": [], "total_entries": 0 });
+        let delay = Duration::from_millis(200);
+        answer("GET", "dags/etl/dagRuns", 200, runs, delay)
+            .mount(&server)
+            .await;
+        let mut app = app_for(&server);
+        let etl = Dag {
+            dag_id: "etl".into(),
+            ..Default::default()
+        };
+        cache(&mut app, Fetched::Dags(vec![etl]));
+        app.dags.table.state_mut().select(Some(0));
+        let mut dispatcher = Dispatcher::default();
+        for refresh in app.go_forward() {
+            dispatcher.send(&mut app, refresh);
+        }
+
+        let filter = "/:state failed".chars().map(KeyCode::Char);
+        for code in filter.chain([KeyCode::Backspace]) {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            for message in app.update_active_panel(&FlowrsEvent::Key(key)).1 {
+                dispatcher.send(&mut app, message);
+            }
+        }
+        finish(&mut dispatcher, &mut app).await;
+
+        assert_eq!(requests_received(&server).await, 3);
+        let dag_id = DagId::from("etl");
+        let query = app.environment_state.run_query("prod", &dag_id).unwrap();
+        assert_eq!(query.state, None);
     }
 
     #[tokio::test]
