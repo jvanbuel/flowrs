@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use crate::airflow::model::common::{DagRun, DagRunId, DagRunKey, DagRunState};
 use crate::app::model::popup::commands_help::PanelCommands;
 use crate::app::navigation::{Path, Selection};
-use crate::app::state::environment_state::RunQuery;
+use crate::app::state::environment_state::{RunQuery, RunWindow};
 
 use super::table_panel::TablePanel;
 use super::{FilterableTable, KeyResult, Popup};
@@ -33,6 +33,8 @@ pub struct DagRunModel {
     pub table: FilterableTable<DagRun>,
     /// Unified popup state (error, commands, or custom for this model)
     pub popup: Popup<DagRunPopUp>,
+    /// How many runs to load; grows as the user scrolls down.
+    pub limit: usize,
 }
 
 impl Default for DagRunModel {
@@ -41,6 +43,7 @@ impl Default for DagRunModel {
             dag_code: None,
             table: FilterableTable::new(),
             popup: Popup::None,
+            limit: RunWindow::STEP,
         }
     }
 }
@@ -92,6 +95,27 @@ impl DagRunModel {
     /// Forget view state tied to the previously selected DAG.
     pub fn reset_view(&mut self) {
         self.table.reset_cursor();
+        self.limit = RunWindow::STEP;
+    }
+
+    /// Which runs the panel needs.
+    pub fn window(&self) -> RunWindow {
+        RunWindow {
+            state: self.state_filter(),
+            limit: self.limit,
+        }
+    }
+
+    /// Update how many runs to load after a key: more once the cursor nears
+    /// the last one, and the first ones again for another state than `before`.
+    pub fn update_limit(&mut self, before: &RunWindow) {
+        let wants_more = self.table.take_wants_more();
+        let loaded = self.table.all().len();
+        if self.state_filter() != before.state {
+            self.limit = RunWindow::STEP;
+        } else if wants_more && loaded >= self.limit {
+            self.limit = loaded + RunWindow::STEP;
+        }
     }
 
     /// The state in the filter, once it is one the server can filter on. While
@@ -120,6 +144,7 @@ impl DagRunModel {
             self.table.clear();
             self.table.reset_cursor();
             self.table.set_notes(None, None);
+            self.table.set_has_more(false);
             return;
         };
 
@@ -136,6 +161,12 @@ impl DagRunModel {
         let loaded = runs.len() - changed;
         let total = query.total.saturating_sub(changed);
         let partial = total > loaded;
+        self.table.set_has_more(partial && query.state == wanted);
+        let loading = if runs.len() < self.limit {
+            ", loading more"
+        } else {
+            ""
+        };
         let label = match &wanted {
             Some(DagRunState::Success) => "successful".to_string(),
             Some(state) => state.to_string(),
@@ -143,7 +174,7 @@ impl DagRunModel {
         };
         let (note, empty) = match (query.state, wanted) {
             (Some(_), _) => (
-                partial.then(|| format!("{loaded} of {total} {label} runs loaded")),
+                partial.then(|| format!("{loaded} of {total} {label} runs loaded{loading}")),
                 (total == 0).then(|| format!("No {label} runs")),
             ),
             // Matches among the loaded runs show until the server answers.
@@ -152,7 +183,7 @@ impl DagRunModel {
                 Some(format!("Searching for {label} runs...")),
             ),
             (None, _) => (
-                partial.then(|| format!("{loaded} of {total} runs loaded")),
+                partial.then(|| format!("{loaded} of {total} runs loaded{loading}")),
                 None,
             ),
         };

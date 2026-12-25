@@ -70,7 +70,7 @@ async fn test_v2_list_dagruns() {
     let dag_list = client.list_dags().await.expect("Failed to list DAGs");
 
     if let Some(dag) = dag_list.dags.first() {
-        let result = client.list_dagruns(&dag.dag_id, None).await;
+        let result = client.list_dagruns(&dag.dag_id, None, 50).await;
         assert!(
             result.is_ok(),
             "Failed to list DAG runs: {:?}",
@@ -84,7 +84,7 @@ async fn test_v2_list_dagruns() {
             DagRunState::Success,
             DagRunState::Failed,
         ] {
-            let list = client.list_dagruns(&dag.dag_id, Some(&state)).await;
+            let list = client.list_dagruns(&dag.dag_id, Some(&state), 50).await;
             let list = list.expect("Airflow should accept every state the filter sends");
             assert!(list.dag_runs.iter().all(|run| run.state == state));
         }
@@ -129,7 +129,7 @@ async fn test_v2_list_task_instances() {
 
     if let Some(dag) = dag_list.dags.first() {
         let dagruns = client
-            .list_dagruns(&dag.dag_id, None)
+            .list_dagruns(&dag.dag_id, None, 50)
             .await
             .expect("Failed to list DAG runs");
 

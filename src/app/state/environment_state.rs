@@ -166,6 +166,29 @@ impl FetchTicket {
     }
 }
 
+/// Which runs of a DAG to fetch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunWindow {
+    /// Only runs in this state, or in any state if `None`.
+    pub state: Option<DagRunState>,
+    /// How many runs, from the newest on.
+    pub limit: usize,
+}
+
+impl RunWindow {
+    /// How many runs to load at first, and each time the user wants more.
+    pub const STEP: usize = 50;
+}
+
+impl Default for RunWindow {
+    fn default() -> Self {
+        Self {
+            state: None,
+            limit: Self::STEP,
+        }
+    }
+}
+
 /// Which runs of a DAG were fetched.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunQuery {

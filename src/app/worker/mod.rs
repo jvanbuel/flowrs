@@ -1,11 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::state::environment_state::FetchTicket;
+use super::state::environment_state::{FetchTicket, RunWindow};
 use super::state::pending::{Patch, PatchId};
 use super::state::{App, Outcome};
 use crate::airflow::client::FlowrsClient;
-use crate::airflow::model::common::DagRunState;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::task::{Id, JoinSet};
 
@@ -60,9 +59,9 @@ impl Context {
 struct Running {
     environment: String,
     refresh: Refresh,
-    /// The state the server filters DAG runs on; with another state the same
-    /// refresh fetches other rows.
-    run_state: Option<DagRunState>,
+    /// Which DAG runs it fetches; with another window the same refresh fetches
+    /// other rows.
+    run_window: Option<RunWindow>,
 }
 
 /// Runs every request in a task of its own, and collects the results for the
@@ -114,8 +113,8 @@ impl Dispatcher {
             self.deliver(app, result);
         }
         if let WorkerMessage::Refresh(refresh) = &message {
-            let run_state = app.run_state_filter(&environment, refresh);
-            if self.is_running(&environment, refresh, run_state.as_ref()) {
+            let run_window = app.run_window(&environment, refresh);
+            if self.is_running(&environment, refresh, run_window.as_ref()) {
                 log::debug!("Already running for {environment}: {refresh:?}");
                 return;
             }
@@ -128,12 +127,12 @@ impl Dispatcher {
         &self,
         environment: &str,
         refresh: &Refresh,
-        run_state: Option<&DagRunState>,
+        run_window: Option<&RunWindow>,
     ) -> bool {
         self.in_flight.values().any(|running| {
             running.environment == environment
                 && refresh.overlaps(&running.refresh)
-                && running.run_state.as_ref() == run_state
+                && running.run_window.as_ref() == run_window
         })
     }
 
@@ -195,7 +194,7 @@ impl Dispatcher {
 
     fn start_refresh(&mut self, app: &App, context: Context, refresh: Refresh) {
         let environment = context.ticket.environment().to_string();
-        let run_state = app.run_state_filter(&environment, &refresh);
+        let run_window = app.run_window(&environment, &refresh);
         let tasks = &mut self.tasks;
         let task = match refresh.clone() {
             Refresh::Dags => {
@@ -205,7 +204,7 @@ impl Dispatcher {
             Refresh::DagRuns { dag_id } => tasks.spawn(dagruns::handle_update_dag_runs(
                 context,
                 dag_id,
-                run_state.clone(),
+                run_window.clone().unwrap_or_default(),
             )),
             Refresh::TaskInstances { run } => {
                 tasks.spawn(taskinstances::handle_update_task_instances(context, run))
@@ -240,7 +239,7 @@ impl Dispatcher {
             Running {
                 environment,
                 refresh,
-                run_state,
+                run_window,
             },
         );
     }
@@ -544,6 +543,15 @@ mod tests {
             .iter()
             .filter(|request| request.url.query().unwrap().contains("state=failed"));
         assert_eq!((requests.len(), filtered.count()), (2, 1));
+
+        // Scrolling down raises the limit, which the next request carries.
+        app.dagruns.limit = 100;
+        let dag_id = DagId::from("etl");
+        dispatcher.send(&mut app, Refresh::DagRuns { dag_id });
+        finish(&mut dispatcher, &mut app).await;
+        let requests = server.received_requests().await.unwrap();
+        let query = requests.last().unwrap().url.query().unwrap();
+        assert!(query.contains("limit=100"), "{query}");
     }
 
     #[tokio::test]
