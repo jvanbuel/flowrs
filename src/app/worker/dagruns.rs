@@ -2,14 +2,18 @@ use log::debug;
 
 use super::Context;
 use crate::airflow::model::common::{DagId, DagRunKey, DagRunState};
-use crate::app::state::environment_state::{Fetched, RunQuery};
+use crate::app::state::environment_state::{Fetched, RunQuery, RunWindow};
 use crate::app::state::pending::PatchId;
 use crate::app::state::Outcome;
 
-/// Handle updating the list of DAG runs for a specific DAG, or of its runs in
-/// `state`.
-pub async fn handle_update_dag_runs(context: Context, dag_id: DagId, state: Option<DagRunState>) {
-    let outcome = match context.client.list_dagruns(&dag_id, state.as_ref()).await {
+/// Handle updating the list of DAG runs for a specific DAG.
+pub async fn handle_update_dag_runs(context: Context, dag_id: DagId, window: RunWindow) {
+    let RunWindow { state, limit } = window;
+    let result = context
+        .client
+        .list_dagruns(&dag_id, state.as_ref(), limit)
+        .await;
+    let outcome = match result {
         Ok(dag_runs) => Outcome::Fetched(
             context.ticket.clone(),
             Fetched::DagRuns {

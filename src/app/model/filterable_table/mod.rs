@@ -44,9 +44,25 @@ pub struct FilterableTable<T> {
     note: Option<String>,
     /// Shown when no row is in view, instead of the usual reason.
     empty_note: Option<String>,
+    /// Whether the server has rows after the last one.
+    more: MoreRows,
     /// The last key was a lone `g`, so another `g` jumps to the top.
     pending_g: bool,
 }
+
+/// The rows after the last one in the table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MoreRows {
+    /// There are none.
+    None,
+    /// The server has more.
+    OnServer,
+    /// The server has more, and the last key moved the cursor near them.
+    Wanted,
+}
+
+/// How close to the last row the cursor gets before more rows are loaded.
+const NEAR_END: usize = 10;
 
 impl<T: Filterable> Default for FilterableTable<T> {
     fn default() -> Self {
@@ -66,6 +82,7 @@ impl<T: Filterable> FilterableTable<T> {
             loaded: false,
             note: None,
             empty_note: None,
+            more: MoreRows::None,
             pending_g: false,
         }
     }
@@ -156,6 +173,37 @@ impl<T: Filterable> FilterableTable<T> {
     pub fn set_notes(&mut self, note: Option<String>, empty: Option<String>) {
         self.note = note;
         self.empty_note = empty;
+    }
+
+    /// Set whether the server has more rows after the last one.
+    pub fn set_has_more(&mut self, has_more: bool) {
+        self.more = if has_more {
+            MoreRows::OnServer
+        } else {
+            MoreRows::None
+        };
+    }
+
+    /// Whether the last key moved the cursor near the end of the rows while
+    /// the server has more, forgetting it.
+    pub fn take_wants_more(&mut self) -> bool {
+        let wanted = self.more == MoreRows::Wanted;
+        if wanted {
+            self.more = MoreRows::OnServer;
+        }
+        wanted
+    }
+
+    /// Ask for more rows if the server has them and the cursor is near the end.
+    fn want_more_near_end(&mut self) {
+        let below = self
+            .view
+            .state
+            .selected()
+            .map_or(0, |row| self.len().saturating_sub(row));
+        if self.more == MoreRows::OnServer && below <= NEAR_END {
+            self.more = MoreRows::Wanted;
+        }
     }
 
     /// Read-only access to the canonical items.
@@ -294,7 +342,13 @@ impl<T: Filterable> FilterableTable<T> {
     pub fn handle_navigation(&mut self, key_code: KeyCode, after_g: bool) -> KeyResult {
         match key_code {
             KeyCode::Down | KeyCode::Char('j') => {
-                self.view.next();
+                let on_last_row = self.view.state.selected() == self.len().checked_sub(1);
+                // Wrap to the top only from the very last row, not while the
+                // rows below it are still to be loaded.
+                if !(self.more != MoreRows::None && on_last_row) {
+                    self.view.next();
+                }
+                self.want_more_near_end();
                 KeyResult::Consumed
             }
             KeyCode::Up | KeyCode::Char('k') => {
@@ -305,6 +359,7 @@ impl<T: Filterable> FilterableTable<T> {
                 if !self.view.items.is_empty() {
                     self.view.state.select(Some(self.view.items.len() - 1));
                 }
+                self.want_more_near_end();
                 KeyResult::Consumed
             }
             KeyCode::Char('g') => {

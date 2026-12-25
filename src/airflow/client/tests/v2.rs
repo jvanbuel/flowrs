@@ -206,7 +206,7 @@ async fn list_dagruns_asks_for_the_newest_fifty() {
         )
         .await;
 
-    let list = airflow.client.list_dagruns("etl", None).await.unwrap();
+    let list = airflow.client.list_dagruns("etl", None, 50).await.unwrap();
 
     let run = &list.dag_runs[0];
     assert_eq!(run.dag_run_id.as_ref(), "run_1");
@@ -224,9 +224,73 @@ async fn an_unknown_dag_run_state_still_loads() {
         )
         .await;
 
-    let list = airflow.client.list_dagruns("etl", None).await.unwrap();
+    let list = airflow.client.list_dagruns("etl", None, 50).await.unwrap();
 
     assert_eq!(list.dag_runs[0].state, DagRunState::Unknown);
+}
+
+#[tokio::test]
+async fn list_dagruns_reads_pages_up_to_the_limit() {
+    // The server caps a page at 60, and a run that started after the first
+    // page moved `run_059` onto the second one.
+    let airflow = Airflow::v2().await;
+    for (limit, offset, runs) in [
+        ("100", "0", 0..60),
+        ("60", "60", 59..119),
+        ("1", "120", 119..120),
+    ] {
+        let runs: Vec<Value> = runs
+            .map(|i| dag_run("etl", &format!("run_{i:03}"), "success"))
+            .collect();
+        airflow
+            .get_with_query(
+                "/api/v2/dags/etl/dagRuns",
+                &[
+                    ("order_by", "-run_after"),
+                    ("limit", limit),
+                    ("offset", offset),
+                ],
+                json!({ "dag_runs": runs, "total_entries": 312 }),
+            )
+            .await;
+    }
+
+    let list = airflow.client.list_dagruns("etl", None, 120).await.unwrap();
+
+    let ids: Vec<&str> = list
+        .dag_runs
+        .iter()
+        .map(|run| run.dag_run_id.as_ref())
+        .collect();
+    let expected: Vec<String> = (0..120).map(|i| format!("run_{i:03}")).collect();
+    assert_eq!(ids, expected);
+    assert_eq!(list.total, 312);
+}
+
+#[tokio::test]
+async fn list_dagruns_stops_at_a_page_with_nothing_new() {
+    // Runs that keep starting move `run_1` onto every next page.
+    let airflow = Airflow::v2().await;
+    for (limit, offset, runs) in [
+        ("3", "0", vec!["run_0", "run_1"]),
+        ("1", "2", vec!["run_1"]),
+    ] {
+        let runs: Vec<Value> = runs
+            .iter()
+            .map(|id| dag_run("etl", id, "success"))
+            .collect();
+        airflow
+            .get_with_query(
+                "/api/v2/dags/etl/dagRuns",
+                &[("limit", limit), ("offset", offset)],
+                json!({ "dag_runs": runs, "total_entries": 312 }),
+            )
+            .await;
+    }
+
+    let list = airflow.client.list_dagruns("etl", None, 3).await.unwrap();
+
+    assert_eq!(list.dag_runs.len(), 2);
 }
 
 #[tokio::test]
@@ -237,7 +301,7 @@ async fn list_dagruns_in_a_state_has_the_server_filter_and_count() {
             "/api/v2/dags/etl/dagRuns",
             &[
                 ("order_by", "-run_after"),
-                ("limit", "50"),
+                ("limit", "1"),
                 ("state", "failed"),
             ],
             json!({ "dag_runs": [dag_run("etl", "run_1", "failed")], "total_entries": 312 }),
@@ -245,7 +309,7 @@ async fn list_dagruns_in_a_state_has_the_server_filter_and_count() {
         .await;
 
     let failed = Some(&DagRunState::Failed);
-    let list = airflow.client.list_dagruns("etl", failed).await.unwrap();
+    let list = airflow.client.list_dagruns("etl", failed, 1).await.unwrap();
 
     assert_eq!(list.dag_runs.len(), 1);
     assert_eq!(list.total, 312);

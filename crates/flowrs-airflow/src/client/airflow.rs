@@ -5,6 +5,8 @@
 //! differ, the operation matches on [`AirflowVersion`] at that spot, so each
 //! version difference is stated once, next to the request it changes.
 
+use std::collections::HashSet;
+
 use log::{debug, info};
 use reqwest::{Method, RequestBuilder, Response, Url};
 use serde::de::DeserializeOwned;
@@ -16,6 +18,9 @@ use super::model::{
 use super::{read_json, task_instance_path};
 use crate::config::{AirflowConfig, AirflowVersion};
 use crate::error::Result;
+
+/// The most items to ask for at once: Airflow's default `maximum_page_limit`.
+const MAX_PAGE_SIZE: usize = 100;
 
 /// A client for one Airflow deployment.
 #[derive(Debug)]
@@ -173,25 +178,57 @@ impl AirflowClient {
         Ok(body.get("params").cloned())
     }
 
-    /// The 50 most recent runs of a DAG, or of its runs in `state`.
+    /// The `limit` most recent runs of a DAG, or of its runs in `state`.
     ///
     /// `total_entries` counts every run that matches, not only those returned.
     /// Airflow 3 rejects a `state` it does not know.
-    pub async fn fetch_dagruns(&self, dag_id: &str, state: Option<&str>) -> Result<DagRunList> {
+    pub async fn fetch_dagruns(
+        &self,
+        dag_id: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<DagRunList> {
         let newest_first = match self.version {
             AirflowVersion::V2 => "-execution_date",
             AirflowVersion::V3 => "-run_after",
         };
-        let request = self
-            .request(Method::GET, &["dags", dag_id, "dagRuns"])
-            .await?
-            .query(&[("order_by", newest_first), ("limit", "50")]);
-        let request = match state {
-            Some(state) => request.query(&[("state", state)]),
-            None => request,
-        };
-        let response = self.execute(request).await?;
-        read_json(response, "DAG runs response").await
+        let mut dag_runs = Vec::new();
+        let mut seen = HashSet::new();
+        let mut received = 0;
+        loop {
+            let page_size = (limit - dag_runs.len()).min(MAX_PAGE_SIZE);
+            let request = self
+                .request(Method::GET, &["dags", dag_id, "dagRuns"])
+                .await?
+                .query(&[("order_by", newest_first)])
+                .query(&[("limit", page_size), ("offset", received)]);
+            let request = match state {
+                Some(state) => request.query(&[("state", state)]),
+                None => request,
+            };
+            let response = self.execute(request).await?;
+            let page: DagRunList = read_json(response, "DAG runs response").await?;
+            received += page.dag_runs.len();
+            let had = dag_runs.len();
+            // A run that starts between two pages moves the others down, so
+            // the next page can repeat some.
+            dag_runs.extend(page.dag_runs.into_iter().filter(|run| {
+                run.dag_run_id
+                    .as_ref()
+                    .is_none_or(|id| seen.insert(id.clone()))
+            }));
+
+            // As in `fetch_all`, a short page is not the end. One without a new
+            // run is: while runs keep starting, the next could repeat it forever.
+            let total = usize::try_from(page.total_entries).unwrap_or(usize::MAX);
+            if dag_runs.len() == had || dag_runs.len() >= limit || received >= total {
+                dag_runs.truncate(limit);
+                return Ok(DagRunList {
+                    dag_runs,
+                    total_entries: page.total_entries,
+                });
+            }
+        }
     }
 
     pub async fn patch_dag_run(&self, dag_id: &str, dag_run_id: &str, status: &str) -> Result<()> {

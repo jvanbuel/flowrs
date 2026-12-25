@@ -58,16 +58,17 @@ impl FlowrsClient {
         Ok(self.client.fetch_dag_stats(&dag_ids).await?.into())
     }
 
-    /// The newest runs of a DAG, or of its runs in `state`.
+    /// The `limit` newest runs of a DAG, or of its runs in `state`.
     pub async fn list_dagruns(
         &self,
         dag_id: &str,
         state: Option<&DagRunState>,
+        limit: usize,
     ) -> Result<DagRunList> {
         let state = state.map(ToString::to_string);
         Ok(self
             .client
-            .fetch_dagruns(dag_id, state.as_deref())
+            .fetch_dagruns(dag_id, state.as_deref(), limit)
             .await?
             .into())
     }

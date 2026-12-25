@@ -12,7 +12,6 @@ pub use outcome::Outcome;
 
 use std::collections::HashMap;
 
-use crate::airflow::model::common::DagRunState;
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::DagRunModel;
 use crate::app::model::dags::DagModel;
@@ -20,7 +19,7 @@ use crate::app::model::popup::warning::WarningPopup;
 use crate::app::model::Panel;
 use crate::app::navigation::{Level, Move, Navigation, Path, Selection};
 use crate::app::worker::{Refresh, WorkerMessage};
-use environment_state::{EnvironmentStateContainer, FetchTicket, Fetched};
+use environment_state::{EnvironmentStateContainer, FetchTicket, Fetched, RunWindow};
 use flowrs_airflow::managed_services::expand::Discovery;
 use flowrs_config::{AirflowConfig, FlowrsConfig};
 use pending::{Patch, PatchId};
@@ -121,12 +120,12 @@ impl App {
             );
         }
 
-        let run_state = self.dagruns.state_filter();
+        let window = self.dagruns.window();
         let (panel, path) = self.active_panel();
         let (event, mut messages) = panel.update(event, path);
-        // The server filters runs on their state, so another state needs
-        // other rows.
-        if self.dagruns.state_filter() != run_state {
+        // Another state in the filter, or scrolling down, needs other runs.
+        self.dagruns.update_limit(&window);
+        if self.dagruns.window() != window {
             self.sync_panel(Level::DagRuns);
             if let Some(dag_id) = self.navigation.path().dag_id().cloned() {
                 messages.push(Refresh::DagRuns { dag_id }.into());
@@ -135,18 +134,18 @@ impl App {
         (event, messages)
     }
 
-    /// The state to have the server filter on when `refresh` fetches DAG runs:
-    /// that of the filter on the runs panel, if it shows this DAG.
-    pub fn run_state_filter(&self, environment: &str, refresh: &Refresh) -> Option<DagRunState> {
+    /// Which runs to fetch when `refresh` fetches DAG runs: those the runs
+    /// panel needs if it shows this DAG, otherwise the newest.
+    pub fn run_window(&self, environment: &str, refresh: &Refresh) -> Option<RunWindow> {
         let Refresh::DagRuns { dag_id } = refresh else {
             return None;
         };
         let selected = self.navigation.path().dag_id() == Some(dag_id);
-        if selected && self.is_showing(environment) {
-            self.dagruns.state_filter()
+        Some(if selected && self.is_showing(environment) {
+            self.dagruns.window()
         } else {
-            None
-        }
+            RunWindow::default()
+        })
     }
 
     /// The panel on screen, and the path to what it shows.
@@ -374,7 +373,7 @@ mod tests {
     use crate::app::events::custom::FlowrsEvent;
     use crate::app::model::{Panel, Popup};
     use crate::app::navigation::Level;
-    use crate::app::state::environment_state::{Fetched, RunQuery};
+    use crate::app::state::environment_state::{Fetched, RunQuery, RunWindow};
     use crate::app::state::pending::Patch;
     use crate::app::worker::{Refresh, WorkerMessage};
 
@@ -580,7 +579,7 @@ mod tests {
         let refresh = Refresh::DagRuns { dag_id: "a".into() };
 
         assert!(type_text(&mut app, "/:state faile").is_empty());
-        assert_eq!(app.run_state_filter("prod", &refresh), None);
+        assert_eq!(app.run_window("prod", &refresh), Some(RunWindow::default()));
         let messages = type_text(&mut app, "d");
 
         assert!(
@@ -588,13 +587,16 @@ mod tests {
             "{messages:?}"
         );
         assert_eq!(
-            app.run_state_filter("prod", &refresh),
-            Some(DagRunState::Failed)
+            app.run_window("prod", &refresh),
+            Some(RunWindow {
+                state: Some(DagRunState::Failed),
+                limit: 50
+            })
         );
         // The filter is that of the DAG and environment on screen.
         let other = Refresh::DagRuns { dag_id: "b".into() };
-        assert_eq!(app.run_state_filter("prod", &other), None);
-        assert_eq!(app.run_state_filter("dev", &refresh), None);
+        assert_eq!(app.run_window("prod", &other), Some(RunWindow::default()));
+        assert_eq!(app.run_window("dev", &refresh), Some(RunWindow::default()));
         assert!(press(&mut app, [KeyCode::Enter]).is_empty());
     }
 
@@ -668,6 +670,93 @@ mod tests {
         fetch_runs_in(&mut app, None, 2, &["ok", "failed_new"]);
         assert_eq!(app.dagruns.table.all().len(), 2);
         assert_eq!(app.dagruns.table.selected_position(), Some(0));
+    }
+
+    /// Deliver the newest `loaded` of `total` runs of DAG `a`.
+    fn fetch_newest(app: &mut App, state: Option<DagRunState>, loaded: usize, total: usize) {
+        let ids: Vec<String> = (0..loaded).map(|i| format!("failed_{i:03}")).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        fetch_runs_in(app, state, total, &ids);
+    }
+
+    #[test]
+    fn scrolling_near_the_last_run_loads_more_until_all_are_loaded() {
+        let mut app = app_on_runs();
+        fetch_newest(&mut app, None, 50, 120);
+        put_cursor_on(&mut app, 38);
+        assert!(press(&mut app, [KeyCode::Char('j')]).is_empty());
+
+        let messages = press(&mut app, [KeyCode::Char('j')]);
+
+        assert!(
+            matches!(
+                messages.as_slice(),
+                [WorkerMessage::Refresh(Refresh::DagRuns { .. })]
+            ),
+            "{messages:?}"
+        );
+        assert_eq!(app.dagruns.window().limit, 100);
+        assert!(drawn_runs(&mut app).contains("50 of 120 runs loaded, loading more"));
+
+        // Until they arrive, nothing more is asked for and the cursor waits on
+        // the last row.
+        let down = [KeyCode::Char('G'), KeyCode::Char('j')];
+        assert!(press(&mut app, down).is_empty());
+        assert_eq!(app.dagruns.table.selected_position(), Some(49));
+
+        fetch_newest(&mut app, None, 100, 120);
+        assert_eq!(app.dagruns.table.selected_position(), Some(49));
+        assert!(drawn_runs(&mut app).contains("100 of 120 runs loaded "));
+
+        assert_eq!(press(&mut app, [KeyCode::Char('G')]).len(), 1);
+        fetch_newest(&mut app, None, 120, 120);
+        assert!(press(&mut app, down).is_empty());
+        assert_eq!(app.dagruns.table.selected_position(), Some(0));
+    }
+
+    #[test]
+    fn another_state_or_dag_starts_again_at_the_newest_runs() {
+        let mut app = app_on_runs();
+        let failed = Some(DagRunState::Failed);
+        fetch_newest(&mut app, None, 50, 120);
+        press(&mut app, [KeyCode::Char('G')]);
+        assert_eq!(app.dagruns.window().limit, 100);
+
+        type_text(&mut app, "/:state failed");
+        press(&mut app, [KeyCode::Enter]);
+        assert_eq!(app.dagruns.window().limit, 50);
+        // The runs on screen are not yet those the server found.
+        assert!(press(&mut app, [KeyCode::Char('G')]).is_empty());
+
+        fetch_newest(&mut app, failed.clone(), 50, 63);
+        // A run marked with another state is no reason to load more.
+        let run = DagRunKey::new("a", "failed_000");
+        let state = DagRunState::Success;
+        let mark = app.patch("prod", Patch::DagRunState { run, state });
+        assert!(drawn_runs(&mut app).contains("49 of 62 failed runs loaded "));
+        app.settle("prod", mark, false);
+        assert_eq!(press(&mut app, [KeyCode::Char('G')]).len(), 1);
+        let expected = RunWindow {
+            state: failed,
+            limit: 100,
+        };
+        assert_eq!(app.dagruns.window(), expected);
+
+        app.go_back();
+        put_cursor_on(&mut app, 1);
+        app.go_forward();
+        assert_eq!(app.dagruns.window().limit, 50);
+    }
+
+    #[test]
+    fn moving_down_loads_more_when_no_loaded_run_matches_the_filter() {
+        let mut app = app_on_runs();
+        fetch_newest(&mut app, None, 50, 120);
+        type_text(&mut app, "/older");
+        press(&mut app, [KeyCode::Enter]);
+        assert_eq!(shown_runs(&app), [] as [&str; 0]);
+
+        assert_eq!(press(&mut app, [KeyCode::Char('j')]).len(), 1);
     }
 
     #[test]
