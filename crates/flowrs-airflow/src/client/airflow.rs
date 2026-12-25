@@ -208,8 +208,8 @@ impl AirflowClient {
             };
             let response = self.execute(request).await?;
             let page: DagRunList = read_json(response, "DAG runs response").await?;
-            let fetched = page.dag_runs.len();
-            received += fetched;
+            received += page.dag_runs.len();
+            let had = dag_runs.len();
             // A run that starts between two pages moves the others down, so
             // the next page can repeat some.
             dag_runs.extend(page.dag_runs.into_iter().filter(|run| {
@@ -218,9 +218,10 @@ impl AirflowClient {
                     .is_none_or(|id| seen.insert(id.clone()))
             }));
 
-            // As in `fetch_all`, a short page is not the end.
+            // As in `fetch_all`, a short page is not the end. One without a new
+            // run is: while runs keep starting, the next could repeat it forever.
             let total = usize::try_from(page.total_entries).unwrap_or(usize::MAX);
-            if fetched == 0 || dag_runs.len() >= limit || received >= total {
+            if dag_runs.len() == had || dag_runs.len() >= limit || received >= total {
                 dag_runs.truncate(limit);
                 return Ok(DagRunList {
                     dag_runs,

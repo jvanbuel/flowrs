@@ -268,6 +268,32 @@ async fn list_dagruns_reads_pages_up_to_the_limit() {
 }
 
 #[tokio::test]
+async fn list_dagruns_stops_at_a_page_with_nothing_new() {
+    // Runs that keep starting move `run_1` onto every next page.
+    let airflow = Airflow::v2().await;
+    for (limit, offset, runs) in [
+        ("3", "0", vec!["run_0", "run_1"]),
+        ("1", "2", vec!["run_1"]),
+    ] {
+        let runs: Vec<Value> = runs
+            .iter()
+            .map(|id| dag_run("etl", id, "success"))
+            .collect();
+        airflow
+            .get_with_query(
+                "/api/v2/dags/etl/dagRuns",
+                &[("limit", limit), ("offset", offset)],
+                json!({ "dag_runs": runs, "total_entries": 312 }),
+            )
+            .await;
+    }
+
+    let list = airflow.client.list_dagruns("etl", None, 3).await.unwrap();
+
+    assert_eq!(list.dag_runs.len(), 2);
+}
+
+#[tokio::test]
 async fn list_dagruns_in_a_state_has_the_server_filter_and_count() {
     let airflow = Airflow::v2().await;
     airflow
