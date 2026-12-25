@@ -91,23 +91,22 @@ impl FlowrsConfig {
         multiplier.max(1)
     }
 
+    /// Read the config at `config_path`, or at the default path if `None`.
+    ///
+    /// A missing file is an error if the user named it: reading the default one
+    /// instead would show, or change, other servers than they asked for.
     pub fn from_file(config_path: Option<&PathBuf>, config_paths: &ConfigPaths) -> Result<Self> {
-        let path = config_path
-            .filter(|p| p.exists())
-            .cloned()
-            .unwrap_or_else(|| {
-                // No valid path was provided by the user, use the default read path
-                let default_path = config_paths.read_path.clone();
-                info!("Using configuration path: {}", default_path.display());
-                default_path
-            });
+        let path = config_path.unwrap_or(&config_paths.read_path).clone();
+        info!("Using configuration path: {}", path.display());
 
-        // Only a missing file becomes an empty config; any other read error must
-        // surface, since silently returning empty would clobber the real file on
-        // the next write.
+        // Only a missing default file becomes an empty config; any other read
+        // error must surface, since silently returning empty would clobber the
+        // real file on the next write.
         let toml_config = match std::fs::read_to_string(&path) {
             Ok(contents) => contents,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && config_path.is_none() => {
+                String::new()
+            }
             Err(e) => {
                 return Err(anyhow::Error::new(e)
                     .context(format!("failed to read config file {}", path.display())))
@@ -305,11 +304,9 @@ password = "airflow"
     fn non_existing_path() {
         let config_paths = ConfigPaths::resolve();
         let path = PathBuf::from("non-existing.toml");
-        let config = FlowrsConfig::from_file(Some(&path), &config_paths);
-        assert!(config.is_ok());
+        let error = FlowrsConfig::from_file(Some(&path), &config_paths).unwrap_err();
 
-        let config = config.unwrap();
-        assert!(config.path.is_some());
+        assert!(error.to_string().contains("non-existing.toml"), "{error}");
     }
 
     #[test]

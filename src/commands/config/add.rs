@@ -38,13 +38,14 @@ impl AddCommand {
         };
 
         let path = self.file.as_ref().map(PathBuf::from);
-        let mut config = FlowrsConfig::from_file(path.as_ref(), &crate::CONFIG_PATHS)?;
-
-        // If the user provided a custom path, override the config path so write_to_file
-        // uses the user-specified location even if it didn't exist during from_file
-        if let Some(user_path) = path {
-            config.path = Some(user_path);
-        }
+        let mut config = match path {
+            // Adding a server is how a new config file starts.
+            Some(path) if !path.exists() => FlowrsConfig {
+                path: Some(path),
+                ..FlowrsConfig::new(&crate::CONFIG_PATHS)
+            },
+            path => FlowrsConfig::from_file(path.as_ref(), &crate::CONFIG_PATHS)?,
+        };
 
         config
             .servers
