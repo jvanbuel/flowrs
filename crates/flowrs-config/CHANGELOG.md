@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.5](https://github.com/jvanbuel/flowrs/compare/flowrs-config-v0.15.4...flowrs-config-v0.15.5) - 2026-12-25
+
+### Fixed
+
+- fail when the file given with --file does not exist
+
 ## [0.15.4](https://github.com/jvanbuel/flowrs/compare/flowrs-config-v0.15.3...flowrs-config-v0.15.4) - 2026-12-24
 
 ### Other
