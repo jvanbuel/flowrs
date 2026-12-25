@@ -3,15 +3,18 @@ mod dag_code_view;
 pub mod popup;
 mod render;
 
+use std::sync::Arc;
+
 use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use crate::airflow::model::common::{DagRun, DagRunId, DagRunKey};
+use crate::airflow::model::common::{DagRun, DagRunId, DagRunKey, DagRunState};
 use crate::app::model::popup::commands_help::PanelCommands;
 use crate::app::navigation::{Path, Selection};
+use crate::app::state::environment_state::RunQuery;
 
 use super::table_panel::TablePanel;
 use super::{FilterableTable, KeyResult, Popup};
@@ -89,6 +92,61 @@ impl DagRunModel {
     /// Forget view state tied to the previously selected DAG.
     pub fn reset_view(&mut self) {
         self.table.reset_cursor();
+    }
+
+    /// The state in the filter, once it is one the server can filter on. While
+    /// it is still being typed, only the loaded runs are filtered.
+    pub fn state_filter(&self) -> Option<DagRunState> {
+        let conditions = self.table.filter().active_conditions();
+        conditions
+            .iter()
+            .filter(|condition| condition.field == "state")
+            .find_map(|condition| {
+                match DagRunState::from(condition.value.to_lowercase().as_str()) {
+                    // Task states and unknown ones, which Airflow 3 rejects.
+                    DagRunState::UpForRetry | DagRunState::Unknown => None,
+                    state => Some(state),
+                }
+            })
+    }
+
+    /// Show the fetched runs, or none while there is no result yet. Runs
+    /// fetched for another state than the filter's are not shown: matching runs
+    /// may be missing from them.
+    pub fn show_runs(&mut self, fetched: Option<(Arc<[DagRun]>, RunQuery)>) {
+        let wanted = self.state_filter();
+        let usable = fetched.filter(|(_, query)| query.state.is_none() || query.state == wanted);
+        let Some((runs, query)) = usable else {
+            self.table.clear();
+            self.table.reset_cursor();
+            self.table.set_notes(None, None);
+            return;
+        };
+
+        let (loaded, total) = (runs.len(), query.total);
+        let partial = total > loaded;
+        let label = match &wanted {
+            Some(DagRunState::Success) => "successful".to_string(),
+            Some(state) => state.to_string(),
+            None => String::new(),
+        };
+        let (note, empty) = match (query.state, wanted) {
+            (Some(_), _) => (
+                partial.then(|| format!("{loaded} of {total} {label} runs loaded")),
+                runs.is_empty().then(|| format!("No {label} runs")),
+            ),
+            // Matches among the loaded runs show until the server answers.
+            (None, Some(_)) if partial => (
+                Some(format!("Searching for older {label} runs")),
+                Some(format!("Searching for {label} runs...")),
+            ),
+            (None, _) => (
+                partial.then(|| format!("{loaded} of {total} runs loaded")),
+                None,
+            ),
+        };
+        self.table.set_notes(note, empty);
+        self.table.set_items(runs);
     }
 
     /// Returns selected DAG run IDs for passing to mark/clear popups

@@ -40,6 +40,7 @@ impl From<model::DagList> for DagList {
 impl From<model::DagRunList> for DagRunList {
     fn from(list: model::DagRunList) -> Self {
         Self {
+            total: usize::try_from(list.total_entries).unwrap_or(0),
             // A run without an id cannot be selected or acted on.
             dag_runs: list
                 .dag_runs

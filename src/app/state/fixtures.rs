@@ -3,7 +3,7 @@
 use flowrs_config::FlowrsConfig;
 use time::OffsetDateTime;
 
-use super::environment_state::{EnvironmentStateContainer, FetchTicket, Fetched};
+use super::environment_state::{EnvironmentStateContainer, FetchTicket, Fetched, RunQuery};
 use crate::airflow::model::common::{DagRun, DagRunKey, TaskInstance, TaskInstanceKey};
 
 /// A cache with the environments `prod` and `dev`.
@@ -55,6 +55,7 @@ pub fn fetch_runs(cache: &mut EnvironmentStateContainer, ticket: &FetchTicket, r
         ticket,
         Fetched::DagRuns {
             dag_id: "a".into(),
+            query: RunQuery::default(),
             dag_runs: runs,
         },
     );

@@ -93,6 +93,9 @@ impl<T: Filterable> FilterableTable<T> {
         if !self.loaded {
             return "Loading...".to_string();
         }
+        if let Some(note) = &self.empty_note {
+            return note.clone();
+        }
         match self.filter.filter_display() {
             Some(filter) if !self.all.is_empty() => format!("No {} match {filter}", T::PLURAL),
             _ => T::NONE_EXIST.to_string(),
@@ -117,45 +120,29 @@ impl<T: Filterable> FilterableTable<T> {
         }
     }
 
-    /// Returns the bottom title line for table blocks, showing visual mode and/or filter status.
-    ///
-    /// Returns None if neither visual mode nor filter is active.
+    /// Returns the bottom title line for table blocks: visual mode, the filter
+    /// and the note on the rows, whichever there are.
     fn status_title(&self) -> Option<Line<'static>> {
-        let filter_text = self.filter.filter_display();
-        match (self.visual_anchor.is_some(), filter_text) {
-            (true, Some(filter)) => Some(Line::from(vec![
+        let accent = Style::default()
+            .fg(theme().accent)
+            .add_modifier(Modifier::BOLD);
+        let mut spans = Vec::new();
+        if self.visual_anchor.is_some() {
+            spans.extend([
                 Span::raw(" -- VISUAL ("),
-                Span::styled(
-                    format!("{}", self.visual_selection_count()),
-                    Style::default()
-                        .fg(theme().accent)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::raw(" selected) -- | "),
-                Span::styled(
-                    format!("Filter: {filter} "),
-                    Style::default()
-                        .fg(theme().accent)
-                        .add_modifier(Modifier::BOLD),
-                ),
-            ])),
-            (true, None) => Some(Line::from(vec![
-                Span::raw(" -- VISUAL ("),
-                Span::styled(
-                    format!("{}", self.visual_selection_count()),
-                    Style::default()
-                        .fg(theme().accent)
-                        .add_modifier(Modifier::BOLD),
-                ),
+                Span::styled(self.visual_selection_count().to_string(), accent),
                 Span::raw(" selected) -- "),
-            ])),
-            (false, Some(filter)) => Some(Line::from(Span::styled(
-                format!(" Filter: {filter} "),
-                Style::default()
-                    .fg(theme().accent)
-                    .add_modifier(Modifier::BOLD),
-            ))),
-            (false, None) => None,
+            ]);
         }
+        let filter = self
+            .filter
+            .filter_display()
+            .map(|filter| Span::styled(format!("Filter: {filter} "), accent));
+        let note = self.note.as_ref().map(|note| Span::raw(format!("{note} ")));
+        for part in [filter, note].into_iter().flatten() {
+            spans.push(Span::raw(if spans.is_empty() { " " } else { "| " }));
+            spans.push(part);
+        }
+        (!spans.is_empty()).then(|| Line::from(spans))
     }
 }

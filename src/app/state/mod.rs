@@ -12,6 +12,7 @@ pub use outcome::Outcome;
 
 use std::collections::HashMap;
 
+use crate::airflow::model::common::DagRunState;
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::DagRunModel;
 use crate::app::model::dags::DagModel;
@@ -120,8 +121,32 @@ impl App {
             );
         }
 
+        let run_state = self.dagruns.state_filter();
         let (panel, path) = self.active_panel();
-        panel.update(event, path)
+        let (event, mut messages) = panel.update(event, path);
+        // The server filters runs on their state, so another state needs
+        // other rows.
+        if self.dagruns.state_filter() != run_state {
+            self.sync_panel(Level::DagRuns);
+            if let Some(dag_id) = self.navigation.path().dag_id().cloned() {
+                messages.push(Refresh::DagRuns { dag_id }.into());
+            }
+        }
+        (event, messages)
+    }
+
+    /// The state to have the server filter on when `refresh` fetches DAG runs:
+    /// that of the filter on the runs panel, if it shows this DAG.
+    pub fn run_state_filter(&self, environment: &str, refresh: &Refresh) -> Option<DagRunState> {
+        let Refresh::DagRuns { dag_id } = refresh else {
+            return None;
+        };
+        let selected = self.navigation.path().dag_id() == Some(dag_id);
+        if selected && self.is_showing(environment) {
+            self.dagruns.state_filter()
+        } else {
+            None
+        }
     }
 
     /// The panel on screen, and the path to what it shows.
@@ -337,15 +362,19 @@ const fn patch_level(patch: &Patch) -> Level {
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use flowrs_airflow::managed_services::expand::Discovery;
     use flowrs_config::{FlowrsConfig, ManagedService};
+    use ratatui::buffer::{Buffer, Cell};
+    use ratatui::layout::Rect;
 
     use super::{App, Outcome};
     use crate::airflow::graph::TaskGraph;
     use crate::airflow::model::common::{Dag, DagRun, DagRunKey, DagRunState};
-    use crate::app::model::Popup;
+    use crate::app::events::custom::FlowrsEvent;
+    use crate::app::model::{Panel, Popup};
     use crate::app::navigation::Level;
-    use crate::app::state::environment_state::Fetched;
+    use crate::app::state::environment_state::{Fetched, RunQuery};
     use crate::app::state::pending::Patch;
     use crate::app::worker::{Refresh, WorkerMessage};
 
@@ -411,6 +440,7 @@ mod tests {
             app,
             Fetched::DagRuns {
                 dag_id: dag_id.into(),
+                query: RunQuery::default(),
                 dag_runs,
             },
         );
@@ -483,6 +513,183 @@ mod tests {
 
         assert!(!app.is_showing("prod"));
         assert!(app.is_showing("dev"));
+    }
+
+    /// An app on the runs of DAG `a`: the newest 2 of 9, one of them failed.
+    fn app_on_runs() -> App {
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        fetch_runs_in(&mut app, None, 9, &["ok", "failed_new"]);
+        app
+    }
+
+    /// Deliver runs of DAG `a` fetched for `state`; those whose id starts with
+    /// `failed` have failed.
+    fn fetch_runs_in(app: &mut App, state: Option<DagRunState>, total: usize, ids: &[&str]) {
+        fetch(app, runs_in(state, total, ids));
+    }
+
+    fn runs_in(state: Option<DagRunState>, total: usize, ids: &[&str]) -> Fetched {
+        let run = |id: &&str| DagRun {
+            state: if id.starts_with("failed") {
+                DagRunState::Failed
+            } else {
+                DagRunState::Success
+            },
+            ..dag_run("a", id)
+        };
+        Fetched::DagRuns {
+            dag_id: "a".into(),
+            query: RunQuery { state, total },
+            dag_runs: ids.iter().map(run).collect(),
+        }
+    }
+
+    /// Press keys on the panel on screen, and return the messages they send.
+    fn press(app: &mut App, codes: impl IntoIterator<Item = KeyCode>) -> Vec<WorkerMessage> {
+        codes
+            .into_iter()
+            .flat_map(|code| {
+                let key = KeyEvent::new(code, KeyModifiers::NONE);
+                app.update_active_panel(&FlowrsEvent::Key(key)).1
+            })
+            .collect()
+    }
+
+    fn type_text(app: &mut App, text: &str) -> Vec<WorkerMessage> {
+        press(app, text.chars().map(KeyCode::Char))
+    }
+
+    fn shown_runs(app: &App) -> Vec<&str> {
+        let runs = app.dagruns.table.items();
+        runs.map(|run| &*run.dag_run_id).collect()
+    }
+
+    /// The runs panel as drawn.
+    fn drawn_runs(app: &mut App) -> String {
+        let area = Rect::new(0, 0, 160, 10);
+        let mut buf = Buffer::empty(area);
+        app.dagruns.render(area, &mut buf);
+        buf.content().iter().map(Cell::symbol).collect()
+    }
+
+    #[test]
+    fn a_complete_state_in_the_filter_fetches_the_runs_in_it() {
+        let mut app = app_on_runs();
+        let refresh = Refresh::DagRuns { dag_id: "a".into() };
+
+        assert!(type_text(&mut app, "/:state faile").is_empty());
+        assert_eq!(app.run_state_filter("prod", &refresh), None);
+        let messages = type_text(&mut app, "d");
+
+        assert!(
+            matches!(messages.as_slice(), [WorkerMessage::Refresh(sent)] if *sent == refresh),
+            "{messages:?}"
+        );
+        assert_eq!(
+            app.run_state_filter("prod", &refresh),
+            Some(DagRunState::Failed)
+        );
+        // The filter is that of the DAG and environment on screen.
+        let other = Refresh::DagRuns { dag_id: "b".into() };
+        assert_eq!(app.run_state_filter("prod", &other), None);
+        assert_eq!(app.run_state_filter("dev", &refresh), None);
+        assert!(press(&mut app, [KeyCode::Enter]).is_empty());
+    }
+
+    #[test]
+    fn adding_another_condition_keeps_the_state_on_the_server() {
+        let mut app = app_on_runs();
+        type_text(&mut app, "/:state failed");
+
+        for key in " run_type manual".chars() {
+            assert!(type_text(&mut app, &key.to_string()).is_empty(), "{key:?}");
+            assert_eq!(
+                app.dagruns.state_filter(),
+                Some(DagRunState::Failed),
+                "{key:?}"
+            );
+        }
+        let filter = app.dagruns.table.filter().filter_display();
+        assert_eq!(filter.as_deref(), Some("state:failed run_type:manual"));
+    }
+
+    #[test]
+    fn a_task_state_in_the_run_filter_is_not_sent() {
+        let mut app = app_on_runs();
+        assert!(type_text(&mut app, "/:state up_for_retry").is_empty());
+        assert_eq!(app.dagruns.state_filter(), None);
+    }
+
+    #[test]
+    fn failed_runs_already_loaded_show_while_the_server_is_asked_for_the_rest() {
+        let mut app = app_on_runs();
+        assert!(drawn_runs(&mut app).contains("2 of 9 runs loaded"));
+
+        type_text(&mut app, "/:state failed");
+        press(&mut app, [KeyCode::Enter]);
+        assert_eq!(shown_runs(&app), ["failed_new"]);
+        assert!(drawn_runs(&mut app).contains("Searching for older failed runs"));
+
+        let failed = Some(DagRunState::Failed);
+        fetch_runs_in(&mut app, failed, 4, &["failed_new", "failed_old"]);
+        assert_eq!(shown_runs(&app), ["failed_new", "failed_old"]);
+        assert!(drawn_runs(&mut app).contains("2 of 4 failed runs loaded"));
+    }
+
+    #[test]
+    fn a_dag_without_failed_runs_says_so() {
+        let mut app = app_on_runs();
+        fetch_runs_in(&mut app, None, 9, &["ok"]);
+        type_text(&mut app, "/:state failed");
+        press(&mut app, [KeyCode::Enter]);
+        assert!(drawn_runs(&mut app).contains("Searching for failed runs..."));
+
+        fetch_runs_in(&mut app, Some(DagRunState::Failed), 0, &[]);
+
+        let drawn = drawn_runs(&mut app);
+        assert!(drawn.contains("No failed runs"), "{drawn}");
+    }
+
+    #[test]
+    fn failed_runs_are_not_shown_as_all_runs_once_the_filter_is_cleared() {
+        let mut app = app_on_runs();
+        type_text(&mut app, "/:state failed");
+        let ticket = app.environment_state.begin_fetch("prod");
+        press(&mut app, [KeyCode::Backspace]);
+
+        // The answer for the filter the user has just changed.
+        let late = runs_in(Some(DagRunState::Failed), 1, &["failed_new"]);
+        app.apply_fetched(&ticket, late);
+        assert_eq!(app.dagruns.table.all(), []);
+        assert!(drawn_runs(&mut app).contains("Loading..."));
+
+        fetch_runs_in(&mut app, None, 2, &["ok", "failed_new"]);
+        assert_eq!(app.dagruns.table.all().len(), 2);
+        assert_eq!(app.dagruns.table.selected_position(), Some(0));
+    }
+
+    #[test]
+    fn a_failed_run_marked_success_leaves_the_failed_runs_unless_rejected() {
+        let mut app = app_on_runs();
+        let failed = Some(DagRunState::Failed);
+        type_text(&mut app, "/:state failed");
+        fetch_runs_in(&mut app, failed.clone(), 1, &["failed_new"]);
+        let mark = || Patch::DagRunState {
+            run: DagRunKey::new("a", "failed_new"),
+            state: DagRunState::Success,
+        };
+
+        let rejected = app.patch("prod", mark());
+        assert_eq!(shown_runs(&app), [] as [&str; 0]);
+        app.settle("prod", rejected, false);
+        assert_eq!(shown_runs(&app), ["failed_new"]);
+
+        let accepted = app.patch("prod", mark());
+        app.settle("prod", accepted, true);
+        fetch_runs_in(&mut app, failed, 0, &[]);
+        assert_eq!(shown_runs(&app), [] as [&str; 0]);
     }
 
     /// The refreshes the next poll of the level on screen sends.
@@ -651,6 +858,7 @@ mod tests {
             &in_flight,
             Fetched::DagRuns {
                 dag_id: "a".into(),
+                query: RunQuery::default(),
                 dag_runs: vec![dag_run("a", "run_a")],
             },
         );

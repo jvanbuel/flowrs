@@ -9,8 +9,8 @@ use flowrs_airflow::client::AirflowClient;
 use flowrs_airflow::AirflowConfig;
 
 use crate::airflow::model::common::{
-    Dag, DagList, DagRunList, DagStatsResponse, Log, OpenItem, TaskInstanceList, TaskList,
-    TaskTryGantt,
+    Dag, DagList, DagRunList, DagRunState, DagStatsResponse, Log, OpenItem, TaskInstanceList,
+    TaskList, TaskTryGantt,
 };
 
 /// The Airflow operations the TUI uses, returning its view models.
@@ -58,8 +58,18 @@ impl FlowrsClient {
         Ok(self.client.fetch_dag_stats(&dag_ids).await?.into())
     }
 
-    pub async fn list_dagruns(&self, dag_id: &str) -> Result<DagRunList> {
-        Ok(self.client.fetch_dagruns(dag_id).await?.into())
+    /// The newest runs of a DAG, or of its runs in `state`.
+    pub async fn list_dagruns(
+        &self,
+        dag_id: &str,
+        state: Option<&DagRunState>,
+    ) -> Result<DagRunList> {
+        let state = state.map(ToString::to_string);
+        Ok(self
+            .client
+            .fetch_dagruns(dag_id, state.as_deref())
+            .await?
+            .into())
     }
 
     pub async fn mark_dag_run(&self, dag_id: &str, dag_run_id: &str, status: &str) -> Result<()> {

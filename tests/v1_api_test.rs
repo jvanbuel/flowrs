@@ -2,6 +2,7 @@ mod common;
 
 use common::{create_test_client, should_run_for_api_version};
 use flowrs_config::AirflowVersion;
+use flowrs_tui::airflow::model::common::DagRunState;
 
 #[tokio::test]
 async fn test_v1_list_dags() {
@@ -69,13 +70,24 @@ async fn test_v1_list_dagruns() {
     let dag_list = client.list_dags().await.expect("Failed to list DAGs");
 
     if let Some(dag) = dag_list.dags.first() {
-        let result = client.list_dagruns(&dag.dag_id).await;
+        let result = client.list_dagruns(&dag.dag_id, None).await;
         assert!(
             result.is_ok(),
             "Failed to list DAG runs: {:?}",
             result.err()
         );
         // Note: dag_runs may be empty if no runs have been triggered
+
+        for state in [
+            DagRunState::Queued,
+            DagRunState::Running,
+            DagRunState::Success,
+            DagRunState::Failed,
+        ] {
+            let list = client.list_dagruns(&dag.dag_id, Some(&state)).await;
+            let list = list.expect("Airflow should accept every state the filter sends");
+            assert!(list.dag_runs.iter().all(|run| run.state == state));
+        }
     }
 }
 
