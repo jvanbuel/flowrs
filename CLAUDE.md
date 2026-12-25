@@ -26,7 +26,7 @@ Flowrs is a Terminal User Interface (TUI) application for Apache Airflow built w
 - `cargo test --workspace --lib --bins`: Run unit tests only (matches CI)
 - `cargo test <test_name>`: Run specific test by name
 - `cargo test -- --nocapture`: Run tests with output visible
-- `FlowrsClient` is tested against a fake Airflow server (wiremock) in `src/airflow/client/tests/`, one file per API version; these run with the unit tests. The tests in `tests/` need a real Airflow (`TEST_AIRFLOW_URL`) and run in the Integration workflow on `main`
+- `FlowrsClient` is tested against a fake Airflow server (wiremock) in `src/airflow/client/tests/`, one file per API version; these run with the unit tests. The tests in `tests/` need a real Airflow (`TEST_AIRFLOW_URL`) and run in the Integration workflow on `main`. `tests/tui_test.rs` runs the flowrs binary in a pseudo-terminal there: it presses keys and reads the screen, for what needs the whole program. It adds DAG runs to that Airflow
 
 ### Linting
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings`: Run Clippy (matches CI)

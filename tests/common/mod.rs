@@ -22,13 +22,13 @@ pub fn should_run_for_api_version(version: &str) -> bool {
     test_version.is_empty() || test_version == version
 }
 
-/// Create a test client for `version` from environment variables
-pub fn create_test_client(version: AirflowVersion) -> anyhow::Result<Arc<FlowrsClient>> {
+/// The server the environment variables point at, speaking `version`
+pub fn test_server(version: AirflowVersion) -> AirflowConfig {
     let url = env::var("TEST_AIRFLOW_URL").expect("TEST_AIRFLOW_URL must be set");
     let username = env::var("TEST_AIRFLOW_USERNAME").unwrap_or_else(|_| "airflow".to_string());
     let password = env::var("TEST_AIRFLOW_PASSWORD").unwrap_or_else(|_| "airflow".to_string());
 
-    let config = AirflowConfig {
+    AirflowConfig {
         name: "test".to_string(),
         endpoint: url,
         auth: AirflowAuth::Basic(BasicAuth { username, password }),
@@ -36,8 +36,11 @@ pub fn create_test_client(version: AirflowVersion) -> anyhow::Result<Arc<FlowrsC
         version,
         timeout_secs: 30,
         insecure: false,
-    };
+    }
+}
 
-    let client = FlowrsClient::new(&config)?;
+/// Create a test client for `version` from environment variables
+pub fn create_test_client(version: AirflowVersion) -> anyhow::Result<Arc<FlowrsClient>> {
+    let client = FlowrsClient::new(&test_server(version))?;
     Ok(Arc::new(client))
 }
