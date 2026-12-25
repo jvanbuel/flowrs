@@ -159,12 +159,34 @@ async fn list_dagruns_asks_for_the_newest_fifty_by_execution_date() {
         )
         .await;
 
-    let list = airflow.client.list_dagruns("etl").await.unwrap();
+    let list = airflow.client.list_dagruns("etl", None).await.unwrap();
 
     let run = &list.dag_runs[0];
     assert_eq!(run.dag_run_id.as_ref(), "run_1");
     assert_eq!(run.state, DagRunState::Success);
     assert_eq!(run.run_type, RunType::Scheduled);
+}
+
+#[tokio::test]
+async fn list_dagruns_in_a_state_has_the_server_filter_and_count() {
+    let airflow = Airflow::v1().await;
+    airflow
+        .get_with_query(
+            "/api/v1/dags/etl/dagRuns",
+            &[
+                ("order_by", "-execution_date"),
+                ("limit", "50"),
+                ("state", "failed"),
+            ],
+            json!({ "dag_runs": [dag_run("etl", "run_1", "failed")], "total_entries": 312 }),
+        )
+        .await;
+
+    let failed = Some(&DagRunState::Failed);
+    let list = airflow.client.list_dagruns("etl", failed).await.unwrap();
+
+    assert_eq!(list.dag_runs.len(), 1);
+    assert_eq!(list.total, 312);
 }
 
 #[tokio::test]

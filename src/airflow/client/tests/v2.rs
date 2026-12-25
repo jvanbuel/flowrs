@@ -206,7 +206,7 @@ async fn list_dagruns_asks_for_the_newest_fifty() {
         )
         .await;
 
-    let list = airflow.client.list_dagruns("etl").await.unwrap();
+    let list = airflow.client.list_dagruns("etl", None).await.unwrap();
 
     let run = &list.dag_runs[0];
     assert_eq!(run.dag_run_id.as_ref(), "run_1");
@@ -224,9 +224,31 @@ async fn an_unknown_dag_run_state_still_loads() {
         )
         .await;
 
-    let list = airflow.client.list_dagruns("etl").await.unwrap();
+    let list = airflow.client.list_dagruns("etl", None).await.unwrap();
 
     assert_eq!(list.dag_runs[0].state, DagRunState::Unknown);
+}
+
+#[tokio::test]
+async fn list_dagruns_in_a_state_has_the_server_filter_and_count() {
+    let airflow = Airflow::v2().await;
+    airflow
+        .get_with_query(
+            "/api/v2/dags/etl/dagRuns",
+            &[
+                ("order_by", "-run_after"),
+                ("limit", "50"),
+                ("state", "failed"),
+            ],
+            json!({ "dag_runs": [dag_run("etl", "run_1", "failed")], "total_entries": 312 }),
+        )
+        .await;
+
+    let failed = Some(&DagRunState::Failed);
+    let list = airflow.client.list_dagruns("etl", failed).await.unwrap();
+
+    assert_eq!(list.dag_runs.len(), 1);
+    assert_eq!(list.total, 312);
 }
 
 #[tokio::test]

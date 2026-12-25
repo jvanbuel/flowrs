@@ -5,6 +5,7 @@ use super::state::environment_state::FetchTicket;
 use super::state::pending::{Patch, PatchId};
 use super::state::{App, Outcome};
 use crate::airflow::client::FlowrsClient;
+use crate::airflow::model::common::DagRunState;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::task::{Id, JoinSet};
 
@@ -54,13 +55,23 @@ impl Context {
     }
 }
 
+/// A refresh that is running.
+#[derive(Debug)]
+struct Running {
+    environment: String,
+    refresh: Refresh,
+    /// The state the server filters DAG runs on; with another state the same
+    /// refresh fetches other rows.
+    run_state: Option<DagRunState>,
+}
+
 /// Runs every request in a task of its own, and collects the results for the
 /// event loop, which owns it together with the app.
 #[derive(Debug)]
 pub struct Dispatcher {
     tasks: JoinSet<()>,
-    /// The running refreshes, and the environment each is for.
-    in_flight: HashMap<Id, (String, Refresh)>,
+    /// The running refreshes, of each only the latest.
+    in_flight: HashMap<Id, Running>,
     /// Unbounded, so a handler never waits for the event loop.
     results_tx: UnboundedSender<RequestResult>,
     results_rx: UnboundedReceiver<RequestResult>,
@@ -103,7 +114,8 @@ impl Dispatcher {
             self.deliver(app, result);
         }
         if let WorkerMessage::Refresh(refresh) = &message {
-            if self.is_running(&environment, refresh) {
+            let run_state = app.run_state_filter(&environment, refresh);
+            if self.is_running(&environment, refresh, run_state.as_ref()) {
                 log::debug!("Already running for {environment}: {refresh:?}");
                 return;
             }
@@ -112,10 +124,17 @@ impl Dispatcher {
     }
 
     /// Whether a refresh of the same data is running for `environment`.
-    fn is_running(&self, environment: &str, refresh: &Refresh) -> bool {
-        self.in_flight
-            .values()
-            .any(|(running_for, running)| running_for == environment && refresh.overlaps(running))
+    fn is_running(
+        &self,
+        environment: &str,
+        refresh: &Refresh,
+        run_state: Option<&DagRunState>,
+    ) -> bool {
+        self.in_flight.values().any(|running| {
+            running.environment == environment
+                && refresh.overlaps(&running.refresh)
+                && running.run_state.as_ref() == run_state
+        })
     }
 
     /// Whether any request is still running.
@@ -176,15 +195,18 @@ impl Dispatcher {
 
     fn start_refresh(&mut self, app: &App, context: Context, refresh: Refresh) {
         let environment = context.ticket.environment().to_string();
+        let run_state = app.run_state_filter(&environment, &refresh);
         let tasks = &mut self.tasks;
         let task = match refresh.clone() {
             Refresh::Dags => {
                 let dag_ids = app.environment_state.dag_ids(&environment);
                 tasks.spawn(dags::handle_update_dags_and_stats(context, dag_ids))
             }
-            Refresh::DagRuns { dag_id } => {
-                tasks.spawn(dagruns::handle_update_dag_runs(context, dag_id))
-            }
+            Refresh::DagRuns { dag_id } => tasks.spawn(dagruns::handle_update_dag_runs(
+                context,
+                dag_id,
+                run_state.clone(),
+            )),
             Refresh::TaskInstances { run } => {
                 tasks.spawn(taskinstances::handle_update_task_instances(context, run))
             }
@@ -208,7 +230,19 @@ impl Dispatcher {
                 tasks.spawn(dags::handle_get_dag_params(context, dag_id))
             }
         };
-        self.in_flight.insert(task.id(), (environment, refresh));
+        // A later refresh makes the result of an earlier one stale, so that one
+        // no longer counts as running.
+        self.in_flight.retain(|_, running| {
+            running.environment != environment || !refresh.overlaps(&running.refresh)
+        });
+        self.in_flight.insert(
+            task.id(),
+            Running {
+                environment,
+                refresh,
+                run_state,
+            },
+        );
     }
 
     fn start_action(&mut self, app: &mut App, context: Context, action: Action) {
@@ -290,6 +324,7 @@ impl Dispatcher {
 mod tests {
     use std::time::Duration;
 
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use flowrs_config::FlowrsConfig;
     use serde_json::{json, Value};
     use tokio::time::sleep;
@@ -300,6 +335,7 @@ mod tests {
     use crate::airflow::model::common::{
         Dag, DagId, DagRunKey, TaskInstance, TaskInstanceKey, TaskInstanceState,
     };
+    use crate::app::events::custom::FlowrsEvent;
     use crate::app::model::Popup;
     use crate::app::navigation::Level;
     use crate::app::state::environment_state::Fetched;
@@ -414,8 +450,8 @@ mod tests {
 
         dispatcher.send(&mut app, tasks_of("etl"));
 
-        assert!(dispatcher.is_running("prod", &tasks_of("etl")));
-        assert!(!dispatcher.is_running("dev", &tasks_of("etl")));
+        assert!(dispatcher.is_running("prod", &tasks_of("etl"), None));
+        assert!(!dispatcher.is_running("dev", &tasks_of("etl"), None));
     }
 
     #[tokio::test]
@@ -470,6 +506,79 @@ mod tests {
         finish(&mut dispatcher, &mut app).await;
         assert!(!app.dags.table.all()[0].is_paused);
         assert!(matches!(app.dags.popup, Popup::Error(_)));
+    }
+
+    #[tokio::test]
+    async fn a_new_state_filter_fetches_runs_while_the_old_refresh_is_running() {
+        let server = MockServer::start().await;
+        let runs = json!({ "dag_runs": [], "total_entries": 0 });
+        let delay = Duration::from_millis(200);
+        answer("GET", "dags/etl/dagRuns", 200, runs, delay)
+            .mount(&server)
+            .await;
+        let mut app = app_for(&server);
+        let etl = Dag {
+            dag_id: "etl".into(),
+            ..Default::default()
+        };
+        cache(&mut app, Fetched::Dags(vec![etl]));
+        app.dags.table.state_mut().select(Some(0));
+        let mut dispatcher = Dispatcher::default();
+        for refresh in app.go_forward() {
+            dispatcher.send(&mut app, refresh);
+        }
+
+        for key in "/:state failed".chars() {
+            let key = KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE);
+            for message in app.update_active_panel(&FlowrsEvent::Key(key)).1 {
+                dispatcher.send(&mut app, message);
+            }
+        }
+        // A poll with the same filter is a duplicate.
+        let dag_id = DagId::from("etl");
+        dispatcher.send(&mut app, Refresh::DagRuns { dag_id });
+        finish(&mut dispatcher, &mut app).await;
+
+        let requests = server.received_requests().await.unwrap();
+        let filtered = requests
+            .iter()
+            .filter(|request| request.url.query().unwrap().contains("state=failed"));
+        assert_eq!((requests.len(), filtered.count()), (2, 1));
+    }
+
+    #[tokio::test]
+    async fn clearing_the_state_filter_fetches_all_runs_while_the_first_refresh_runs() {
+        let server = MockServer::start().await;
+        let runs = json!({ "dag_runs": [], "total_entries": 0 });
+        let delay = Duration::from_millis(200);
+        answer("GET", "dags/etl/dagRuns", 200, runs, delay)
+            .mount(&server)
+            .await;
+        let mut app = app_for(&server);
+        let etl = Dag {
+            dag_id: "etl".into(),
+            ..Default::default()
+        };
+        cache(&mut app, Fetched::Dags(vec![etl]));
+        app.dags.table.state_mut().select(Some(0));
+        let mut dispatcher = Dispatcher::default();
+        for refresh in app.go_forward() {
+            dispatcher.send(&mut app, refresh);
+        }
+
+        let filter = "/:state failed".chars().map(KeyCode::Char);
+        for code in filter.chain([KeyCode::Backspace]) {
+            let key = KeyEvent::new(code, KeyModifiers::NONE);
+            for message in app.update_active_panel(&FlowrsEvent::Key(key)).1 {
+                dispatcher.send(&mut app, message);
+            }
+        }
+        finish(&mut dispatcher, &mut app).await;
+
+        assert_eq!(requests_received(&server).await, 3);
+        let dag_id = DagId::from("etl");
+        let query = app.environment_state.run_query("prod", &dag_id).unwrap();
+        assert_eq!(query.state, None);
     }
 
     #[tokio::test]

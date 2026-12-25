@@ -40,6 +40,10 @@ pub struct FilterableTable<T> {
     select_first_row: bool,
     /// Whether the items are known; until then, an empty table is loading.
     loaded: bool,
+    /// Shown in the status line, such as how many rows are not loaded.
+    note: Option<String>,
+    /// Shown when no row is in view, instead of the usual reason.
+    empty_note: Option<String>,
     /// The last key was a lone `g`, so another `g` jumps to the top.
     pending_g: bool,
 }
@@ -60,6 +64,8 @@ impl<T: Filterable> FilterableTable<T> {
             visual_anchor: None,
             select_first_row: false,
             loaded: false,
+            note: None,
+            empty_note: None,
             pending_g: false,
         }
     }
@@ -143,6 +149,13 @@ impl<T: Filterable> FilterableTable<T> {
         self.loaded = false;
         self.view = StatefulTable::new(Vec::new());
         self.visual_anchor = None;
+    }
+
+    /// Set what the status line says about the rows, and what an empty table
+    /// says instead of the usual reason.
+    pub fn set_notes(&mut self, note: Option<String>, empty: Option<String>) {
+        self.note = note;
+        self.empty_note = empty;
     }
 
     /// Read-only access to the canonical items.

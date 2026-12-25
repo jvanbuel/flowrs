@@ -173,8 +173,11 @@ impl AirflowClient {
         Ok(body.get("params").cloned())
     }
 
-    /// The 50 most recent runs of a DAG.
-    pub async fn fetch_dagruns(&self, dag_id: &str) -> Result<DagRunList> {
+    /// The 50 most recent runs of a DAG, or of its runs in `state`.
+    ///
+    /// `total_entries` counts every run that matches, not only those returned.
+    /// Airflow 3 rejects a `state` it does not know.
+    pub async fn fetch_dagruns(&self, dag_id: &str, state: Option<&str>) -> Result<DagRunList> {
         let newest_first = match self.version {
             AirflowVersion::V2 => "-execution_date",
             AirflowVersion::V3 => "-run_after",
@@ -183,6 +186,10 @@ impl AirflowClient {
             .request(Method::GET, &["dags", dag_id, "dagRuns"])
             .await?
             .query(&[("order_by", newest_first), ("limit", "50")]);
+        let request = match state {
+            Some(state) => request.query(&[("state", state)]),
+            None => request,
+        };
         let response = self.execute(request).await?;
         read_json(response, "DAG runs response").await
     }

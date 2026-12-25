@@ -20,9 +20,10 @@ impl App {
             Level::DagRuns => {
                 if let (Some(environment), Some(dag_id)) = (path.environment(), path.dag_id()) {
                     let runs = self.environment_state.dag_runs(environment, dag_id);
-                    self.dagruns.table.set_fetched_items(runs);
+                    let query = self.environment_state.run_query(environment, dag_id);
+                    self.dagruns.show_runs(runs.zip(query.cloned()));
                 } else {
-                    self.dagruns.table.clear();
+                    self.dagruns.show_runs(None);
                 }
             }
             Level::TaskInstances => {

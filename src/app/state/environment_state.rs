@@ -9,7 +9,7 @@ use super::task_logs::{LogTry, TaskLogs};
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::graph::{sort_task_instances, TaskGraph};
 use crate::airflow::model::common::{
-    Dag, DagId, DagRun, DagRunKey, DagStatistic, EnvironmentKey, Log, TaskInstance,
+    Dag, DagId, DagRun, DagRunKey, DagRunState, DagStatistic, EnvironmentKey, Log, TaskInstance,
     TaskInstanceKey, TaskInstanceState,
 };
 
@@ -33,6 +33,8 @@ pub struct EnvironmentData {
     fetched_dag_runs: HashMap<DagId, Arc<[DagRun]>>,
     /// `fetched_dag_runs` with pending patches applied; what panels show.
     dag_runs: HashMap<DagId, Arc<[DagRun]>>,
+    /// What the server was asked for to get `fetched_dag_runs`.
+    run_queries: HashMap<DagId, RunQuery>,
 
     /// Result of `list_tasks(dag_id)`: the order task instances are shown in.
     task_graphs: HashMap<DagId, Arc<TaskGraph>>,
@@ -69,6 +71,7 @@ impl EnvironmentData {
             dag_stats: Arc::default(),
             fetched_dag_runs: HashMap::new(),
             dag_runs: HashMap::new(),
+            run_queries: HashMap::new(),
             task_graphs: HashMap::new(),
             fetched_task_instances: HashMap::new(),
             task_instances: HashMap::new(),
@@ -163,6 +166,15 @@ impl FetchTicket {
     }
 }
 
+/// Which runs of a DAG were fetched.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunQuery {
+    /// Only runs in this state, or in any state if `None`.
+    pub state: Option<DagRunState>,
+    /// How many runs match on the server; only the newest are fetched.
+    pub total: usize,
+}
+
 /// A fetch result, as handed to [`EnvironmentStateContainer::apply`].
 #[derive(Debug)]
 pub enum Fetched {
@@ -170,6 +182,7 @@ pub enum Fetched {
     DagStats(Vec<(DagId, Vec<DagStatistic>)>),
     DagRuns {
         dag_id: DagId,
+        query: RunQuery,
         dag_runs: Vec<DagRun>,
     },
     TaskInstances {
@@ -282,8 +295,10 @@ impl EnvironmentStateContainer {
             Fetched::DagStats(stats) => Arc::make_mut(&mut env.dag_stats).extend(stats),
             Fetched::DagRuns {
                 dag_id,
+                query,
                 mut dag_runs,
             } => {
+                env.run_queries.insert(dag_id.clone(), query);
                 // Newest first. Airflow 3 runs can lack a logical date; those
                 // are placed by `run_after`, which a queued run has too.
                 dag_runs.sort_by_key(|run| Reverse(run.logical_date.or(run.run_after)));
@@ -363,6 +378,13 @@ impl EnvironmentStateContainer {
             .get(environment)
             .and_then(|env| env.dag_runs.get(dag_id))
             .cloned()
+    }
+
+    /// Which runs [`Self::dag_runs`] holds, once fetched.
+    pub fn run_query(&self, environment: &str, dag_id: &DagId) -> Option<&RunQuery> {
+        self.environments
+            .get(environment)
+            .and_then(|env| env.run_queries.get(dag_id))
     }
 
     /// The task instances of one DAG run in `environment`, once fetched, in
@@ -494,6 +516,7 @@ mod tests {
             &ticket,
             Fetched::DagRuns {
                 dag_id: "a".into(),
+                query: RunQuery::default(),
                 dag_runs: vec![
                     run("monday", datetime!(2026-10-05 00:00 UTC)),
                     run("tuesday", datetime!(2026-10-06 00:00 UTC)),
@@ -513,6 +536,7 @@ mod tests {
             &ticket,
             Fetched::DagRuns {
                 dag_id: "a".into(),
+                query: RunQuery::default(),
                 dag_runs: vec![run("from_dev", datetime!(2026-10-05 00:00 UTC))],
             },
         );
@@ -620,6 +644,7 @@ mod tests {
             &older,
             Fetched::DagRuns {
                 dag_id: "b".into(),
+                query: RunQuery::default(),
                 dag_runs: vec![DagRun {
                     dag_id: "b".into(),
                     dag_run_id: "run_b".into(),

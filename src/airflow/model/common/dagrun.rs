@@ -109,6 +109,8 @@ pub struct DagRun {
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DagRunList {
     pub dag_runs: Vec<DagRun>,
+    /// How many runs the server has that match the request.
+    pub total: usize,
 }
 
 impl TimeBounded for DagRun {

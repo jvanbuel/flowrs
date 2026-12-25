@@ -154,6 +154,7 @@ Each panel has:
 `App` holds all state and is owned by the event loop:
 - UI reads state during `draw_ui()`
 - The environment cache (`src/app/state/environment_state.rs`) holds every fetched list per environment as shared `Arc<[T]>` rows, sorted on write (DAGs by id, runs newest first, task instances in task graph order). Panels share those rows; `sync_panel` never copies them
+- The server filters DAG runs on their state: once the runs panel's filter holds a complete run state, `Dispatcher` sends it along (`App::run_state_filter()`), and `App::update_active_panel()` asks for a refresh when it changes. The cache keeps one run list per DAG with the `RunQuery` it was fetched for; `DagRunModel::show_runs()` does not show a list fetched for another state. Other filters only see the loaded runs
 - Task logs are cached per try (`task_logs.rs`): a try's log is fetched until it is complete (a later try exists, or the task instance had finished when the fetch started), then not again while the user stays on its logs; opening a task instance's logs fetches every try once more (`open_logs`), since Airflow can return a diagnostic such as "Could not read served logs" as a log
 - A fetch result older than the one already stored for the same request is dropped (`FetchTicket` order), so a slow refresh cannot bring back stale rows
 - `FilterableTable` keeps the cursor, and both ends of a visual selection, on the same rows across refreshes, using `Filterable::row_key()`; a visual selection whose end row is gone is ended
