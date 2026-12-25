@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.16.0...flowrs-airflow-v0.17.0) - 2026-12-25
+
+### Added
+
+- load older DAG runs while scrolling
+- find failed DAG runs older than the newest 50
+
+### Fixed
+
+- stop loading runs when a page holds nothing new
+
 ## [0.16.0](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.15.3...flowrs-airflow-v0.16.0) - 2026-12-24
 
 ### Added

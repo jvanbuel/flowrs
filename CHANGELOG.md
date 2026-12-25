@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.7](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.6...flowrs-tui-v0.18.7) - 2026-12-25
+
+### Added
+
+- load older DAG runs while scrolling
+- find failed DAG runs older than the newest 50
+
+### Fixed
+
+- fail when the file given with --file does not exist
+- stop loading runs when a page holds nothing new
+- keep the run count and refreshes right when the state changes
+
+### Other
+
+- check an older run after scrolling and always remove the config
+- run flowrs in a terminal against a real Airflow
+
 ## [0.18.6](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.5...flowrs-tui-v0.18.6) - 2026-12-24
 
 ### Added
