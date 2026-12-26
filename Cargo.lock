@@ -1415,7 +1415,7 @@ dependencies = [
 
 [[package]]
 name = "flowrs-tui"
-version = "0.18.7"
+version = "0.18.8"
 dependencies = [
  "ansi-to-tui",
  "anyhow",
@@ -2290,9 +2290,9 @@ dependencies = [
 
 [[package]]
 name = "kasuari"
-version = "0.4.13"
+version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72f14c90e40a6133f4805b83542a7ed7364f56070b447f56e7f4e90297122209"
+checksum = "82a1d2c63c83d511300a4f78d20b31379a10a8196501907b3a15fa18b6ed8278"
 dependencies = [
  "hashbrown 0.17.2",
  "portable-atomic",
@@ -3016,9 +3016,9 @@ dependencies = [
 
 [[package]]
 name = "prettyplease"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
+checksum = "8028fe432c062400a200c8de24e184a5ef286b7430d4405f5bbf99d03bb1d642"
 dependencies = [
  "proc-macro2",
  "syn 3.0.10",
@@ -3026,9 +3026,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.108"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "1963008aae6e8f70ab88410a96388f7c8b11b0e49e6bc8f346fbb2fb4f25985c"
 dependencies = [
  "unicode-ident",
 ]
