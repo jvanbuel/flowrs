@@ -10,10 +10,10 @@
       "enabled": false
     },
     {
-      "description": "docker-compose.yaml is laid out for Airflow 2: Airflow 3 has no webserver command",
+      "description": "Major versions need other changes in docker-compose.yaml, and CI does not start it",
       "matchManagers": ["docker-compose"],
-      "matchPackageNames": ["apache/airflow"],
-      "allowedVersions": "<3"
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ]
 }

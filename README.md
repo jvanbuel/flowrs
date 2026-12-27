@@ -59,7 +59,7 @@ echo "AIRFLOW_UID=$(id -u)" > .env  # Linux only
 docker compose up -d
 ```
 
-Once the webserver is healthy on `http://localhost:8080`, register it with flowrs (it asks for the endpoint, Airflow version `v2` and the credentials `airflow` / `airflow`) and start exploring:
+Once Airflow is up on `http://localhost:8080`, register it with flowrs (it asks for the endpoint, Airflow version `v3` and the credentials `airflow` / `airflow`) and start exploring:
 
 ```bash
 flowrs config add
