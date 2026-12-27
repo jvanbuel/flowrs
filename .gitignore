@@ -4,6 +4,7 @@ flowrs
 /logs
 plugins
 dags/**
+.env
 .DS_Store
 .vscode
 *.tiff

@@ -11,18 +11,11 @@ Flowrs is a terminal UI for [Apache Airflow](https://airflow.apache.org/). Monit
 
 ![flowrs demo](https://media.githubusercontent.com/media/jvanbuel/flowrs/main/vhs/flowrs.gif)
 
-## Why flowrs?
-
-- **Stay in your terminal.** No more juggling browser tabs, logins and slow page loads to find out why a task failed.
-- **All your environments in one place.** Flowrs discovers your MWAA, Cloud Composer, Astronomer and Conveyor environments on startup, and you switch between them, or between self-hosted servers, in a keystroke.
-- **Keyboard-driven, vim-style.** Move with `j`/`k`, drill down with `l`/`Enter`, go back with `h`/`Esc`, filter any list with `/`.
-- **Fast triage.** Jump from a failed DAG run to its task instances to the log of each try, then clear or mark many runs or task instances at once.
-
 ## Features
 
 - Browse DAGs, DAG runs, task instances and task logs, refreshed live
 - Pause and unpause DAGs, and trigger DAG runs (with run parameters)
-- Clear DAG runs and task instances, and mark them as success, failed, queued or skipped, one at a time or in bulk with visual selection (`V`)
+- Clear DAG runs and task instances, and mark runs as success, failed or queued and task instances as success, failed or skipped, one at a time or in bulk with visual selection (`V`)
 - Read task logs per try, search them with `/`, `n` and `N`, and follow running tasks with `F`
 - See the task dependency graph of a DAG, and a Gantt chart of a DAG run's task instances
 - View a DAG's source code
@@ -62,7 +55,7 @@ Want to try flowrs without connecting it to a real Airflow? Spin up a local Airf
 
 ```bash
 git clone https://github.com/jvanbuel/flowrs && cd flowrs
-docker compose up airflow-init
+echo "AIRFLOW_UID=$(id -u)" > .env  # Linux only
 docker compose up -d
 ```
 
@@ -114,7 +107,7 @@ Flowrs ships with six themes, including four [Catppuccin](https://github.com/cat
 
 ## Keybindings
 
-Press `?` in any panel to see the keys it supports.
+Press `?` on the environments, DAGs, DAG runs or task instances panel to see its keys.
 
 | Key | Action |
 |---|---|
@@ -123,7 +116,7 @@ Press `?` in any panel to see the keys it supports.
 | `h` / `Left` / `Esc` | Go back to the previous panel |
 | `/` | Filter the list |
 | `o` | Open the selected item in the Airflow web UI |
-| `?` | Show help |
+| `?` | Show the panel's keys (not on the logs) |
 | `q` / `Ctrl+C` | Quit |
 
 | Panel | Key | Action |
