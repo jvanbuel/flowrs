@@ -4,6 +4,7 @@ flowrs
 /logs
 plugins
 dags/**
+/config/
 .env
 .DS_Store
 .vscode

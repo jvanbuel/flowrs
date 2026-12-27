@@ -59,7 +59,7 @@ echo "AIRFLOW_UID=$(id -u)" > .env  # Linux only
 docker compose up -d
 ```
 
-Once the webserver is healthy on `http://localhost:8080`, register it with flowrs (it asks for the endpoint, Airflow version `v2` and the credentials `airflow` / `airflow`) and start exploring:
+Once Airflow is up on `http://localhost:8080`, register it with flowrs (it asks for the endpoint, Airflow version `v3` and the credentials `airflow` / `airflow`) and start exploring:
 
 ```bash
 flowrs config add
@@ -107,7 +107,7 @@ Flowrs ships with six themes, including four [Catppuccin](https://github.com/cat
 
 ## Keybindings
 
-Press `?` on the environments, DAGs, DAG runs or task instances panel to see its keys.
+Press `?` on any panel to see its keys.
 
 | Key | Action |
 |---|---|
@@ -116,7 +116,7 @@ Press `?` on the environments, DAGs, DAG runs or task instances panel to see its
 | `h` / `Left` / `Esc` | Go back to the previous panel |
 | `/` | Filter the list |
 | `o` | Open the selected item in the Airflow web UI |
-| `?` | Show the panel's keys (not on the logs) |
+| `?` | Show the panel's keys |
 | `q` / `Ctrl+C` | Quit |
 
 | Panel | Key | Action |
