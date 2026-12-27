@@ -107,7 +107,7 @@ Flowrs ships with six themes, including four [Catppuccin](https://github.com/cat
 
 ## Keybindings
 
-Press `?` on the environments, DAGs, DAG runs or task instances panel to see its keys.
+Press `?` on any panel to see its keys.
 
 | Key | Action |
 |---|---|
@@ -116,7 +116,7 @@ Press `?` on the environments, DAGs, DAG runs or task instances panel to see its
 | `h` / `Left` / `Esc` | Go back to the previous panel |
 | `/` | Filter the list |
 | `o` | Open the selected item in the Airflow web UI |
-| `?` | Show the panel's keys (not on the logs) |
+| `?` | Show the panel's keys |
 | `q` / `Ctrl+C` | Quit |
 
 | Panel | Key | Action |
