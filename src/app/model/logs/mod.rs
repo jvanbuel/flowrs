@@ -552,7 +552,11 @@ mod tests {
 
     /// The panel as the user sees it, popups included.
     fn screen(model: &mut LogModel) -> String {
-        let area = Rect::new(0, 0, 80, 24);
+        screen_of_width(model, 80)
+    }
+
+    fn screen_of_width(model: &mut LogModel, width: u16) -> String {
+        let area = Rect::new(0, 0, width, 24);
         let mut buf = Buffer::empty(area);
         Panel::render(model, area, &mut buf);
         buf.content()
@@ -584,6 +588,19 @@ mod tests {
         assert_eq!(model.current, 0);
         press(&mut model, KeyCode::Char('?'));
         assert!(model.popup.is_none());
+    }
+
+    #[test]
+    fn the_help_hint_shows_in_a_narrow_window_and_without_logs() {
+        let mut empty = LogModel::default();
+        let mut following = model_with_logs(&["log"]);
+        let mut scrolled = model_with_logs(&["log"]);
+        scrolled.scroll_mode = ScrollMode::Manual { position: 0 };
+
+        for model in [&mut empty, &mut following, &mut scrolled] {
+            let shown = screen_of_width(model, 40);
+            assert!(shown.contains("?: help"), "{shown}");
+        }
     }
 
     #[test]

@@ -28,7 +28,9 @@ impl Widget for &mut LogModel {
                     Block::default()
                         .border_type(BorderType::Rounded)
                         .borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM)
-                        .border_style(t.border_style),
+                        .title_bottom(" ?: help ")
+                        .border_style(t.border_style)
+                        .title_style(t.title_style),
                 )
                 .render(area, buffer);
             return;
@@ -171,9 +173,9 @@ impl LogModel {
                 format!(" {} matches ", data.matches.len())
             }
             _ if self.scroll_mode.is_following() => {
-                " [F]ollow: ON - auto-scrolling | /: search | ?: help ".to_string()
+                " [F]ollow: ON | /: search | ?: help ".to_string()
             }
-            _ => " [F]ollow: OFF - press G to resume | /: search | ?: help ".to_string(),
+            _ => " [F]ollow: OFF | /: search | ?: help ".to_string(),
         }
     }
 }
