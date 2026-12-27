@@ -1,3 +1,4 @@
+mod commands;
 mod render;
 mod search;
 mod text;
@@ -14,11 +15,11 @@ use crate::app::events::custom::FlowrsEvent;
 use crate::app::navigation::Selection;
 use crate::app::worker::{Action, WorkerMessage};
 
+use commands::COMMANDS;
 use search::{Search, SearchData};
 use text::LogText;
 
-use super::popup::error::ErrorPopup;
-use super::{Model, Panel};
+use super::{Model, Panel, Popup};
 
 /// Represents the log viewer's scroll behavior.
 ///
@@ -62,7 +63,8 @@ pub struct LogModel {
     /// The selected try's log, prepared for display. Kept in step with `all`
     /// and `current` by `refresh_text`.
     text: LogText,
-    pub error_popup: Option<ErrorPopup>,
+    /// The error or help popup, if one is open.
+    pub popup: Popup,
     /// Terminal cursor position for the search bar; set during render while
     /// the search bar is open so `draw_ui` can place the cursor.
     pub search_cursor_position: Option<Position>,
@@ -169,13 +171,9 @@ impl Model for LogModel {
         match event {
             FlowrsEvent::Tick => return (Some(FlowrsEvent::Tick), vec![]),
             FlowrsEvent::Key(key) => {
-                if let Some(error_popup) = &mut self.error_popup {
-                    match key.code {
-                        KeyCode::Char('q') | KeyCode::Esc => {
-                            self.error_popup = None;
-                        }
-                        code => error_popup.scroll(code),
-                    }
+                // An open popup takes every key
+                if !self.popup.is_none() {
+                    self.popup.handle_dismiss(key.code);
                     return (None, vec![]);
                 }
                 // While the search bar is open it captures all key input
@@ -199,6 +197,7 @@ impl Model for LogModel {
                     KeyCode::Char('/') => {
                         self.search = Search::Editing(SearchData::default());
                     }
+                    KeyCode::Char('?') => self.popup.show_commands(&COMMANDS),
                     KeyCode::Char('n') if matches!(self.search, Search::Applied(_)) => {
                         self.cycle_match(true);
                     }
@@ -291,11 +290,12 @@ impl Panel for LogModel {
     }
 
     fn show_error(&mut self, errors: Vec<String>) {
-        self.error_popup = Some(ErrorPopup::from_strings(errors));
+        self.popup.show_error(errors);
     }
 
     fn render(&mut self, area: Rect, buf: &mut Buffer) -> Option<Position> {
         Widget::render(&mut *self, area, buf);
+        self.popup.render(area, buf);
         self.search_cursor_position
     }
 }
@@ -548,6 +548,68 @@ mod tests {
         assert_eq!(model.text.plain(), "first\n");
         model.update_logs(vec![]);
         assert_eq!(model.text.plain(), "");
+    }
+
+    /// The panel as the user sees it, popups included.
+    fn screen(model: &mut LogModel) -> String {
+        screen_of_width(model, 80)
+    }
+
+    fn screen_of_width(model: &mut LogModel, width: u16) -> String {
+        let area = Rect::new(0, 0, width, 24);
+        let mut buf = Buffer::empty(area);
+        Panel::render(model, area, &mut buf);
+        buf.content()
+            .iter()
+            .map(ratatui::buffer::Cell::symbol)
+            .collect()
+    }
+
+    #[test]
+    fn an_error_shows_when_there_are_no_logs() {
+        let mut model = LogModel::default();
+        model.show_error(vec!["fetching logs failed".to_string()]);
+
+        let shown = screen(&mut model);
+        assert!(shown.contains("fetching logs failed"), "{shown}");
+    }
+
+    #[test]
+    fn question_mark_opens_and_closes_the_help() {
+        let mut model = model_with_logs(&["first", "second"]);
+        assert!(press(&mut model, KeyCode::Char('?')).is_none());
+        let shown = screen(&mut model);
+        assert!(shown.contains("Previous or next try"), "{shown}");
+        // The keys of the tables do not apply here
+        assert!(!shown.contains("Filter the rows"), "{shown}");
+
+        // An open popup takes the keys, so the try stays the same
+        press(&mut model, KeyCode::Char('l'));
+        assert_eq!(model.current, 0);
+        press(&mut model, KeyCode::Char('?'));
+        assert!(model.popup.is_none());
+    }
+
+    #[test]
+    fn the_help_hint_shows_in_a_narrow_window_and_without_logs() {
+        let mut empty = LogModel::default();
+        let mut following = model_with_logs(&["log"]);
+        let mut scrolled = model_with_logs(&["log"]);
+        scrolled.scroll_mode = ScrollMode::Manual { position: 0 };
+
+        for model in [&mut empty, &mut following, &mut scrolled] {
+            let shown = screen_of_width(model, 40);
+            assert!(shown.contains("?: help"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn question_mark_can_be_searched_for() {
+        let mut model = model_with_logs(&["why?"]);
+        type_query(&mut model, "?");
+
+        assert!(model.popup.is_none());
+        assert_eq!(model.search.data().unwrap().matches.len(), 1);
     }
 
     #[test]

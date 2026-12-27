@@ -3,7 +3,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::text::Line;
 
-use crate::app::model::popup::commands_help::PanelCommands;
+use crate::app::model::popup::commands_help::{PanelCommands, TABLE_COMMANDS};
 use crate::app::navigation::{Path, Selection};
 use crate::app::worker::Action;
 use flowrs_config::AirflowConfig;
@@ -55,6 +55,7 @@ impl TablePanel for ConfigModel {
     const COMMANDS: &'static PanelCommands = &PanelCommands {
         title: "Environment keys",
         commands: &[],
+        shared: TABLE_COMMANDS,
     };
 
     fn table_and_popup(&mut self) -> (&mut FilterableTable<AirflowConfig>, &mut Popup) {

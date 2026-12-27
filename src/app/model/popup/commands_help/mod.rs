@@ -1,5 +1,5 @@
-//! The keys of a table panel: all of them in the help popup, and the main ones
-//! as hints below the table.
+//! The keys of a panel: all of them in the help popup, and on a table panel the
+//! main ones as hints below the table.
 
 mod render;
 
@@ -31,15 +31,18 @@ impl Command {
     }
 }
 
-/// The keys of one panel, shown together with [`SHARED_COMMANDS`].
+/// The keys of one panel.
 #[derive(Debug)]
 pub struct PanelCommands {
     pub title: &'static str,
     pub commands: &'static [Command],
+    /// Keys the panel has in common with others, listed below its own:
+    /// [`TABLE_COMMANDS`] on a table panel.
+    pub shared: &'static [Command],
 }
 
 /// The keys that do the same on every table panel.
-const SHARED_COMMANDS: &[Command] = &[
+pub const TABLE_COMMANDS: &[Command] = &[
     Command::main("Enter", "open", "Open the selected item (also l, Right)"),
     Command::new("Esc", "Go back (also h, Left)"),
     Command::new("j / k", "Move down or up (also Down, Up)"),
