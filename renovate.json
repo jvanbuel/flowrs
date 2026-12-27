@@ -8,6 +8,12 @@
       "description": "The MSRV job pins the toolchain to rust-version in Cargo.toml, and @stable is a branch",
       "matchPackageNames": ["dtolnay/rust-toolchain"],
       "enabled": false
+    },
+    {
+      "description": "docker-compose.yaml is laid out for Airflow 2: Airflow 3 has no webserver command",
+      "matchManagers": ["docker-compose"],
+      "matchPackageNames": ["apache/airflow"],
+      "allowedVersions": "<3"
     }
   ]
 }
