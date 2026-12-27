@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.8](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.7...flowrs-tui-v0.18.8) - 2026-12-27
+
+### Added
+
+- show the keys of the logs panel with ?
+
+### Fixed
+
+- *(deps)* update rust crate mimalloc to v3 ([#878](https://github.com/jvanbuel/flowrs/pull/878))
+
+### Other
+
+- move the quickstart to Airflow 3 ([#881](https://github.com/jvanbuel/flowrs/pull/881))
+- Merge pull request #805 from jvanbuel/claude/discovery-metadata-17976710831399
+- Keep the help hint on the logs visible
+- Fix the quickstart and key descriptions in the README
+- Keep the quickstart on Airflow 2
+- Merge main into claude/discovery-metadata-17976710831399
+- Explain in the README why to use flowrs and how to try it
+- Merge remote-tracking branch 'origin/main' into claude/discovery-metadata-17976710831399
+- Add discovery metadata to the crates.io and PyPI packages
+
 ## [0.18.7](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.6...flowrs-tui-v0.18.7) - 2026-12-25
 
 ### Added

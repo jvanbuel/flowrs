@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.17.0...flowrs-airflow-v0.17.1) - 2026-12-27
+
+### Other
+
+- Merge pull request #805 from jvanbuel/claude/discovery-metadata-17976710831399
+- Merge main into claude/discovery-metadata-17976710831399
+- Add discovery metadata to the crates.io and PyPI packages
+
 ## [0.17.0](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.16.0...flowrs-airflow-v0.17.0) - 2026-12-25
 
 ### Added
