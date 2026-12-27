@@ -1,4 +1,4 @@
-use crate::app::model::popup::commands_help::{Command, PanelCommands};
+use crate::app::model::popup::commands_help::{Command, PanelCommands, TABLE_COMMANDS};
 
 pub static COMMANDS: PanelCommands = PanelCommands {
     title: "DAG keys",
@@ -7,4 +7,5 @@ pub static COMMANDS: PanelCommands = PanelCommands {
         Command::main("p", "pause", "Pause or unpause the DAG"),
         Command::main("v", "code", "Show the DAG code"),
     ],
+    shared: TABLE_COMMANDS,
 };

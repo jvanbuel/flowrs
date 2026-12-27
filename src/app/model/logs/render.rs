@@ -152,10 +152,6 @@ impl Widget for &mut LogModel {
                 });
             }
         }
-
-        if let Some(error_popup) = &self.error_popup {
-            error_popup.render(area, buffer);
-        }
     }
 }
 
@@ -175,9 +171,9 @@ impl LogModel {
                 format!(" {} matches ", data.matches.len())
             }
             _ if self.scroll_mode.is_following() => {
-                " [F]ollow: ON - auto-scrolling | /: search ".to_string()
+                " [F]ollow: ON - auto-scrolling | /: search | ?: help ".to_string()
             }
-            _ => " [F]ollow: OFF - press G to resume | /: search ".to_string(),
+            _ => " [F]ollow: OFF - press G to resume | /: search | ?: help ".to_string(),
         }
     }
 }

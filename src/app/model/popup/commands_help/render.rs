@@ -11,7 +11,7 @@ use crate::app::model::popup::centered_rect;
 use crate::ui::common::titled_popup_block;
 use crate::ui::theme::theme;
 
-use super::{Command, PanelCommands, SHARED_COMMANDS};
+use super::{Command, PanelCommands};
 
 impl PanelCommands {
     /// The main keys in one line of at most `width` columns.
@@ -19,9 +19,9 @@ impl PanelCommands {
     /// In a narrow line the panel's own keys give way first, the last one
     /// before the others.
     pub fn hints(&self, width: usize) -> Line<'static> {
-        let shared: Vec<_> = SHARED_COMMANDS.iter().filter_map(hint).collect();
+        let shared: Vec<_> = self.shared.iter().filter_map(hint).collect();
         let own: Vec<_> = self.commands.iter().filter_map(hint).collect();
-        let (open, rest) = shared.split_at(1);
+        let (open, rest) = shared.split_at(shared.len().min(1));
 
         (0..=own.len())
             .rev()
@@ -53,7 +53,7 @@ fn hint(command: &Command) -> Option<[Span<'static>; 2]> {
 impl Widget for &PanelCommands {
     fn render(self, area: Rect, buf: &mut Buffer) {
         let t = theme();
-        let all = || self.commands.iter().chain(SHARED_COMMANDS);
+        let all = || self.commands.iter().chain(self.shared);
         let key_width = all().map(|c| c.key.width()).max().unwrap_or(0);
         let line = |command: &Command| {
             Line::from(vec![
@@ -65,10 +65,10 @@ impl Widget for &PanelCommands {
             ])
         };
         let mut lines: Vec<Line> = self.commands.iter().map(line).collect();
-        if !lines.is_empty() {
+        if !lines.is_empty() && !self.shared.is_empty() {
             lines.push(Line::default());
         }
-        lines.extend(SHARED_COMMANDS.iter().map(line));
+        lines.extend(self.shared.iter().map(line));
 
         // The borders take two rows and two columns.
         let width = lines.iter().map(Line::width).max().unwrap_or(0) + 2;
@@ -86,6 +86,7 @@ impl Widget for &PanelCommands {
 
 #[cfg(test)]
 mod tests {
+    use super::super::TABLE_COMMANDS;
     use super::*;
 
     const COMMANDS: PanelCommands = PanelCommands {
@@ -95,6 +96,7 @@ mod tests {
             Command::main("p", "pause", "Pause or unpause the DAG"),
             Command::new("x", "Something rare"),
         ],
+        shared: TABLE_COMMANDS,
     };
 
     #[test]

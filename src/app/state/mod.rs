@@ -992,7 +992,7 @@ mod tests {
             Level::Dags => popup_errors(&app.dags.popup),
             Level::DagRuns => popup_errors(&app.dagruns.popup),
             Level::TaskInstances => popup_errors(&app.task_instances.popup),
-            Level::Logs => app.logs.error_popup.as_ref().map(|e| e.errors.clone()),
+            Level::Logs => popup_errors(&app.logs.popup),
         }
     }
 

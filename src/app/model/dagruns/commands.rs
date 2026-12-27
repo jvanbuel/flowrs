@@ -1,4 +1,4 @@
-use crate::app::model::popup::commands_help::{Command, PanelCommands};
+use crate::app::model::popup::commands_help::{Command, PanelCommands, TABLE_COMMANDS};
 
 pub static COMMANDS: PanelCommands = PanelCommands {
     title: "DAG run keys",
@@ -10,4 +10,5 @@ pub static COMMANDS: PanelCommands = PanelCommands {
         Command::main("d", "graph", "Show the task graph"),
         Command::new("V", "Select several rows"),
     ],
+    shared: TABLE_COMMANDS,
 };
