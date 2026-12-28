@@ -4,6 +4,7 @@ mod open_url;
 mod tests;
 
 use anyhow::Result;
+use tokio::sync::Semaphore;
 
 use flowrs_airflow::client::AirflowClient;
 use flowrs_airflow::AirflowConfig;
@@ -13,16 +14,28 @@ use crate::airflow::model::common::{
     TaskList, TaskTryGantt,
 };
 
+/// How many marks and clears are sent to one Airflow at a time.
+///
+/// Each keeps the API server busy for a while (about a second for a run of 500
+/// tasks on half a CPU). 30 at once kept such a server from answering health
+/// checks for 23 seconds, and 100 at once could lock up a larger one. Two at a
+/// time took no longer in total, so a higher limit gains nothing.
+const MAX_CONCURRENT_CHANGES: usize = 2;
+
 /// The Airflow operations the TUI uses, returning its view models.
 #[derive(Debug)]
 pub struct FlowrsClient {
     client: AirflowClient,
+    /// Held while a mark or clear is sent. Waiting for it does not count
+    /// towards the request's timeout.
+    changes: Semaphore,
 }
 
 impl FlowrsClient {
     pub fn new(config: &AirflowConfig) -> Result<Self> {
         Ok(Self {
             client: AirflowClient::new(config.clone())?,
+            changes: Semaphore::new(MAX_CONCURRENT_CHANGES),
         })
     }
 
@@ -74,6 +87,7 @@ impl FlowrsClient {
     }
 
     pub async fn mark_dag_run(&self, dag_id: &str, dag_run_id: &str, status: &str) -> Result<()> {
+        let _permit = self.changes.acquire().await?;
         Ok(self
             .client
             .patch_dag_run(dag_id, dag_run_id, status)
@@ -81,6 +95,7 @@ impl FlowrsClient {
     }
 
     pub async fn clear_dagrun(&self, dag_id: &str, dag_run_id: &str) -> Result<()> {
+        let _permit = self.changes.acquire().await?;
         Ok(self.client.post_clear_dagrun(dag_id, dag_run_id).await?)
     }
 
@@ -138,6 +153,7 @@ impl FlowrsClient {
         map_index: i64,
         status: &str,
     ) -> Result<()> {
+        let _permit = self.changes.acquire().await?;
         Ok(self
             .client
             .patch_task_instance(dag_id, dag_run_id, task_id, map_index, status)
@@ -153,6 +169,7 @@ impl FlowrsClient {
         task_id: &str,
         map_index: i64,
     ) -> Result<()> {
+        let _permit = self.changes.acquire().await?;
         Ok(self
             .client
             .post_clear_task_instance(dag_id, dag_run_id, task_id, map_index)

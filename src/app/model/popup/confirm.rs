@@ -46,6 +46,11 @@ impl ConfirmPopup {
         }
     }
 
+    /// Whether the first answer is selected: "Yes" for [`Self::yes_no`].
+    pub const fn is_first_selected(&self) -> bool {
+        self.selected == 0
+    }
+
     /// Show `warning` below the message.
     #[must_use]
     pub fn with_warning(mut self, warning: Option<String>) -> Self {

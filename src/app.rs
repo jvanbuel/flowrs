@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use crossterm::event::{KeyCode, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use events::{custom::FlowrsEvent, generator::EventGenerator};
 use flowrs_config::FlowrsConfig;
 use log::debug;
+use model::{popup::confirm::ConfirmPopup, Model};
 use ratatui::{prelude::Backend, Terminal};
 use state::App;
 use worker::Dispatcher;
@@ -90,8 +91,14 @@ where
             continue;
         }
 
-        // First check if global warning popup is showing and handle its dismissal
+        // First check if a global popup is showing: it takes every key
         if let FlowrsEvent::Key(key) = &event {
+            if app.quit_popup.is_some() {
+                if answer_quit(&mut app, key) {
+                    return Ok(());
+                }
+                continue;
+            }
             if app.warning_popup.is_some() {
                 match key.code {
                     KeyCode::Char('q') | KeyCode::Esc => {
@@ -142,16 +149,52 @@ where
         }
         if let FlowrsEvent::Key(key) = event {
             // Handle exit key events
-            if key.modifiers == KeyModifiers::CONTROL {
-                if let KeyCode::Char('c' | 'd') = key.code {
-                    return Ok(());
-                }
-            }
-            if key.code == KeyCode::Char('q') {
+            if (is_interrupt(&key) || key.code == KeyCode::Char('q'))
+                && may_quit(&mut app, dispatcher.unfinished_changes())
+            {
                 return Ok(());
             }
         }
     }
+}
+
+/// Whether `key` is Ctrl-c or Ctrl-d.
+fn is_interrupt(key: &KeyEvent) -> bool {
+    key.modifiers == KeyModifiers::CONTROL && matches!(key.code, KeyCode::Char('c' | 'd'))
+}
+
+/// Whether flowrs can quit at once. If changes have not finished, the user is
+/// asked first, since quitting drops those not sent yet.
+fn may_quit(app: &mut App, unfinished_changes: usize) -> bool {
+    let changes = match unfinished_changes {
+        0 => return true,
+        1 => "1 change has".to_string(),
+        n => format!("{n} changes have"),
+    };
+    app.quit_popup = Some(ConfirmPopup::yes_no(
+        format!("{changes} not finished and may be lost. Quit anyway?"),
+        vec![],
+    ));
+    false
+}
+
+/// Hand `key` to the quit popup. Returns whether to quit; a second Ctrl-c or
+/// Ctrl-d does so whatever is selected.
+fn answer_quit(app: &mut App, key: &KeyEvent) -> bool {
+    let Some(popup) = &mut app.quit_popup else {
+        return false;
+    };
+    if is_interrupt(key) {
+        return true;
+    }
+    match key.code {
+        KeyCode::Enter if popup.is_first_selected() => return true,
+        KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') => app.quit_popup = None,
+        _ => {
+            popup.update(&FlowrsEvent::Key(*key), app.navigation.path());
+        }
+    }
+    false
 }
 
 /// The environment the user is in, if the config file names another one or
@@ -206,6 +249,33 @@ mod tests {
         }
         app.leave_unusable_server(&HashMap::new());
         app
+    }
+
+    /// Whether flowrs quits when `keys` are pressed in the quit popup, and
+    /// whether the popup is still open.
+    fn after_asking(keys: &[KeyEvent]) -> (bool, bool) {
+        let mut app = started_with(None);
+        assert!(!may_quit(&mut app, 3), "should ask first");
+        let quits = keys.iter().any(|key| answer_quit(&mut app, key));
+        (quits, app.quit_popup.is_some())
+    }
+
+    #[test]
+    fn quitting_asks_first_only_while_changes_are_unfinished() {
+        let mut app = started_with(None);
+        assert!(may_quit(&mut app, 0));
+        assert!(app.quit_popup.is_none());
+
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        let enter = key(KeyCode::Enter);
+        // "No" is selected at first.
+        assert_eq!(after_asking(&[enter]), (false, false));
+        assert_eq!(after_asking(&[key(KeyCode::Esc)]), (false, false));
+        assert_eq!(after_asking(&[key(KeyCode::Char('q'))]), (false, false));
+        assert_eq!(after_asking(&[key(KeyCode::Char('x'))]), (false, true));
+        assert!(after_asking(&[key(KeyCode::Left), enter]).0);
+        assert!(after_asking(&[ctrl_c]).0);
     }
 
     #[test]

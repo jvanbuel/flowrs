@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::DagRunModel;
 use crate::app::model::dags::DagModel;
+use crate::app::model::popup::confirm::ConfirmPopup;
 use crate::app::model::popup::warning::WarningPopup;
 use crate::app::model::Panel;
 use crate::app::navigation::{Level, Move, Navigation, Path, Selection};
@@ -45,6 +46,8 @@ pub struct App {
     pub throbber_state: ThrobberState,
     /// Global warning popup shown on startup (e.g., legacy config conflict)
     pub warning_popup: Option<WarningPopup>,
+    /// Asks whether to quit while changes have not finished
+    pub quit_popup: Option<ConfirmPopup>,
     /// Whether the terminal window has focus (used to pause refreshes when unfocused)
     pub focused: bool,
 }
@@ -91,6 +94,7 @@ impl App {
             ticks_since_poll: poll_tick_multiplier,
             throbber_state: ThrobberState::default(),
             warning_popup,
+            quit_popup: None,
             focused: true,
         };
         // Startup errors (such as a managed service that could not be
