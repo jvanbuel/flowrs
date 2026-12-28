@@ -2,103 +2,16 @@
 
 mod common;
 
-use std::io::{Read, Write};
-use std::num::NonZero;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::path::Path;
 
+use common::tui::Tui;
 use common::{create_test_client, should_run_for_api_version, test_server};
 use flowrs_config::{AirflowVersion, ConfigPaths, FlowrsConfig, Theme};
 use flowrs_tui::airflow::client::FlowrsClient;
 use flowrs_tui::airflow::model::common::DagRunState;
-use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 
 /// An example DAG, paused as every new DAG is, so its runs stay as they are.
 const DAG: &str = "example_bash_operator";
-
-/// flowrs running in a terminal of its own.
-struct Tui {
-    screen: Arc<Mutex<vt100::Parser>>,
-    keyboard: Box<dyn Write + Send>,
-    process: Box<dyn Child + Send + Sync>,
-    /// Holds the password of the server, so it goes when the test ends.
-    config: PathBuf,
-    /// Closing the terminal would end flowrs.
-    _terminal: Box<dyn MasterPty + Send>,
-}
-
-/// The size of the terminal.
-const ROWS: NonZero<u16> = NonZero::new(40).unwrap();
-const COLUMNS: NonZero<u16> = NonZero::new(160).unwrap();
-
-impl Tui {
-    fn start(config: PathBuf) -> Self {
-        let size = PtySize {
-            rows: ROWS.get(),
-            cols: COLUMNS.get(),
-            ..PtySize::default()
-        };
-        let terminal = native_pty_system().openpty(size).unwrap();
-        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_flowrs"));
-        command.args(["run", "--file"]);
-        command.arg(&config);
-        command.env("TERM", "xterm-256color");
-        let process = terminal.slave.spawn_command(command).unwrap();
-
-        let screen = Arc::new(Mutex::new(vt100::Parser::new(ROWS, COLUMNS, 0)));
-        let mut output = terminal.master.try_clone_reader().unwrap();
-        let drawn = Arc::clone(&screen);
-        std::thread::spawn(move || {
-            let mut buffer = [0; 4096];
-            while let Ok(read @ 1..) = output.read(&mut buffer) {
-                drawn.lock().unwrap().process(&buffer[..read]);
-            }
-        });
-        Self {
-            screen,
-            keyboard: terminal.master.take_writer().unwrap(),
-            process,
-            config,
-            _terminal: terminal.master,
-        }
-    }
-
-    fn press(&mut self, keys: &str) {
-        self.keyboard.write_all(keys.as_bytes()).unwrap();
-        self.keyboard.flush().unwrap();
-    }
-
-    fn contents(&self) -> String {
-        self.screen.lock().unwrap().screen().contents()
-    }
-
-    /// Wait until the screen is as `expected` says, and fail with what it
-    /// shows if that takes too long.
-    fn wait_until(&self, what: &str, expected: impl Fn(&str) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !expected(&self.contents()) {
-            assert!(
-                Instant::now() < deadline,
-                "never showed {what}:\n{}",
-                self.contents()
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    fn wait_for(&self, text: &str) {
-        self.wait_until(text, |screen| screen.contains(text));
-    }
-}
-
-impl Drop for Tui {
-    fn drop(&mut self) {
-        // It has already ended if the test got to the last step.
-        let _ = self.process.kill();
-        let _ = std::fs::remove_file(&self.config);
-    }
-}
 
 /// Add `count` runs of [`DAG`] that ended in `state`.
 async fn add_runs(client: &FlowrsClient, count: usize, state: DagRunState) {
@@ -171,12 +84,7 @@ async fn find_and_mark_failed_runs(version: AirflowVersion) {
     // The column shows the start of the id, which has the time to 10 ms.
     tui.wait_for(&loaded.last().unwrap().dag_run_id[..30]);
 
-    tui.press("q");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while tui.process.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "flowrs did not quit");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    tui.quit();
 }
 
 #[tokio::test]
