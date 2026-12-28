@@ -20,7 +20,8 @@ pub mod theme;
 pub const TIME_FORMAT: &str = "[year]-[month]-[day] [hour]:[minute]:[second]";
 
 pub fn draw_ui(f: &mut Frame, app: &mut App, is_loading: bool) {
-    if app.ticks <= 10 {
+    // The quit popup takes every key, so it must not stay hidden.
+    if app.ticks <= 10 && app.quit_popup.is_none() {
         render_init_screen(f, app.ticks);
         return;
     }
@@ -105,5 +106,26 @@ pub fn draw_ui(f: &mut Frame, app: &mut App, is_loading: bool) {
     }
     if let Some(quit_popup) = &app.quit_popup {
         quit_popup.render(panel_area, f.buffer_mut());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use flowrs_config::FlowrsConfig;
+    use ratatui::{backend::TestBackend, Terminal};
+
+    use super::*;
+    use crate::app::model::popup::confirm::ConfirmPopup;
+
+    #[test]
+    fn the_quit_popup_shows_during_the_start_screen() {
+        let mut app = App::new(FlowrsConfig::parse_toml("").unwrap());
+        app.quit_popup = Some(ConfirmPopup::yes_no("Quit anyway?", vec![]));
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+
+        terminal.draw(|f| draw_ui(f, &mut app, false)).unwrap();
+
+        let screen = terminal.backend().to_string();
+        assert!(screen.contains("Quit anyway?"), "{screen}");
     }
 }
