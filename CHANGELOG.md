@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.9](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.8...flowrs-tui-v0.18.9) - 2026-12-28
+
+### Fixed
+
+- do not quit on a held Ctrl-c while changes are unfinished ([#887](https://github.com/jvanbuel/flowrs/pull/887))
+- send marks and clears two at a time ([#884](https://github.com/jvanbuel/flowrs/pull/884))
+
+### Other
+
+- *(deps)* update dependency macos to v26 ([#885](https://github.com/jvanbuel/flowrs/pull/885))
+- build both macOS wheels on the Intel runner ([#883](https://github.com/jvanbuel/flowrs/pull/883))
+
 ## [0.18.8](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.7...flowrs-tui-v0.18.8) - 2026-12-27
 
 ### Added
