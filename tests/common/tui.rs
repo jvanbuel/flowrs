@@ -46,12 +46,17 @@ impl Tui {
         let replies = Arc::clone(&keyboard);
         std::thread::spawn(move || {
             let mut buffer = [0; 4096];
+            let mut unanswered = Vec::new();
             while let Ok(read @ 1..) = output.read(&mut buffer) {
                 // A Windows pseudo-terminal asks where the cursor is when it
-                // starts, and shows nothing until it gets an answer.
-                if buffer[..read].windows(4).any(|bytes| bytes == b"\x1b[6n") {
+                // starts, and shows nothing until it gets an answer. The
+                // question may be split over two reads.
+                unanswered.extend_from_slice(&buffer[..read]);
+                if unanswered.windows(4).any(|bytes| bytes == b"\x1b[6n") {
                     let _ = replies.lock().unwrap().write_all(b"\x1b[1;1R");
+                    unanswered.clear();
                 }
+                unanswered.drain(..unanswered.len().saturating_sub(3));
                 drawn.lock().unwrap().process(&buffer[..read]);
             }
         });
@@ -92,14 +97,18 @@ impl Tui {
         self.wait_until(text, |screen| screen.contains(text));
     }
 
-    /// Press `q` and wait until flowrs has ended.
+    /// Press `q` and wait until flowrs has ended without an error.
     pub fn quit(&mut self) {
         self.press("q");
         let deadline = Instant::now() + Duration::from_secs(10);
-        while self.process.try_wait().unwrap().is_none() {
+        let status = loop {
+            if let Some(status) = self.process.try_wait().unwrap() {
+                break status;
+            }
             assert!(Instant::now() < deadline, "flowrs did not quit");
             std::thread::sleep(Duration::from_millis(50));
-        }
+        };
+        assert!(status.success(), "flowrs ended with {status:?}");
     }
 }
 
