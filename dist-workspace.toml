@@ -21,3 +21,9 @@ install-path = "CARGO_HOME"
 install-updater = true
 
 allow-dirty = ["ci"]
+
+# Jobs for arm64 macOS runners often get none and are cancelled after 15
+# minutes, which stops the release. Build that binary on Intel instead.
+[dist.github-custom-runners.aarch64-apple-darwin]
+runner = "macos-15-intel"
+host = "x86_64-apple-darwin"
