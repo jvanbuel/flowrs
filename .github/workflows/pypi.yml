@@ -60,15 +60,13 @@ jobs:
 
   macos:
     name: Wheel (macOS ${{ matrix.target }})
-    runs-on: ${{ matrix.runner }}
+    # Both wheels are built on Intel: jobs for arm64 runners often got none and
+    # were cancelled after 15 minutes, which skips the publish step.
+    runs-on: macos-15-intel
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-latest
-            target: aarch64
-          - runner: macos-15-intel
-            target: x86_64
+        target: [aarch64, x86_64]
     steps:
       - uses: actions/checkout@v7
       - name: Build wheel
@@ -104,7 +102,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # The arm64 wheel is not tested here: that needs an arm64 runner.
+        os: [ubuntu-latest, macos-15-intel]
     env:
       UV_TOOL_BIN_DIR: ${{ github.workspace }}/tool-bin
     steps:
