@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn check_helper_command_rejects_a_command_that_fails_even_if_it_prints() {
         let auth = AirflowAuth::Token(TokenSource::Command {
-            cmd: "echo tok; exit 3".to_string(),
+            cmd: "echo tok && exit 3".to_string(),
         });
         let error = check_helper_command(&auth).unwrap_err().to_string();
         assert!(error.contains("exit code Some(3)"), "got: {error}");
@@ -173,7 +173,7 @@ mod tests {
     #[test]
     fn check_helper_command_rejects_a_command_that_prints_nothing() {
         let auth = AirflowAuth::Cookie(CookieAuth::Command {
-            cmd: "true".to_string(),
+            cmd: "exit 0".to_string(),
         });
         let error = check_helper_command(&auth).unwrap_err().to_string();
         assert!(error.contains("printed nothing"), "got: {error}");
