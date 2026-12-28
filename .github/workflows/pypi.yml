@@ -62,7 +62,7 @@ jobs:
     name: Wheel (macOS ${{ matrix.target }})
     # Both wheels are built on Intel: jobs for arm64 runners often got none and
     # were cancelled after 15 minutes, which skips the publish step.
-    runs-on: macos-15-intel
+    runs-on: macos-26-intel
     strategy:
       fail-fast: false
       matrix:
