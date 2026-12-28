@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.10](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.9...flowrs-tui-v0.18.10) - 2026-12-28
+
+### Other
+
+- build the arm64 macOS release on an Intel runner ([#888](https://github.com/jvanbuel/flowrs/pull/888))
+
 ## [0.18.9](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.8...flowrs-tui-v0.18.9) - 2026-12-28
 
 ### Fixed
