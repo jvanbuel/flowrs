@@ -568,6 +568,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refresh_keeps_marks_that_are_still_waiting_to_be_sent() {
+        let server = MockServer::start().await;
+        let runs: Vec<Value> = (0..5)
+            .map(|i| json!({ "dag_id": "etl", "dag_run_id": format!("run_{i}"), "state": "failed", "run_type": "manual", "external_trigger": true }))
+            .collect();
+        let runs = json!({ "dag_runs": runs, "total_entries": 5 });
+        answer("GET", "dags/etl/dagRuns", 200, runs, Duration::ZERO)
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({}))
+                    .set_delay(Duration::from_millis(400)),
+            )
+            .mount(&server)
+            .await;
+        let mut app = app_for(&server);
+        let mut dispatcher = Dispatcher::default();
+        let dag_id = DagId::from("etl");
+        let refresh = || Refresh::DagRuns {
+            dag_id: "etl".into(),
+        };
+        dispatcher.send(&mut app, refresh());
+        finish(&mut dispatcher, &mut app).await;
+        let marked = |app: &App| {
+            let runs = app.environment_state.dag_runs("prod", &dag_id).unwrap();
+            runs.iter()
+                .filter(|run| run.state == DagRunState::Success)
+                .count()
+        };
+        assert_eq!(marked(&app), 0);
+
+        for i in 0..5 {
+            dispatcher.send(
+                &mut app,
+                Action::MarkDagRun {
+                    run: DagRunKey::new("etl", format!("run_{i}").as_str()),
+                    status: DagRunState::Success,
+                },
+            );
+        }
+        dispatcher.send(&mut app, refresh());
+        let refreshed = dispatcher.next_result().await.unwrap();
+        assert!(matches!(refreshed.1, Outcome::Fetched(..)));
+        dispatcher.deliver(&mut app, refreshed);
+
+        // The server still says "failed" for all five.
+        assert_eq!(dispatcher.unfinished_changes(), 5);
+        assert_eq!(marked(&app), 5);
+
+        // Once the marks are confirmed, the next refresh decides again.
+        finish(&mut dispatcher, &mut app).await;
+        assert_eq!(marked(&app), 5);
+        dispatcher.send(&mut app, refresh());
+        finish(&mut dispatcher, &mut app).await;
+        assert_eq!(marked(&app), 0);
+    }
+
+    #[tokio::test]
     async fn a_new_state_filter_fetches_runs_while_the_old_refresh_is_running() {
         let server = MockServer::start().await;
         let runs = json!({ "dag_runs": [], "total_entries": 0 });

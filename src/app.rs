@@ -178,15 +178,12 @@ fn may_quit(app: &mut App, unfinished_changes: usize) -> bool {
     false
 }
 
-/// Hand `key` to the quit popup. Returns whether to quit; a second Ctrl-c or
-/// Ctrl-d does so whatever is selected.
+/// Hand `key` to the quit popup. Returns whether to quit, which only "Yes" does:
+/// holding Ctrl-c sends it again, so a second one may not be meant as an answer.
 fn answer_quit(app: &mut App, key: &KeyEvent) -> bool {
     let Some(popup) = &mut app.quit_popup else {
         return false;
     };
-    if is_interrupt(key) {
-        return true;
-    }
     match key.code {
         KeyCode::Enter if popup.is_first_selected() => return true,
         KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') => app.quit_popup = None,
@@ -275,7 +272,8 @@ mod tests {
         assert_eq!(after_asking(&[key(KeyCode::Char('q'))]), (false, false));
         assert_eq!(after_asking(&[key(KeyCode::Char('x'))]), (false, true));
         assert!(after_asking(&[key(KeyCode::Left), enter]).0);
-        assert!(after_asking(&[ctrl_c]).0);
+        // Holding Ctrl-c sends it again: that is no answer.
+        assert_eq!(after_asking(&[ctrl_c]), (false, true));
     }
 
     #[test]
