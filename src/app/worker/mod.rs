@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::state::environment_state::{FetchTicket, RunWindow};
@@ -71,6 +71,9 @@ pub struct Dispatcher {
     tasks: JoinSet<()>,
     /// The running refreshes, of each only the latest.
     in_flight: HashMap<Id, Running>,
+    /// The marks and clears that have not finished: only a few are sent at a
+    /// time, so of many most are waiting.
+    changes: HashSet<Id>,
     /// Unbounded, so a handler never waits for the event loop.
     results_tx: UnboundedSender<RequestResult>,
     results_rx: UnboundedReceiver<RequestResult>,
@@ -82,6 +85,7 @@ impl Default for Dispatcher {
         Self {
             tasks: JoinSet::new(),
             in_flight: HashMap::new(),
+            changes: HashSet::new(),
             results_tx,
             results_rx,
         }
@@ -142,6 +146,13 @@ impl Dispatcher {
         !self.tasks.is_empty()
     }
 
+    /// How many marks and clears would be lost, or left unconfirmed, by
+    /// quitting now.
+    pub fn unfinished_changes(&mut self) -> usize {
+        self.remove_finished();
+        self.changes.len()
+    }
+
     /// Wait for the next result. Cancelling this loses none.
     pub async fn next_result(&mut self) -> Option<RequestResult> {
         self.results_rx.recv().await
@@ -171,6 +182,7 @@ impl Dispatcher {
                 }
             };
             self.in_flight.remove(&id);
+            self.changes.remove(&id);
         }
     }
 
@@ -272,7 +284,8 @@ impl Dispatcher {
                 tasks.spawn(dagruns::handle_trigger_dag_run(context, dag_id, conf));
             }
             Action::ClearDagRun { run } => {
-                tasks.spawn(dagruns::handle_clear_dag_run(context, run));
+                let task = tasks.spawn(dagruns::handle_clear_dag_run(context, run));
+                self.changes.insert(task.id());
             }
             Action::MarkDagRun { run, status } => {
                 let patch = app.patch(
@@ -282,13 +295,15 @@ impl Dispatcher {
                         state: status.clone(),
                     },
                 );
-                tasks.spawn(dagruns::handle_mark_dag_run(context, run, status, patch));
+                let task = tasks.spawn(dagruns::handle_mark_dag_run(context, run, status, patch));
+                self.changes.insert(task.id());
             }
             Action::ClearTaskInstance { task_instance } => {
-                tasks.spawn(taskinstances::handle_clear_task_instance(
+                let task = tasks.spawn(taskinstances::handle_clear_task_instance(
                     context,
                     task_instance,
                 ));
+                self.changes.insert(task.id());
             }
             Action::MarkTaskInstance {
                 task_instance,
@@ -301,12 +316,13 @@ impl Dispatcher {
                         state: status.clone(),
                     },
                 );
-                tasks.spawn(taskinstances::handle_mark_task_instance(
+                let task = tasks.spawn(taskinstances::handle_mark_task_instance(
                     context,
                     task_instance,
                     status,
                     patch,
                 ));
+                self.changes.insert(task.id());
             }
             // Opening a browser can block.
             Action::OpenItem(item) => {
@@ -327,12 +343,12 @@ mod tests {
     use flowrs_config::FlowrsConfig;
     use serde_json::{json, Value};
     use tokio::time::sleep;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{any, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
     use crate::airflow::model::common::{
-        Dag, DagId, DagRunKey, TaskInstance, TaskInstanceKey, TaskInstanceState,
+        Dag, DagId, DagRunKey, DagRunState, TaskInstance, TaskInstanceKey, TaskInstanceState,
     };
     use crate::app::events::custom::FlowrsEvent;
     use crate::app::model::Popup;
@@ -505,6 +521,50 @@ mod tests {
         finish(&mut dispatcher, &mut app).await;
         assert!(!app.dags.table.all()[0].is_paused);
         assert!(matches!(app.dags.popup, Popup::Error(_)));
+    }
+
+    #[tokio::test]
+    async fn changes_to_many_rows_are_sent_two_at_a_time() {
+        let run = |i| DagRunKey::new("etl", format!("run_{i}").as_str());
+        let task = |i| TaskInstanceKey::new(run(i), "load", -1);
+        let changes: [(&str, &dyn Fn(usize) -> Action); 4] = [
+            ("mark runs", &|i| Action::MarkDagRun {
+                run: run(i),
+                status: DagRunState::Success,
+            }),
+            ("clear runs", &|i| Action::ClearDagRun { run: run(i) }),
+            ("mark tasks", &|i| Action::MarkTaskInstance {
+                task_instance: task(i),
+                status: TaskInstanceState::Success,
+            }),
+            ("clear tasks", &|i| Action::ClearTaskInstance {
+                task_instance: task(i),
+            }),
+        ];
+        for (name, change) in changes {
+            let server = MockServer::start().await;
+            Mock::given(any())
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({}))
+                        .set_delay(Duration::from_millis(400)),
+                )
+                .mount(&server)
+                .await;
+            let mut app = app_for(&server);
+            let mut dispatcher = Dispatcher::default();
+
+            for i in 0..5 {
+                dispatcher.send(&mut app, change(i));
+            }
+            sleep(Duration::from_millis(200)).await;
+            assert_eq!(requests_received(&server).await, 2, "{name}");
+            assert_eq!(dispatcher.unfinished_changes(), 5, "{name}");
+
+            finish(&mut dispatcher, &mut app).await;
+            assert_eq!(requests_received(&server).await, 5, "{name}");
+            assert_eq!(dispatcher.unfinished_changes(), 0, "{name}");
+        }
     }
 
     #[tokio::test]

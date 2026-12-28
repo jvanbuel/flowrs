@@ -103,4 +103,7 @@ pub fn draw_ui(f: &mut Frame, app: &mut App, is_loading: bool) {
     if let Some(warning_popup) = &app.warning_popup {
         warning_popup.render(panel_area, f.buffer_mut());
     }
+    if let Some(quit_popup) = &app.quit_popup {
+        quit_popup.render(panel_area, f.buffer_mut());
+    }
 }
