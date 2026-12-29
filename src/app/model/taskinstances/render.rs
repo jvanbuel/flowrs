@@ -31,9 +31,14 @@ impl TaskInstanceModel {
         let table_inner_width = content_area.width.saturating_sub(2); // Subtract borders
         let gantt_width = (table_inner_width / 2).max(10);
 
+        let duration = if self.table.is_longest_first() {
+            "Duration ↓"
+        } else {
+            "Duration"
+        };
         let columns = [
             ("Task ID", Constraint::Fill(1)),
-            ("Duration", Constraint::Length(10)),
+            (duration, Constraint::Length(10)),
             ("State", Constraint::Length(5)),
             ("Tries", Constraint::Length(5)),
             ("Gantt", Constraint::Length(gantt_width)),

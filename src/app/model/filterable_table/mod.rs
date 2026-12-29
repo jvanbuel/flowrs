@@ -9,8 +9,11 @@
 
 mod render;
 
+use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::widgets::TableState;
@@ -27,10 +30,13 @@ use super::{KeyResult, StatefulTable};
 /// (`items`, `current`, ...) and never see the index representation.
 #[derive(Debug, Clone)]
 pub struct FilterableTable<T> {
-    /// Canonical items, in display order; shared with the environment cache.
+    /// Canonical items, in display order unless `longest_first` is set; shared
+    /// with the environment cache.
     all: Arc<[T]>,
     /// Indices into `all` that pass the filter, with the table selection state.
     view: StatefulTable<usize>,
+    /// Set while the view shows the longest items first: how long an item took.
+    longest_first: Option<fn(&T) -> Option<Duration>>,
     /// Filter state machine with autocomplete.
     filter: FilterStateMachine,
     /// Anchor position for visual selection; `Some` means visual mode is active.
@@ -76,6 +82,7 @@ impl<T: Filterable> FilterableTable<T> {
         Self {
             all: Arc::default(),
             view: StatefulTable::new(Vec::new()),
+            longest_first: None,
             filter: FilterStateMachine::new(T::primary_field()),
             visual_anchor: None,
             select_first_row: false,
@@ -92,7 +99,8 @@ impl<T: Filterable> FilterableTable<T> {
     /// Replace all items and recompute the filtered view. The cursor stays
     /// on the row it was on, wherever that row now is; if that row is gone,
     /// it keeps its position, clamped to the last row. A visual selection
-    /// follows its rows the same way, and ends if either end row is gone.
+    /// follows its rows the same way, and ends if it would cover other rows
+    /// than before.
     pub fn set_items(&mut self, items: impl Into<Arc<[T]>>) {
         self.refresh_view(|table| {
             table.all = items.into();
@@ -114,6 +122,7 @@ impl<T: Filterable> FilterableTable<T> {
     /// at [`Self::set_items`].
     fn refresh_view(&mut self, change: impl FnOnce(&mut Self)) {
         let current_key = self.current().map(Filterable::row_key);
+        let selected_before = self.visual_row_keys();
         let anchor_key = self
             .visual_anchor
             .and_then(|anchor| self.item_at(anchor))
@@ -122,8 +131,6 @@ impl<T: Filterable> FilterableTable<T> {
         self.apply_filter();
         let followed =
             current_key.and_then(|key| self.items().position(|item| item.row_key() == key));
-        // A visual selection keeps both of its end rows; if either is gone it
-        // would cover rows the user did not pick, so it ends instead.
         if self.visual_anchor.is_some() {
             let anchor =
                 anchor_key.and_then(|key| self.items().position(|item| item.row_key() == key));
@@ -139,6 +146,38 @@ impl<T: Filterable> FilterableTable<T> {
                 .state
                 .select((!self.is_empty()).then_some(position));
         }
+        // Rows can move in or out between the two ends, for example when a
+        // running task overtakes another while sorted by duration. A clear or
+        // mark would then hit rows the user did not pick, so the selection ends.
+        if self.visual_row_keys() != selected_before {
+            self.visual_anchor = None;
+        }
+    }
+
+    /// The keys of the rows in the visual selection, in no particular order.
+    fn visual_row_keys(&self) -> HashSet<String> {
+        self.visual_selection()
+            .into_iter()
+            .flatten()
+            .filter_map(|position| self.item_at(position))
+            .map(Filterable::row_key)
+            .collect()
+    }
+
+    /// Show the items that took longest first, by `duration`, or go back to
+    /// the order of the items. Items without a duration go last.
+    pub fn toggle_longest_first(&mut self, duration: fn(&T) -> Option<Duration>) {
+        self.refresh_view(|table| {
+            table.longest_first = match table.longest_first {
+                Some(_) => None,
+                None => Some(duration),
+            };
+        });
+    }
+
+    /// Whether the longest items are shown first.
+    pub fn is_longest_first(&self) -> bool {
+        self.longest_first.is_some()
     }
 
     /// Suggest the values present in the items when the user types a filter.
@@ -211,10 +250,17 @@ impl<T: Filterable> FilterableTable<T> {
         &self.all
     }
 
-    /// Recompute the filtered view from the current filter conditions.
+    /// Recompute the filtered view from the current filter conditions and sort.
     pub fn apply_filter(&mut self) {
         let conditions = self.filter.active_conditions();
         self.view.items = filter_items(&self.all, &conditions);
+        if let Some(duration) = self.longest_first {
+            let all = &self.all;
+            // Cached, since the duration of a running item changes while sorting.
+            self.view
+                .items
+                .sort_by_cached_key(|&i| Reverse(all.get(i).and_then(duration)));
+        }
         if self.select_first_row && !self.view.items.is_empty() {
             self.view.state.select(Some(0));
             self.select_first_row = false;
@@ -812,6 +858,59 @@ mod tests {
         table.set_items(rows(&["a", "b", "c"]));
 
         assert_eq!(selected(&table), ["a", "b", "c"]);
+    }
+
+    /// Reads the duration in seconds from the status.
+    fn seconds(item: &TestItem) -> Option<Duration> {
+        item.status.parse().ok().map(Duration::from_secs)
+    }
+
+    fn timed(items: &[(&str, &str)]) -> Vec<TestItem> {
+        items
+            .iter()
+            .map(|(id, status)| TestItem {
+                id: (*id).to_string(),
+                status: (*status).to_string(),
+            })
+            .collect()
+    }
+
+    fn ids(table: &FilterableTable<TestItem>) -> Vec<&str> {
+        table.items().map(|item| item.id.as_str()).collect()
+    }
+
+    #[test]
+    fn longest_first_puts_items_without_a_duration_last_and_keeps_ties_in_order() {
+        let mut table = FilterableTable::new();
+        table.set_items(timed(&[("a", ""), ("b", "5"), ("c", "90"), ("d", "5")]));
+        table.state_mut().select(Some(1));
+
+        table.toggle_longest_first(seconds);
+        assert_eq!(ids(&table), ["c", "b", "d", "a"]);
+        assert_eq!(current_id(&table).as_deref(), Some("b"));
+
+        table.set_items(timed(&[("a", "7"), ("b", "5"), ("c", "90"), ("d", "6")]));
+        assert_eq!(ids(&table), ["c", "a", "d", "b"], "after a refresh");
+        assert_eq!(current_id(&table).as_deref(), Some("b"));
+
+        table.toggle_longest_first(seconds);
+        assert_eq!(ids(&table), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn a_visual_selection_ends_when_another_row_moves_into_it() {
+        let mut table = FilterableTable::new();
+        table.set_items(timed(&[("a", "30"), ("b", "20"), ("c", "10")]));
+        table.toggle_longest_first(seconds);
+        table.state_mut().select(Some(0));
+        table.handle_visual_mode_key(KeyCode::Char('V'));
+        table.state_mut().select(Some(1));
+        assert_eq!(selected(&table), ["a", "b"]);
+
+        table.set_items(timed(&[("a", "30"), ("b", "20"), ("c", "25")]));
+
+        assert_eq!(table.visual_selection(), None);
+        assert_eq!(selected(&table), ["b"]);
     }
 
     #[test]

@@ -134,6 +134,7 @@ Press `?` on any panel to see its keys.
 | DAG runs, task instances | `m` | Mark with a new state (success, failed, ...) |
 | DAG runs, task instances | `V` | Visual selection, to act on many rows at once |
 | DAG runs, task instances | `d` | Show the DAG's task dependency graph |
+| Task instances | `s` | Sort by duration, longest first / back to graph order |
 | Logs | `h` / `l` | Previous / next try |
 | Logs | `/`, `n`, `N` | Search, next match, previous match |
 | Logs | `gg`, `G` | Jump to the top / bottom |
