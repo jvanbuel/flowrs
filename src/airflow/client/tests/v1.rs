@@ -245,7 +245,7 @@ async fn count_failed_runs_reads_the_total_of_the_last_day() {
     let (_, ended_after) = query.find(|(name, _)| name == "end_date_gte").unwrap();
     let ended_after = chrono::DateTime::parse_from_rfc3339(&ended_after).unwrap();
     let age = chrono::Utc::now().signed_duration_since(ended_after);
-    assert_eq!(age.num_hours(), 24);
+    assert_eq!(age.num_minutes(), 24 * 60);
 }
 
 #[tokio::test]

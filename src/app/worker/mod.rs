@@ -868,21 +868,23 @@ mod tests {
             app.environment_state.connect(server).unwrap();
         }
         let mut dispatcher = Dispatcher::default();
-        let row = |app: &mut App, name: &str| {
+        // The last cell before the border.
+        let count_of = |app: &mut App, name: &str| {
             let area = Rect::new(0, 0, 120, 8);
             let mut buf = Buffer::empty(area);
             app.configs.render(area, &mut buf);
             let cells: Vec<&str> = buf.content().iter().map(Cell::symbol).collect();
             let rows = cells.chunks(120).map(<[&str]>::concat);
-            rows.into_iter().find(|row| row.contains(name)).unwrap()
+            let row = rows.into_iter().find(|row| row.contains(name)).unwrap();
+            row.split_whitespace().nth_back(1).unwrap().to_string()
         };
 
         dispatcher.send(&mut app, Refresh::FailedRuns);
-        assert!(row(&mut app, "prod").contains("..."));
+        assert_eq!(count_of(&mut app, "prod"), "...");
         finish(&mut dispatcher, &mut app).await;
 
-        assert!(row(&mut app, "prod").contains("312"));
-        assert!(row(&mut app, "dev").contains("error"));
+        assert_eq!(count_of(&mut app, "prod"), "312");
+        assert_eq!(count_of(&mut app, "dev"), "error");
         assert!(matches!(app.configs.popup, Popup::None), "no error popup");
     }
 
