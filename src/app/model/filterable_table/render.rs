@@ -68,6 +68,7 @@ impl<T: Filterable> FilterableTable<T> {
 
         let table = Table::new(rows, columns.map(|(_, width)| width))
             .header(header)
+            .column_spacing(self.column_spacing)
             .block(block)
             .row_highlight_style(t.selected_row_style);
         StatefulWidget::render(table, area, buf, self.state_mut());

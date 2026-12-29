@@ -46,6 +46,8 @@ pub struct FilterableTable<T> {
     select_first_row: bool,
     /// Whether the items are known; until then, an empty table is loading.
     loaded: bool,
+    /// Blank cells between two columns.
+    column_spacing: u16,
     /// Shown in the status line, such as how many rows are not loaded.
     note: Option<String>,
     /// Shown when no row is in view, instead of the usual reason.
@@ -87,6 +89,7 @@ impl<T: Filterable> FilterableTable<T> {
             visual_anchor: None,
             select_first_row: false,
             loaded: false,
+            column_spacing: 1,
             note: None,
             empty_note: None,
             more: MoreRows::None,
@@ -212,6 +215,11 @@ impl<T: Filterable> FilterableTable<T> {
     pub fn set_notes(&mut self, note: Option<String>, empty: Option<String>) {
         self.note = note;
         self.empty_note = empty;
+    }
+
+    /// Set how many blank cells there are between two columns.
+    pub fn set_column_spacing(&mut self, spacing: u16) {
+        self.column_spacing = spacing;
     }
 
     /// Set whether the server has more rows after the last one.
