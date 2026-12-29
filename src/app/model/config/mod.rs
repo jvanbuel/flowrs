@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Rect};
@@ -17,6 +19,9 @@ pub struct ConfigModel {
     pub table: FilterableTable<AirflowConfig>,
     /// Unified popup state (error, commands, or none for this model)
     pub popup: Popup,
+    /// How many runs failed in the last 24 hours, by environment name; `None`
+    /// if that could not be read, and missing until it is known.
+    pub failed_runs: HashMap<String, Option<i64>>,
 }
 
 impl ConfigModel {
@@ -27,6 +32,7 @@ impl ConfigModel {
         Self {
             table,
             popup: Popup::None,
+            failed_runs: HashMap::new(),
         }
     }
 
@@ -75,9 +81,10 @@ impl TablePanel for ConfigModel {
     fn draw_table(&mut self, area: Rect, buf: &mut Buffer) {
         let columns = [
             ("Name", Constraint::Percentage(20)),
-            ("Endpoint", Constraint::Percentage(55)),
+            ("Endpoint", Constraint::Fill(1)),
             ("Managed", Constraint::Percentage(15)),
-            ("Version", Constraint::Min(8)),
+            ("Version", Constraint::Length(8)),
+            ("Failed 24h", Constraint::Length(10)),
         ];
         self.table
             .render_rows(area, buf, Self::COMMANDS, columns, |item| {
@@ -92,6 +99,11 @@ impl TablePanel for ConfigModel {
                     Line::from(match item.version {
                         flowrs_config::AirflowVersion::V2 => "v2",
                         flowrs_config::AirflowVersion::V3 => "v3",
+                    }),
+                    Line::from(match self.failed_runs.get(&item.name) {
+                        Some(Some(count)) => count.to_string(),
+                        Some(None) => "error".to_string(),
+                        None => "...".to_string(),
                     }),
                 ]
             });

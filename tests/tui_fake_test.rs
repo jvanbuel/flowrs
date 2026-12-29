@@ -78,6 +78,13 @@ async fn test_keys_act_once_and_the_token_helper_runs() {
         json!({ "dags": [], "total_entries": 0 }),
     )
     .await;
+    // Asked of every environment, whichever is open.
+    answer(
+        &server,
+        "/api/v1/dags/~/dagRuns",
+        json!({ "dag_runs": [], "total_entries": 312 }),
+    )
+    .await;
     for dag_id in dag_ids {
         answer(
             &server,
@@ -108,6 +115,9 @@ async fn test_keys_act_once_and_the_token_helper_runs() {
 
     let mut tui = Tui::start(path);
     tui.wait_for("Enter open");
+    tui.wait_until("three counts of failed runs", |screen| {
+        screen.matches("312").count() == 3
+    });
     // The first `j` puts the cursor on the first row.
     tui.press("j\r");
     tui.wait_for("dag_3");
