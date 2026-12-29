@@ -116,9 +116,10 @@ async fn test_keys_act_once_and_the_token_helper_runs() {
     let mut tui = Tui::start(path);
     tui.wait_for("Enter open");
     tui.wait_until("three counts of failed runs", |screen| {
-        // The last cell before the border: a port in an endpoint can hold 312.
-        let counts = screen.lines().map(|row| row.split_whitespace().nth_back(1));
-        counts.filter(|count| *count == Some("312")).count() == 3
+        // As a word of its own, since the port in an endpoint can hold 312. Not
+        // by row: Windows gives the rows without line breaks between them.
+        let words = screen.split_whitespace();
+        words.filter(|word| *word == "312").count() == 3
     });
     // The first `j` puts the cursor on the first row.
     tui.press("j\r");
