@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.18.12](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.11...flowrs-tui-v0.18.12) - 2026-12-29
+## [0.19.0](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.11...flowrs-tui-v0.19.0) - 2026-12-29
 
 ### Added
 
