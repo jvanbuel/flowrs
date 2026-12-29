@@ -1,4 +1,5 @@
 use std::fmt;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -84,9 +85,7 @@ impl CachedCommand {
 /// removed. These are the rules every request applies, so `config add` and
 /// `config update` use this too and reject a command flowrs could not use.
 pub(super) fn run(cmd: &str, label: &str) -> anyhow::Result<String> {
-    let output = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(cmd)
+    let output = shell(cmd)
         .output()
         .with_context(|| format!("Failed to run {label} helper command"))?;
 
@@ -111,6 +110,27 @@ pub(super) fn run(cmd: &str, label: &str) -> anyhow::Result<String> {
         .to_string();
     anyhow::ensure!(!value.is_empty(), "{label} helper command printed nothing");
     Ok(value)
+}
+
+/// The platform's shell, set up to run `cmd`: `sh`, or `cmd.exe` on Windows.
+#[cfg(not(windows))]
+fn shell(cmd: &str) -> Command {
+    let mut shell = Command::new("sh");
+    shell.arg("-c").arg(cmd);
+    shell
+}
+
+/// The platform's shell, set up to run `cmd`: `sh`, or `cmd.exe` on Windows.
+#[cfg(windows)]
+fn shell(cmd: &str) -> Command {
+    use std::os::windows::process::CommandExt;
+
+    let mut shell = Command::new("cmd");
+    // `arg` would escape quotes as `\"`, which cmd.exe does not understand.
+    // With /S it removes the outer quotes and runs the rest as typed. /D skips
+    // AutoRun commands, whose output would end up in the credential.
+    shell.raw_arg(format!("/D /S /C \"{cmd}\""));
+    shell
 }
 
 pub struct CommandTokenProvider {
@@ -171,7 +191,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_command_token_provider_failure() {
-        let provider = CommandTokenProvider::new("false".to_string());
+        let provider = CommandTokenProvider::new("exit 1".to_string());
         let result = provider.authenticate(get()).await;
         assert!(result.is_err());
         assert!(result
@@ -182,12 +202,20 @@ mod tests {
 
     #[tokio::test]
     async fn strips_only_a_matching_outer_quote_pair() {
-        let quoted = CommandTokenProvider::new(r#"echo '"tok"'"#.to_string());
+        // cmd.exe echoes quotes as typed; sh needs them quoted.
+        let echo = |text: &str| {
+            if cfg!(windows) {
+                format!("echo {text}")
+            } else {
+                format!("echo '{text}'")
+            }
+        };
+        let quoted = CommandTokenProvider::new(echo(r#""tok""#));
         assert_eq!(
             bearer(quoted.authenticate(get()).await.unwrap()),
             "Bearer tok"
         );
-        let inner = CommandTokenProvider::new(r#"echo 'session="abc"'"#.to_string());
+        let inner = CommandTokenProvider::new(echo(r#"session="abc""#));
         assert_eq!(
             bearer(inner.authenticate(get()).await.unwrap()),
             r#"Bearer session="abc""#
@@ -196,7 +224,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_command_token_provider_empty_output() {
-        let provider = CommandTokenProvider::new("true".to_string());
+        let provider = CommandTokenProvider::new("exit 0".to_string());
         let error = provider.authenticate(get()).await.unwrap_err();
         assert!(
             error.to_string().contains("printed nothing"),
@@ -213,7 +241,7 @@ mod tests {
             "once"
         ));
         let _ = std::fs::remove_file(&marker);
-        let cmd = format!("echo run >> {}; echo tok", marker.display());
+        let cmd = format!("echo run >> {} && echo tok", marker.display());
         let provider = CommandTokenProvider::new(cmd);
 
         // Two authentications within the TTL should reuse the first token.

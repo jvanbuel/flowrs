@@ -31,16 +31,22 @@ You can install `flowrs` via Homebrew if you're on macOS / Linux / WSL2:
 brew install flowrs
 ```
 
-or with `uv` on macOS (Apple silicon and Intel) and Linux x86_64:
+or with `uv` on macOS (Apple silicon and Intel), Linux x86_64 and Windows x86_64:
 
 ```bash
 uv tool install flowrs
 ```
 
-You can also download the binary directly from GitHub:
+You can also download the binary directly from GitHub, on macOS and Linux:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/jvanbuel/flowrs/releases/latest/download/flowrs-tui-installer.sh | sh
+```
+
+or on Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/jvanbuel/flowrs/releases/latest/download/flowrs-tui-installer.ps1 | iex"
 ```
 
 Alternatively, you can build `flowrs` from source with `cargo`:
@@ -89,7 +95,7 @@ If you're self-hosting an Airflow instance, or your favorite managed service is 
 
 This creates an entry in your configuration file at `$XDG_CONFIG_HOME/flowrs/config.toml` (following the XDG Base Directory Specification, which defaults to `~/.config/flowrs/config.toml`). For backwards compatibility, flowrs also reads from `~/.flowrs` if the XDG location doesn't exist. If you have multiple Airflow servers configured, you can easily switch between them in `flowrs` configuration screen.
 
-Flowrs supports authenticating with HTTP Basic Auth, bearer tokens, or a session cookie. On Airflow 3, which does not accept Basic Auth, flowrs uses the username and password to log in and get a token. When selecting the bearer token option, you can either provide a static token or a command that generates a token. The cookie option lets you either paste a `Cookie` header value copied from an authenticated browser session (for example `session=abc123`) or provide a command that prints the cookie, which flowrs re-runs to refresh a rotating cookie; the value is sent verbatim on every request. This is useful when programmatic auth is only possible by logging in through the browser and copying the cookie out. To avoid leaking the cookie, flowrs refuses to send it over plaintext HTTP unless the endpoint is a loopback address (for example a port-forwarded `http://localhost:8080`).
+Flowrs supports authenticating with HTTP Basic Auth, bearer tokens, or a session cookie. On Airflow 3, which does not accept Basic Auth, flowrs uses the username and password to log in and get a token. When selecting the bearer token option, you can either provide a static token or a command that generates a token. Commands run through `sh`, or `cmd.exe` on Windows. The cookie option lets you either paste a `Cookie` header value copied from an authenticated browser session (for example `session=abc123`) or provide a command that prints the cookie, which flowrs re-runs to refresh a rotating cookie; the value is sent verbatim on every request. This is useful when programmatic auth is only possible by logging in through the browser and copying the cookie out. To avoid leaking the cookie, flowrs refuses to send it over plaintext HTTP unless the endpoint is a loopback address (for example a port-forwarded `http://localhost:8080`).
 
 ### Themes
 
@@ -140,7 +146,7 @@ Press `?` on any panel to see its keys.
 | Airflow | 2.x (`/api/v1`) and 3.x (`/api/v2`) |
 | Managed services | Amazon MWAA, Google Cloud Composer, Astronomer, Conveyor |
 | Authentication | Basic Auth, bearer token (static or command), session cookie (static or command), managed service credentials |
-| Platforms | macOS (Apple silicon and Intel), Linux x86_64, Windows via WSL2 |
+| Platforms | macOS (Apple silicon and Intel), Linux x86_64, Windows x86_64 |
 
 ## Contributing
 

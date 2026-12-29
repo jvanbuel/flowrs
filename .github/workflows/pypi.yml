@@ -16,9 +16,9 @@ name: PyPI
 # version tag ever uploads.
 #
 # The wheel matrix mirrors the platforms cargo-dist already releases binaries
-# for (see dist-workspace.toml). Windows, musl and linux aarch64 are left out
-# because flowrs ships no binaries for them today; nothing in the build blocks
-# them, so they can be added here whenever those targets are supported.
+# for (see dist-workspace.toml). Musl and linux aarch64 are left out because flowrs
+# ships no binaries for them today; nothing in the build blocks them, so they
+# can be added here whenever those targets are supported.
 
 on:
   push:
@@ -80,6 +80,22 @@ jobs:
           name: wheels-macos-${{ matrix.target }}
           path: dist
 
+  windows:
+    name: Wheel (Windows x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          target: x64
+          args: --release --out dist
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-windows-x86_64
+          path: dist
+
   sdist:
     name: Source distribution
     runs-on: ubuntu-latest
@@ -97,13 +113,13 @@ jobs:
 
   smoke-test:
     name: Smoke test (${{ matrix.os }})
-    needs: [linux, macos]
+    needs: [linux, macos, windows]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         # The arm64 wheel is not tested here: that needs an arm64 runner.
-        os: [ubuntu-latest, macos-15-intel]
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
     env:
       UV_TOOL_BIN_DIR: ${{ github.workspace }}/tool-bin
     steps:
@@ -123,7 +139,7 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: [linux, macos, sdist, smoke-test]
+    needs: [linux, macos, windows, sdist, smoke-test]
     # Tags upload for real; a manual run only dry-runs (see the step below).
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

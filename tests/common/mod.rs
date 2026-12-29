@@ -4,6 +4,8 @@
     reason = "helpers are shared across test files and look unused when each is compiled separately"
 )]
 
+pub mod tui;
+
 use std::env;
 use std::sync::Arc;
 

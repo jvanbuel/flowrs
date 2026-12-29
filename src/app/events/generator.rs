@@ -32,6 +32,9 @@ impl EventGenerator {
                 let event = tokio::select! {
                     _ = ticker.tick() => FlowrsEvent::Tick,
                     maybe_event = reader.next() => match maybe_event {
+                        // Windows reports key releases too. Acting on them
+                        // would handle every key press twice.
+                        Some(Ok(ev)) if ev.is_key_release() => continue,
                         Some(Ok(ev)) => FlowrsEvent::from(ev),
                         // A read error (terminal unusable) or a closed source both
                         // mean there is nothing more to read, so stop the loop

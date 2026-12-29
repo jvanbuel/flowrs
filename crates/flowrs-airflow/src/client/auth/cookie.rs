@@ -96,7 +96,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_command_cookie_provider_failure() {
-        let provider = CommandCookieProvider::new("false".to_string());
+        let provider = CommandCookieProvider::new("exit 1".to_string());
         let result = provider.authenticate(get()).await;
         assert!(result.is_err());
         assert!(result
