@@ -106,6 +106,16 @@ impl Dispatcher {
             });
             return;
         }
+        if let WorkerMessage::Refresh(Refresh::FailedRuns) = message {
+            self.remove_finished();
+            let environments = app.environment_state.environments.keys();
+            for environment in environments.map(ToString::to_string).collect::<Vec<_>>() {
+                if !self.is_running(&environment, &Refresh::FailedRuns, None) {
+                    self.start(app, &environment, Refresh::FailedRuns.into());
+                }
+            }
+            return;
+        }
         let Some(environment) = app.navigation.path().environment().cloned() else {
             app.show_error(vec!["No active environment selected".into()]);
             return;
@@ -209,6 +219,7 @@ impl Dispatcher {
         let run_window = app.run_window(&environment, &refresh);
         let tasks = &mut self.tasks;
         let task = match refresh.clone() {
+            Refresh::FailedRuns => tasks.spawn(dagruns::handle_count_failed_runs(context)),
             Refresh::Dags => {
                 let dag_ids = app.environment_state.dag_ids(&environment);
                 tasks.spawn(dags::handle_update_dags_and_stats(context, dag_ids))
@@ -341,6 +352,8 @@ mod tests {
 
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use flowrs_config::FlowrsConfig;
+    use ratatui::buffer::{Buffer, Cell};
+    use ratatui::layout::Rect;
     use serde_json::{json, Value};
     use tokio::time::sleep;
     use wiremock::matchers::{any, method, path};
@@ -351,7 +364,7 @@ mod tests {
         Dag, DagId, DagRunKey, DagRunState, TaskInstance, TaskInstanceKey, TaskInstanceState,
     };
     use crate::app::events::custom::FlowrsEvent;
-    use crate::app::model::Popup;
+    use crate::app::model::{Panel, Popup};
     use crate::app::navigation::Level;
     use crate::app::state::environment_state::Fetched;
 
@@ -821,6 +834,56 @@ mod tests {
         assert_eq!(app.navigation.level(), Level::Environments);
         assert!(matches!(app.configs.popup, Popup::Error(_)));
         assert!(!dispatcher.is_loading());
+    }
+
+    #[tokio::test]
+    async fn failed_runs_are_counted_in_every_environment() {
+        let server = MockServer::start().await;
+        let count = json!({ "dag_runs": [], "total_entries": 312 });
+        answer("GET", "dags/~/dagRuns", 200, count, Duration::ZERO)
+            .mount(&server)
+            .await;
+        let config = FlowrsConfig::parse_toml(&format!(
+            r#"
+            [[servers]]
+            name = "prod"
+            endpoint = "{0}"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+
+            [[servers]]
+            name = "dev"
+            endpoint = "{0}/nothing-here"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+            "#,
+            server.uri()
+        ))
+        .unwrap();
+        let servers = config.servers.clone();
+        let mut app = App::new(config);
+        for server in &servers {
+            app.environment_state.connect(server).unwrap();
+        }
+        let mut dispatcher = Dispatcher::default();
+        let row = |app: &mut App, name: &str| {
+            let area = Rect::new(0, 0, 120, 8);
+            let mut buf = Buffer::empty(area);
+            app.configs.render(area, &mut buf);
+            let cells: Vec<&str> = buf.content().iter().map(Cell::symbol).collect();
+            let rows = cells.chunks(120).map(<[&str]>::concat);
+            rows.into_iter().find(|row| row.contains(name)).unwrap()
+        };
+
+        dispatcher.send(&mut app, Refresh::FailedRuns);
+        assert!(row(&mut app, "prod").contains("..."));
+        finish(&mut dispatcher, &mut app).await;
+
+        assert!(row(&mut app, "prod").contains("312"));
+        assert!(row(&mut app, "dev").contains("error"));
+        assert!(matches!(app.configs.popup, Popup::None), "no error popup");
     }
 
     #[tokio::test]

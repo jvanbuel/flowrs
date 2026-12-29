@@ -26,6 +26,9 @@ impl From<Action> for WorkerMessage {
 /// the same refresh is still running; see [`Refresh::overlaps`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refresh {
+    /// How many runs failed lately, in every environment and not only the one
+    /// on screen.
+    FailedRuns,
     /// The DAG list and the run statistics of its DAGs.
     Dags,
     DagRuns {

@@ -69,6 +69,9 @@ async fn test_v1_list_dagruns() {
     let client = create_test_client(AirflowVersion::V2).expect("Failed to create test client");
     let dag_list = client.list_dags().await.expect("Failed to list DAGs");
 
+    let failed = client.count_failed_runs().await;
+    assert!(failed.is_ok(), "Failed to count failed runs: {failed:?}");
+
     if let Some(dag) = dag_list.dags.first() {
         let result = client.list_dagruns(&dag.dag_id, None, 50).await;
         assert!(

@@ -6,9 +6,10 @@ use events::{custom::FlowrsEvent, generator::EventGenerator};
 use flowrs_config::FlowrsConfig;
 use log::debug;
 use model::{popup::confirm::ConfirmPopup, Model};
+use navigation::Level;
 use ratatui::{prelude::Backend, Terminal};
 use state::App;
-use worker::Dispatcher;
+use worker::{Dispatcher, Refresh};
 
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::model::common::EnvironmentKey;
@@ -49,6 +50,9 @@ where
                     "Failed to create client for server '{}'; skipping: {reason}",
                     server_config.name
                 );
+                app.configs
+                    .failed_runs
+                    .insert(server_config.name.clone(), None);
                 failures.insert(server_config.name.clone(), reason);
             }
         }
@@ -58,7 +62,17 @@ where
     // What the config file names as the active server.
     let mut saved_active_server = app.config.active_server.clone();
 
+    let mut was_on_environments = false;
     loop {
+        // Count the failed runs each time the environments panel opens, at
+        // startup too. They are not polled, as that would keep every
+        // environment busy.
+        let on_environments = app.navigation.level() == Level::Environments;
+        if on_environments && !was_on_environments {
+            dispatcher.send(&mut app, Refresh::FailedRuns);
+        }
+        was_on_environments = on_environments;
+
         let is_loading = dispatcher.is_loading();
         terminal.draw(|f| {
             debug!("Drawing UI");

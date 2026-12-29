@@ -28,6 +28,9 @@ pub enum Outcome {
         task_instances: Vec<TaskInstance>,
         gantt: GanttData,
     },
+    /// How many runs failed lately, for the environments panel; `None` if the
+    /// request failed.
+    FailedRuns(Option<i64>),
     /// The server's answer to a patched change.
     Settled { patch: PatchId, accepted: bool },
     /// The server accepted a new run of a DAG.
@@ -78,6 +81,10 @@ impl App {
                     task_instances,
                 };
                 self.apply_fetched(&ticket, fetched);
+            }
+            Outcome::FailedRuns(count) => {
+                let counts = &mut self.configs.failed_runs;
+                counts.insert(environment.to_string(), count);
             }
             // The run was triggered whatever is on screen, so its list is
             // refreshed for the environment it was triggered in.

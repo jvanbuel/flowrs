@@ -228,6 +228,27 @@ async fn list_dagruns_in_a_state_has_the_server_filter_and_count() {
 }
 
 #[tokio::test]
+async fn count_failed_runs_reads_the_total_of_the_last_day() {
+    let airflow = Airflow::v1().await;
+    airflow
+        .get_with_query(
+            "/api/v1/dags/~/dagRuns",
+            &[("state", "failed"), ("limit", "1")],
+            json!({ "dag_runs": [dag_run("etl", "run_1", "failed")], "total_entries": 312 }),
+        )
+        .await;
+
+    assert_eq!(airflow.client.count_failed_runs().await.unwrap(), 312);
+
+    let request = airflow.only_request().await;
+    let mut query = request.url.query_pairs();
+    let (_, ended_after) = query.find(|(name, _)| name == "end_date_gte").unwrap();
+    let ended_after = chrono::DateTime::parse_from_rfc3339(&ended_after).unwrap();
+    let age = chrono::Utc::now().signed_duration_since(ended_after);
+    assert_eq!(age.num_hours(), 24);
+}
+
+#[tokio::test]
 async fn mark_dag_run_patches_its_state() {
     let airflow = Airflow::v1().await;
     airflow
