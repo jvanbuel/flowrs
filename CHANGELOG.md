@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.12](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.11...flowrs-tui-v0.18.12) - 2026-12-29
+
+### Added
+
+- sort task instances by duration
+
 ## [0.18.11](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.10...flowrs-tui-v0.18.11) - 2026-12-29
 
 ### Fixed
