@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.3](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.17.2...flowrs-airflow-v0.17.3) - 2026-12-29
+
+### Added
+
+- show failed runs of the last 24 hours per environment
+
 ## [0.17.2](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.17.1...flowrs-airflow-v0.17.2) - 2026-12-29
 
 ### Fixed
