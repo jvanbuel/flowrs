@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.19.0...flowrs-tui-v0.19.1) - 2026-12-29
+
+### Added
+
+- color the failed run count and space out the columns
+- show failed runs of the last 24 hours per environment
+
+### Other
+
+- find the failed run counts on Windows too
+- check the failed run count in its own column
+
 ## [0.19.0](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.18.11...flowrs-tui-v0.19.0) - 2026-12-29
 
 ### Added
