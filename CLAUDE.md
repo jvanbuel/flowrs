@@ -160,7 +160,8 @@ Each panel has:
 - The runs panel starts with the newest 50 runs. Once `j` or `G` brings the cursor near the last one while the server has more, `DagRunModel::update_limit()` raises the limit by 50. Every refresh, polls included, fetches the whole `RunWindow` (state and limit) again, in pages of at most 100, so states of older runs stay current too. Another state or DAG goes back to 50
 - Task logs are cached per try (`task_logs.rs`): a try's log is fetched until it is complete (a later try exists, or the task instance had finished when the fetch started), then not again while the user stays on its logs; opening a task instance's logs fetches every try once more (`open_logs`), since Airflow can return a diagnostic such as "Could not read served logs" as a log
 - A fetch result older than the one already stored for the same request is dropped (`FetchTicket` order), so a slow refresh cannot bring back stale rows
-- `FilterableTable` keeps the cursor, and both ends of a visual selection, on the same rows across refreshes, using `Filterable::row_key()`; a visual selection whose end row is gone is ended
+- `FilterableTable` keeps the cursor, and both ends of a visual selection, on the same rows across refreshes, using `Filterable::row_key()`; a visual selection that would cover other rows than before is ended
+- `s` on the task instances panel sorts by duration. `FilterableTable` sorts its view, never the shared rows, so the cache stays in task graph order
 - Optimistic updates (mark run, mark task instance, pause DAG; ordering rules in `pending.rs`) go through `App::patch()` when the request is sent and `App::settle()` when its answer arrives: the change stays on top of fetched data until a fetch started after the server confirmed it, and is undone if the server rejects it; once it gives way, an older change to the same row that is still in flight stops showing, and shows again if the server confirms it later
 
 ## Key Patterns

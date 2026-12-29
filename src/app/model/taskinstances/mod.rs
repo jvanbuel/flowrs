@@ -8,9 +8,10 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::airflow::graph::TaskGraph;
-use crate::airflow::model::common::{GanttData, TaskId, TaskInstance};
+use crate::airflow::model::common::{calculate_duration, GanttData, TaskId, TaskInstance};
 use crate::app::model::popup::commands_help::PanelCommands;
 use crate::app::navigation::{Path, Selection};
 
@@ -99,6 +100,12 @@ impl TaskInstanceModel {
                 }
                 KeyResult::Consumed
             }
+            KeyCode::Char('s') => {
+                self.table.toggle_longest_first(|item| {
+                    Duration::try_from_secs_f64(calculate_duration(item)?).ok()
+                });
+                KeyResult::Consumed
+            }
             KeyCode::Char('o') => {
                 if let Some(task_instance) = self.table.current() {
                     KeyResult::PassWith(vec![Action::OpenItem(OpenItem::TaskInstance {
@@ -145,5 +152,50 @@ impl TablePanel for TaskInstanceModel {
 
     fn draw_table(&mut self, area: Rect, buf: &mut Buffer) {
         self.draw_task_instances(area, buf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossterm::event::{KeyEvent, KeyModifiers};
+    use time::OffsetDateTime;
+
+    use super::*;
+    use crate::app::events::custom::FlowrsEvent;
+    use crate::app::model::{Model, Panel};
+
+    #[test]
+    fn s_sorts_by_duration_and_marks_the_column() {
+        let task = |id: &str, seconds: Option<i64>| TaskInstance {
+            task_id: id.into(),
+            start_date: seconds.map(|_| OffsetDateTime::UNIX_EPOCH),
+            end_date: seconds.map(|s| OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(s)),
+            ..TaskInstance::default()
+        };
+        let mut tasks = TaskInstanceModel::default();
+        tasks.table.set_items(vec![
+            task("waiting", None),
+            task("short", Some(3)),
+            task("long", Some(60)),
+        ]);
+        let mut press_s = || {
+            let key = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
+            tasks.update(&FlowrsEvent::Key(key), &Path::None);
+            let area = Rect::new(0, 0, 100, 10);
+            let mut buf = Buffer::empty(area);
+            tasks.render(area, &mut buf);
+            let screen: String = buf
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect();
+            let ids: Vec<String> = tasks.table.items().map(|t| t.task_id.to_string()).collect();
+            (ids, screen.contains("Duration ↓"))
+        };
+
+        let sorted = ["long", "short", "waiting"].map(String::from).to_vec();
+        assert_eq!(press_s(), (sorted, true));
+        let graph_order = ["waiting", "short", "long"].map(String::from).to_vec();
+        assert_eq!(press_s(), (graph_order, false));
     }
 }
