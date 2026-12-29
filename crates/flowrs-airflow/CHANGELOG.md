@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.17.1...flowrs-airflow-v0.17.2) - 2026-12-29
+
+### Fixed
+
+- handle keys once and run helper commands on Windows ([#890](https://github.com/jvanbuel/flowrs/pull/890))
+
 ## [0.17.1](https://github.com/jvanbuel/flowrs/compare/flowrs-airflow-v0.17.0...flowrs-airflow-v0.17.1) - 2026-12-27
 
 ### Other
