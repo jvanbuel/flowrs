@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.1](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.20.0...flowrs-tui-v0.20.1) - 2026-12-30
+
+### Added
+
+- select several failed runs with V
+- mark a failed run from the environments panel
+- list the failed runs of all environments in one list
+- give the failed runs the lower half of the panel
+- list the failed runs below the environments
+- open a failed run from the environments panel
+- draw the failed runs as a tree below the environment
+- list the latest failed runs under the selected environment
+
+### Fixed
+
+- keep the failed runs right when requests overlap
+- keep the cursor on its run while the opened one is not loaded
+- keep the cursor within one list on the environments panel
+- keep the cursor on the right run around a refresh
+- keep the age of a failed run visible next to long ids
+
+### Other
+
+- show the failed runs in a FilterableTable
+
 ## [0.20.0](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.19.0...flowrs-tui-v0.20.0) - 2026-12-29
 
 ### Added
