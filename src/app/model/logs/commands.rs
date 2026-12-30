@@ -16,3 +16,47 @@ pub static COMMANDS: PanelCommands = PanelCommands {
     ],
     shared: &[],
 };
+
+/// The hints while the log is on screen.
+pub const LOG_HINTS: PanelCommands = PanelCommands {
+    title: "",
+    commands: &[Command::main("F", "follow", "")],
+    shared: &[
+        Command::main("/", "search", ""),
+        Command::main("?", "help", ""),
+    ],
+};
+
+/// The hints while the matches of a search are highlighted.
+pub const MATCH_HINTS: PanelCommands = PanelCommands {
+    title: "",
+    commands: &[Command::main("Esc", "clear", "")],
+    shared: &[
+        Command::main("n/N", "next/prev", ""),
+        Command::main("?", "help", ""),
+    ],
+};
+
+/// The hints while a search has no matches.
+pub const NO_MATCH_HINTS: PanelCommands = PanelCommands {
+    title: "",
+    commands: &[],
+    shared: &[
+        Command::main("Esc", "clear", ""),
+        Command::main("?", "help", ""),
+    ],
+};
+
+/// The hint while there is no log to show.
+pub const NO_LOG_HINTS: PanelCommands = PanelCommands {
+    title: "",
+    commands: &[],
+    shared: &[Command::main("?", "help", "")],
+};
+
+/// No hints while the search bar is open, since it takes every key.
+pub const SEARCH_BAR_HINTS: PanelCommands = PanelCommands {
+    title: "",
+    commands: &[],
+    shared: &[],
+};

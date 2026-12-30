@@ -3,7 +3,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{Clear, Paragraph, Widget, Wrap},
+    widgets::{Block, Clear, Paragraph, Widget, Wrap},
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -21,6 +21,9 @@ impl PanelCommands {
     pub fn hints(&self, width: usize) -> Line<'static> {
         let shared: Vec<_> = self.shared.iter().filter_map(hint).collect();
         let own: Vec<_> = self.commands.iter().filter_map(hint).collect();
+        if shared.is_empty() && own.is_empty() {
+            return Line::default();
+        }
         let (open, rest) = shared.split_at(shared.len().min(1));
 
         (0..=own.len())
@@ -33,6 +36,18 @@ impl PanelCommands {
             })
             .find(|line| line.width() <= width)
             .unwrap_or_default()
+    }
+
+    /// Put `status` at the bottom left of `block`, which is `width` columns
+    /// wide, and the hints that fit beside it at the bottom right.
+    pub fn bottom_titles<'a>(&self, block: Block<'a>, status: Line<'a>, width: u16) -> Block<'a> {
+        // The corners and one column between the two titles
+        let left = usize::from(width).saturating_sub(status.width() + 3);
+        let hints = self.hints(left).right_aligned();
+        [status, hints]
+            .into_iter()
+            .filter(|title| title.width() > 0)
+            .fold(block, Block::title_bottom)
     }
 }
 

@@ -1,5 +1,5 @@
-//! The keys of a panel: all of them in the help popup, and on a table panel the
-//! main ones as hints below the table.
+//! The keys of a panel: all of them in the help popup, and the main ones as
+//! hints at the bottom right of its border.
 
 mod render;
 
@@ -7,7 +7,7 @@ mod render;
 pub struct Command {
     pub key: &'static str,
     pub description: &'static str,
-    /// A word for the hints below the table, for a main key.
+    /// A word for the hints at the bottom right, for a main key.
     pub hint: Option<&'static str>,
 }
 
@@ -21,7 +21,7 @@ impl Command {
         }
     }
 
-    /// A main key, which also shows below the table.
+    /// A main key, which also shows at the bottom right.
     pub const fn main(key: &'static str, hint: &'static str, description: &'static str) -> Self {
         Self {
             key,

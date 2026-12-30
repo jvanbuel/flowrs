@@ -10,7 +10,7 @@ use std::cmp::min;
 use crate::ui::common::popup_block;
 use crate::ui::theme::theme;
 
-use super::graph::{DagGraphPopup, NODE_PADDING, SYMBOL_WIDTH};
+use super::graph::{DagGraphPopup, GRAPH_HINTS, NODE_PADDING, SYMBOL_WIDTH};
 
 impl Widget for &mut DagGraphPopup {
     #[expect(
@@ -33,12 +33,9 @@ impl Widget for &mut DagGraphPopup {
         };
 
         let block = popup_block()
-            .title(" DAG Graph ")
-            .title_style(t.title_style)
-            .title_bottom(
-                Line::from(" [←↑↓→/hjkl] scroll  [Esc/q] close ")
-                    .style(Style::default().fg(t.text_muted)),
-            );
+            .title(Line::styled(" DAG Graph ", t.title_style))
+            .title_style(t.default_style);
+        let block = GRAPH_HINTS.bottom_titles(block, Line::default(), popup.width);
 
         Clear.render(popup, buffer);
         let inner = block.inner(popup);
@@ -150,5 +147,31 @@ impl Widget for &mut DagGraphPopup {
             }
             self.set_cell(buffer, inner, nx + nw - 1, ny + 2, "╯", border_style);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::airflow::graph::TaskGraph;
+
+    #[test]
+    fn keys_show_at_the_bottom_right() {
+        let bottom = |width: u16| -> String {
+            let mut popup = DagGraphPopup::new(&TaskGraph::from_tasks(&[]), &[]);
+            let area = Rect::new(0, 0, width, 24);
+            let mut buffer = Buffer::empty(area);
+            (&mut popup).render(area, &mut buffer);
+            let text: String = buffer
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect();
+            let (_, after) = text.split_once('╰').unwrap();
+            let (row, _) = after.split_once('╯').unwrap();
+            row.trim_start_matches('─').to_string()
+        };
+        assert_eq!(bottom(80), " Esc/q close  ←↑↓→/hjkl scroll  ");
+        assert_eq!(bottom(30), " Esc/q close  ");
     }
 }
