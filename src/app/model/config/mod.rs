@@ -4,7 +4,7 @@ use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Rect};
 use ratatui::style::Style;
-use ratatui::text::{Span, Text};
+use ratatui::text::{Line, Span};
 use time::OffsetDateTime;
 
 use crate::airflow::model::common::DagRunList;
@@ -40,6 +40,39 @@ impl ConfigModel {
             popup: Popup::None,
             failed_runs: HashMap::new(),
         }
+    }
+
+    /// The latest failed runs of the environment under the cursor, as a tree
+    /// below it. Empty until they are known.
+    fn failed_run_lines(&self) -> Vec<Line<'static>> {
+        let selected = self.table.current();
+        let Some(Some(runs)) = selected.and_then(|config| self.failed_runs.get(&config.name))
+        else {
+            return vec![];
+        };
+        let shown = &runs.dag_runs;
+        let longest = |lengths: &mut dyn Iterator<Item = usize>| lengths.max().unwrap_or(0);
+        let dag_width = longest(&mut shown.iter().map(|run| run.dag_id.chars().count()));
+        let run_width = longest(&mut shown.iter().map(|run| run.dag_run_id.chars().count()));
+        let mut lines: Vec<String> = shown
+            .iter()
+            .map(|run| {
+                let (dag_id, dag_run_id) = (&*run.dag_id, &*run.dag_run_id);
+                let ended = run.end_date.map(time_since).unwrap_or_default();
+                format!("{dag_id:<dag_width$}   {dag_run_id:<run_width$}   {ended}")
+            })
+            .collect();
+        match runs.total.saturating_sub(shown.len()) {
+            0 if shown.is_empty() => lines.push("no failed runs".to_string()),
+            0 => {}
+            more => lines.push(format!("{more} more")),
+        }
+        let last = lines.len() - 1;
+        lines
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| Line::from(format!("  {} {line}", if i == last { "└" } else { "├" })))
+            .collect()
     }
 
     /// Handle model-specific keys
@@ -93,23 +126,26 @@ impl TablePanel for ConfigModel {
             // One wider than its title, to keep it off the border.
             ("Failed 24h", Constraint::Length(11)),
         ];
-        let selected = self.table.current().map(|config| config.name.clone());
-        self.table
-            .render_rows(area, buf, Self::COMMANDS, columns, |item| {
-                let failed_runs = self.failed_runs.get(&item.name);
-                let mut cells = [
-                    Text::from(item.name.clone()),
-                    Text::from(item.endpoint.clone()),
-                    Text::from(
+        let details = self.failed_run_lines();
+        self.table.render_rows_with_details(
+            area,
+            buf,
+            Self::COMMANDS,
+            columns,
+            |item| {
+                [
+                    Line::from(item.name.clone()),
+                    Line::from(item.endpoint.clone()),
+                    Line::from(
                         item.managed
                             .as_ref()
                             .map_or_else(|| "-".to_string(), ToString::to_string),
                     ),
-                    Text::from(match item.version {
+                    Line::from(match item.version {
                         flowrs_config::AirflowVersion::V2 => "v2",
                         flowrs_config::AirflowVersion::V3 => "v3",
                     }),
-                    Text::from(match failed_runs {
+                    Line::from(match self.failed_runs.get(&item.name) {
                         Some(Some(runs)) => {
                             let color = if runs.total == 0 {
                                 AirflowStateColor::Success
@@ -121,22 +157,10 @@ impl TablePanel for ConfigModel {
                         Some(None) => Span::raw("error"),
                         None => Span::raw("..."),
                     }),
-                ];
-                if selected.as_ref() == Some(&item.name) {
-                    if let Some(Some(runs)) = failed_runs {
-                        for run in &runs.dag_runs {
-                            cells[0].push_line(format!("  {}", run.dag_id));
-                            cells[1].push_line(run.dag_run_id.to_string());
-                            cells[4].push_line(run.end_date.map(time_since).unwrap_or_default());
-                        }
-                        let more = runs.total.saturating_sub(runs.dag_runs.len());
-                        if more > 0 {
-                            cells[0].push_line(format!("  and {more} more"));
-                        }
-                    }
-                }
-                cells
-            });
+                ]
+            },
+            details,
+        );
     }
 }
 
@@ -208,7 +232,7 @@ mod tests {
                 "#
             )
         };
-        let toml = server("prod") + &server("dev");
+        let toml = server("prod") + &server("dev") + &server("test");
         let config = FlowrsConfig::parse_toml(&toml).unwrap();
         let mut model = ConfigModel::new(&config.servers);
         let ended = |minutes| Some(OffsetDateTime::now_utc() - time::Duration::minutes(minutes));
@@ -228,6 +252,8 @@ mod tests {
         };
         model.failed_runs.insert("prod".to_string(), Some(prod));
         model.failed_runs.insert("dev".to_string(), Some(dev));
+        let none = DagRunList::default();
+        model.failed_runs.insert("test".to_string(), Some(none));
         let mut rows_at = |cursor: usize| {
             model.table.state_mut().select(Some(cursor));
             let area = Rect::new(0, 0, 100, 9);
@@ -246,10 +272,11 @@ mod tests {
             rows_at(0),
             [
                 "prod http://prod - v2 6",
-                "etl run_of_etl 5m ago",
-                "load run_of_load 2h ago",
-                "and 4 more",
+                "├ etl run_of_etl 5m ago",
+                "├ load run_of_load 2h ago",
+                "└ 4 more",
                 "dev http://dev - v2 1",
+                "test http://test - v2 0",
             ]
         );
         assert_eq!(
@@ -257,9 +284,49 @@ mod tests {
             [
                 "prod http://prod - v2 6",
                 "dev http://dev - v2 1",
-                "report run_of_report 1h ago",
+                "└ report run_of_report 1h ago",
+                "test http://test - v2 0",
             ]
         );
+        assert_eq!(
+            rows_at(2),
+            [
+                "prod http://prod - v2 6",
+                "dev http://dev - v2 1",
+                "test http://test - v2 0",
+                "└ no failed runs",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_short_panel_still_shows_the_environment_under_the_cursor() {
+        let config = FlowrsConfig::parse_toml(
+            r#"
+            [[servers]]
+            name = "prod"
+            endpoint = "http://prod"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+            "#,
+        )
+        .unwrap();
+        let mut model = ConfigModel::new(&config.servers);
+        let runs = DagRunList {
+            dag_runs: vec![DagRun::default(); 3],
+            total: 7,
+        };
+        model.failed_runs.insert("prod".to_string(), Some(runs));
+        model.table.state_mut().select(Some(0));
+
+        // Room for the header, three lines and the border.
+        let area = Rect::new(0, 0, 100, 5);
+        let mut buf = Buffer::empty(area);
+        model.render(area, &mut buf);
+
+        let screen: String = buf.content().iter().map(Cell::symbol).collect();
+        assert!(screen.contains("http://prod"), "{screen}");
     }
 
     #[test]

@@ -1,9 +1,9 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span, Text};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Borders, Paragraph, Row, StatefulWidget, Table, Widget, Wrap,
+    Block, BorderType, Borders, Clear, Paragraph, Row, StatefulWidget, Table, Widget, Wrap,
 };
 
 use crate::app::model::filter::Filterable;
@@ -33,26 +33,49 @@ impl<T: Filterable> FilterableTable<T> {
     /// hints for its main keys.
     ///
     /// `columns` holds the header and width of each column, and `cells` gives
-    /// the cells of one row, which is as high as its highest cell.
-    pub fn render_rows<const N: usize, C: Into<Text<'static>>>(
+    /// the cells of one row.
+    pub fn render_rows<const N: usize>(
         &mut self,
         area: Rect,
         buf: &mut Buffer,
         commands: &PanelCommands,
         columns: [(&str, Constraint); N],
-        cells: impl Fn(&T) -> [C; N],
+        cells: impl Fn(&T) -> [Line<'static>; N],
+    ) {
+        self.render_rows_with_details(area, buf, commands, columns, cells, vec![]);
+    }
+
+    /// Like [`Self::render_rows`], with `details` below the row under the cursor.
+    /// They run across the columns, and are cut off when there is no room.
+    pub fn render_rows_with_details<const N: usize>(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        commands: &PanelCommands,
+        columns: [(&str, Constraint); N],
+        cells: impl Fn(&T) -> [Line<'static>; N],
+        details: Vec<Line<'static>>,
     ) {
         let t = theme();
         let header =
             Row::new(create_headers(columns.map(|(name, _)| name))).style(t.table_header_style);
+        // The header, the row itself and the bottom border take a line each. A
+        // row that does not fit would not be drawn at all.
+        let details_height = u16::try_from(details.len())
+            .unwrap_or(u16::MAX)
+            .min(area.height.saturating_sub(3));
+        let selected = self.view.state.selected();
         let rows: Vec<Row> = self
             .items()
             .enumerate()
             .map(|(idx, item)| {
-                let cells = cells(item).map(Into::into);
-                let height = cells.iter().map(Text::height).max().unwrap_or(1);
-                Row::new(cells)
-                    .height(u16::try_from(height).unwrap_or(u16::MAX))
+                let below = if selected == Some(idx) {
+                    details_height
+                } else {
+                    0
+                };
+                Row::new(cells(item))
+                    .height(1 + below)
                     .style(self.row_style(idx))
             })
             .collect();
@@ -78,6 +101,23 @@ impl<T: Filterable> FilterableTable<T> {
             .block(block)
             .row_highlight_style(t.selected_row_style);
         StatefulWidget::render(table, area, buf, self.state_mut());
+
+        if let Some(selected) = selected.filter(|_| details_height > 0) {
+            // Only the selected row is higher than one line, so the rows above
+            // it take one each.
+            let above = selected.saturating_sub(self.view.state.offset());
+            let details_area = Rect {
+                x: area.x + 1,
+                y: area.y + 2 + u16::try_from(above).unwrap_or(u16::MAX),
+                width: area.width.saturating_sub(2),
+                height: details_height,
+            };
+            // Without the highlight, which is for the row alone.
+            Clear.render(details_area, buf);
+            Paragraph::new(details)
+                .style(Style::default().fg(t.text_muted))
+                .render(details_area, buf);
+        }
 
         if self.is_empty() {
             // Below the header and a blank line, inside the borders
