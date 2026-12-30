@@ -1,6 +1,6 @@
 //! What a worker request produced, and the one place it reaches the screen.
 
-use crate::airflow::model::common::{DagId, DagRunKey, GanttData, TaskInstance};
+use crate::airflow::model::common::{DagId, DagRunKey, DagRunList, GanttData, TaskInstance};
 use crate::app::model::dagruns::popup::trigger::TriggerDagRunPopUp;
 use crate::app::model::dagruns::popup::DagRunPopUp;
 use crate::app::model::dagruns::DagCodeView;
@@ -28,9 +28,9 @@ pub enum Outcome {
         task_instances: Vec<TaskInstance>,
         gantt: GanttData,
     },
-    /// How many runs failed lately, for the environments panel; `None` if the
+    /// The runs that failed lately, for the environments panel; `None` if the
     /// request failed.
-    FailedRuns(Option<i64>),
+    FailedRuns(Option<DagRunList>),
     /// The server's answer to a patched change.
     Settled { patch: PatchId, accepted: bool },
     /// The server accepted a new run of a DAG.
@@ -82,9 +82,9 @@ impl App {
                 };
                 self.apply_fetched(&ticket, fetched);
             }
-            Outcome::FailedRuns(count) => {
-                let counts = &mut self.configs.failed_runs;
-                counts.insert(environment.to_string(), count);
+            Outcome::FailedRuns(runs) => {
+                let failed_runs = &mut self.configs.failed_runs;
+                failed_runs.insert(environment.to_string(), runs);
             }
             // The run was triggered whatever is on screen, so its list is
             // refreshed for the environment it was triggered in.

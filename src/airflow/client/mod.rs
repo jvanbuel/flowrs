@@ -86,11 +86,16 @@ impl FlowrsClient {
             .into())
     }
 
-    /// How many runs, of all DAGs, failed in the last 24 hours.
-    pub async fn count_failed_runs(&self) -> Result<i64> {
+    /// The latest 3 runs, of all DAGs, that failed in the last 24 hours, and
+    /// how many there are in total.
+    pub async fn list_failed_runs(&self) -> Result<DagRunList> {
         let yesterday = chrono::Utc::now() - chrono::TimeDelta::days(1);
         let ended_after = yesterday.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        Ok(self.client.fetch_failed_run_count(&ended_after).await?)
+        Ok(self
+            .client
+            .fetch_failed_dagruns(&ended_after, 3)
+            .await?
+            .into())
     }
 
     pub async fn mark_dag_run(&self, dag_id: &str, dag_run_id: &str, status: &str) -> Result<()> {
