@@ -104,9 +104,9 @@ impl Dispatcher {
             self.remove_finished();
             let environments = app.environment_state.environments.keys();
             for environment in environments.map(ToString::to_string).collect::<Vec<_>>() {
-                if !self.is_running(&environment, &Refresh::FailedRuns, None) {
-                    self.start(app, &environment, Refresh::FailedRuns.into());
-                }
+                // Not deduplicated: one that is already running may have
+                // started before the user marked a run.
+                self.start(app, &environment, Refresh::FailedRuns.into());
             }
             return;
         }
@@ -892,6 +892,33 @@ mod tests {
         assert_eq!(count_of(&mut app, "prod"), "312");
         assert_eq!(count_of(&mut app, "dev"), "error");
         assert!(matches!(app.configs.popup, Popup::None), "no error popup");
+    }
+
+    #[tokio::test]
+    async fn an_older_list_of_failed_runs_does_not_replace_a_newer_one() {
+        let server = MockServer::start().await;
+        let runs = |total| json!({ "dag_runs": [], "total_entries": total });
+        let at = "dags/~/dagRuns";
+        answer("GET", at, 200, runs(5), Duration::from_millis(500))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        answer("GET", at, 200, runs(4), Duration::ZERO)
+            .mount(&server)
+            .await;
+        let mut app = app_for(&server);
+        let mut dispatcher = Dispatcher::default();
+
+        dispatcher.send(&mut app, Refresh::FailedRuns);
+        while requests_received(&server).await < 1 {
+            sleep(Duration::from_millis(5)).await;
+        }
+        dispatcher.send(&mut app, Refresh::FailedRuns);
+        finish(&mut dispatcher, &mut app).await;
+
+        assert_eq!(requests_received(&server).await, 2);
+        let shown = app.configs.failed_runs["prod"].as_ref().unwrap();
+        assert_eq!(shown.total, 4);
     }
 
     #[tokio::test]
