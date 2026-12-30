@@ -50,7 +50,8 @@ where
                     "Failed to create client for server '{}'; skipping: {reason}",
                     server_config.name
                 );
-                app.configs.set_failed_runs(&server_config.name, None);
+                app.configs
+                    .set_failed_runs(&server_config.name, Err(App::short_reason(&e)));
                 failures.insert(server_config.name.clone(), reason);
             }
         }

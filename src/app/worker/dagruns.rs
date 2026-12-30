@@ -4,7 +4,7 @@ use super::Context;
 use crate::airflow::model::common::{DagId, DagRunKey, DagRunState};
 use crate::app::state::environment_state::{Fetched, RunQuery, RunWindow};
 use crate::app::state::pending::PatchId;
-use crate::app::state::Outcome;
+use crate::app::state::{App, Outcome};
 
 /// Handle updating the list of DAG runs for a specific DAG.
 pub async fn handle_update_dag_runs(context: Context, dag_id: DagId, window: RunWindow) {
@@ -38,7 +38,8 @@ pub async fn handle_list_failed_runs(context: Context) {
         let environment = context.ticket.environment();
         log::error!("Could not list the failed runs of {environment}: {e:#}");
     }
-    context.report(Outcome::FailedRuns(context.ticket.clone(), runs.ok()));
+    let runs = runs.map_err(|e| App::short_reason(&e));
+    context.report(Outcome::FailedRuns(context.ticket.clone(), runs));
 }
 
 /// Handle clearing a DAG run (resets all task instances).

@@ -29,8 +29,8 @@ pub struct ConfigModel {
     /// Unified popup state (error, commands, or marking a failed run)
     pub popup: Popup<ConfirmPopup>,
     /// The latest runs that failed in the last 24 hours, by environment name;
-    /// `None` if they could not be read, and missing until they are known.
-    pub failed_runs: HashMap<String, Option<DagRunList>>,
+    /// why they could not be read instead, and missing until either is known.
+    pub failed_runs: HashMap<String, Result<DagRunList, String>>,
     /// The failed runs of the environments in view, newest first. The cursor is
     /// here while a row is selected, and otherwise among the environments.
     listed_runs: FilterableTable<FailedRun>,
@@ -49,8 +49,13 @@ impl FailedRun {
     }
 }
 
-/// The lines above the failed runs: a blank one, the title and the header.
+/// The lines above the failed runs: a blank one, the title and the header. The
+/// environments that could not be read come between the last two.
 const FAILED_RUNS_HEADING: u16 = 3;
+
+/// The most lines for environments that could not be read, so that they leave
+/// room for the failed runs when no server can be reached.
+const MAX_UNREADABLE: usize = 3;
 
 /// The hints while the cursor is among the failed runs.
 const FAILED_RUN_HINTS: PanelCommands = PanelCommands {
@@ -86,15 +91,15 @@ impl ConfigModel {
         }
     }
 
-    /// Store the failed runs of `environment`; `None` if they could not be read.
-    pub fn set_failed_runs(&mut self, environment: &str, runs: Option<DagRunList>) {
+    /// Store the failed runs of `environment`, or why they could not be read.
+    pub fn set_failed_runs(&mut self, environment: &str, runs: Result<DagRunList, String>) {
         self.failed_runs.insert(environment.to_string(), runs);
         self.list_failed_runs();
     }
 
     /// Take a run that no longer counts as failed off the list.
     pub fn remove_failed_run(&mut self, environment: &str, key: &DagRunKey) {
-        let Some(Some(runs)) = self.failed_runs.get_mut(environment) else {
+        let Some(Ok(runs)) = self.failed_runs.get_mut(environment) else {
             return;
         };
         let listed = runs.dag_runs.len();
@@ -109,7 +114,7 @@ impl ConfigModel {
     fn list_failed_runs(&mut self) {
         let mut listed = Vec::new();
         for config in self.table.items() {
-            if let Some(Some(runs)) = self.failed_runs.get(&config.name) {
+            if let Some(Ok(runs)) = self.failed_runs.get(&config.name) {
                 listed.extend(runs.dag_runs.iter().map(|run| FailedRun {
                     environment: config.name.clone(),
                     run: run.clone(),
@@ -118,6 +123,24 @@ impl ConfigModel {
         }
         listed.sort_by_key(|failed| Reverse(failed.run.end_date));
         self.listed_runs.set_items(listed);
+    }
+
+    /// The names of the environments in view whose failed runs could not be
+    /// read, and why, in at most [`MAX_UNREADABLE`] lines.
+    fn unreadable(&self) -> Vec<(String, String)> {
+        let mut lines: Vec<_> = self
+            .table
+            .items()
+            .filter_map(|config| {
+                let reason = self.failed_runs.get(&config.name)?.as_ref().err()?;
+                Some((config.name.clone(), format!("could not be read: {reason}")))
+            })
+            .collect();
+        if lines.len() > MAX_UNREADABLE {
+            let more = lines.split_off(MAX_UNREADABLE - 1).len();
+            lines.push((format!("and {more} more"), String::new()));
+        }
+        lines
     }
 
     /// Whether the cursor is among the failed runs.
@@ -212,36 +235,55 @@ impl ConfigModel {
         }
     }
 
-    /// How many of the `height` lines inside the border the failed runs take.
-    /// They follow the environments, but get half if there are too many of
-    /// those. Without room for both, only the list with the cursor shows.
+    /// How many of the `height` lines inside the border the failed runs take,
+    /// with the environments that could not be read. They follow the
+    /// environments, but get half if there are too many of those. Without room
+    /// for both, only the list with the cursor shows.
     fn failed_runs_height(&self, height: u16) -> u16 {
         let lines = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
         let runs = lines(self.listed_runs.len());
-        if runs == 0 {
-            return 0;
-        }
+        let unreadable = lines(self.unreadable().len());
+        let (needed, least) = match (runs, unreadable) {
+            (0, 0) => return 0,
+            // There is no header without failed runs.
+            (0, _) => {
+                let all = FAILED_RUNS_HEADING - 1 + unreadable;
+                (all, all)
+            }
+            _ => (
+                runs.saturating_add(FAILED_RUNS_HEADING + unreadable),
+                FAILED_RUNS_HEADING + 1,
+            ),
+        };
         // The environments have a header.
         let free = height.saturating_sub(lines(self.table.len() + 1));
-        let needed = runs.saturating_add(FAILED_RUNS_HEADING);
         match needed.min(free.max(height / 2)) {
             // All that is left below the environments, so that they stay on top.
-            enough if enough > FAILED_RUNS_HEADING => enough.max(free),
+            enough if enough >= least => enough.max(free),
             _ if self.is_in_failed_runs() => height,
             _ => 0,
         }
     }
 
-    /// Draw the failed runs of all environments in `area`.
+    /// Draw the failed runs of all environments in `area`, below the
+    /// environments that could not be read.
     fn draw_failed_runs(&mut self, area: Rect, buf: &mut Buffer) {
         let listed = self.listed_runs.len();
-        if area.is_empty() || listed == 0 {
+        let mut unreadable = self.unreadable();
+        if area.is_empty() || (listed == 0 && unreadable.is_empty()) {
             return;
         }
+        // The failed runs, where the cursor can be, go first.
+        let room = usize::from(area.height.saturating_sub(FAILED_RUNS_HEADING + 1));
+        if listed > 0 && unreadable.len() > room {
+            unreadable.clear();
+        }
+        let fixed = |width: usize| Constraint::Length(u16::try_from(width).unwrap_or(u16::MAX));
         let t = theme();
-        let [_, title_area, table_area] = Layout::vertical([
+        let [_, title_area, unreadable_area, table_area] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
+            fixed(unreadable.len()),
             Constraint::Fill(1),
         ])
         .areas(area);
@@ -254,17 +296,22 @@ impl ConfigModel {
         let total: usize = self
             .table
             .items()
-            .filter_map(|config| self.failed_runs.get(&config.name)?.as_ref())
+            .filter_map(|config| self.failed_runs.get(&config.name)?.as_ref().ok())
             .map(|runs| runs.total)
             .sum();
-        if total > listed {
+        if listed > 0 && total > listed {
             Line::styled(format!("latest {listed} of {total} "), muted)
                 .right_aligned()
                 .render(title_area, buf);
         }
+        let since = if listed > 0 {
+            "  failed in the last 24h"
+        } else {
+            ""
+        };
         Line::from(vec![
             Span::styled("Needs attention", title),
-            Span::styled("  failed in the last 24h", muted),
+            Span::styled(since, muted),
         ])
         .render(title_area, buf);
 
@@ -272,9 +319,20 @@ impl ConfigModel {
         // ids share the rest, less the gaps. Run ids are usually the longer ones.
         let width = usize::from(area.width);
         let name_width = (width + 2) / 5;
+        let reason_width = width.saturating_sub(name_width + 3);
+        for (row, (name, reason)) in unreadable_area.rows().zip(unreadable) {
+            let [name_area, reason_area] =
+                Layout::horizontal([fixed(name_width), Constraint::Fill(1)])
+                    .spacing(3)
+                    .areas(row);
+            Line::styled(truncate_cols(&name, name_width), muted).render(name_area, buf);
+            Line::styled(truncate_cols(&reason, reason_width), muted).render(reason_area, buf);
+        }
+        if listed == 0 {
+            return;
+        }
         let room = width.saturating_sub(name_width + 11 + 3 * 3);
         let dag_width = room * 2 / 5;
-        let fixed = |width: usize| Constraint::Length(u16::try_from(width).unwrap_or(u16::MAX));
         let columns = [
             ("Environment", fixed(name_width)),
             ("DAG", fixed(dag_width)),
@@ -409,7 +467,7 @@ impl TablePanel for ConfigModel {
                     flowrs_config::AirflowVersion::V3 => "v3",
                 }),
                 Line::from(match self.failed_runs.get(&item.name) {
-                    Some(Some(runs)) => {
+                    Some(Ok(runs)) => {
                         let color = if runs.total == 0 {
                             AirflowStateColor::Success
                         } else {
@@ -417,7 +475,9 @@ impl TablePanel for ConfigModel {
                         };
                         Span::styled(runs.total.to_string(), Style::default().fg(color.into()))
                     }
-                    Some(None) => Span::raw("error"),
+                    Some(Err(_)) => {
+                        Span::styled("error", Style::default().fg(theme().state_up_for_retry))
+                    }
                     None => Span::raw("..."),
                 }),
             ]
@@ -471,7 +531,7 @@ mod tests {
                 dag_runs: vec![],
                 total,
             };
-            model.set_failed_runs("prod", Some(runs));
+            model.set_failed_runs("prod", Ok(runs));
             let area = Rect::new(0, 0, 100, 5);
             let mut buf = Buffer::empty(area);
             model.render(area, &mut buf);
@@ -521,8 +581,8 @@ mod tests {
             dag_runs: vec![failed("etl", "monday", 60)],
             total: 1,
         };
-        model.set_failed_runs("prod", Some(prod));
-        model.set_failed_runs("dev", Some(dev));
+        model.set_failed_runs("prod", Ok(prod));
+        model.set_failed_runs("dev", Ok(dev));
         model
     }
 
@@ -581,7 +641,7 @@ mod tests {
     fn without_failed_runs_only_the_environments_show() {
         let mut model = model_with_failed_runs();
         for runs in model.failed_runs.values_mut() {
-            *runs = Some(DagRunList::default());
+            *runs = Ok(DagRunList::default());
         }
 
         let (lines, _) = draw(&mut model, 100, 11);
@@ -590,6 +650,170 @@ mod tests {
         // The cursor goes round the environments as usual.
         press(&mut model, KeyCode::Char('k'));
         assert_eq!(draw(&mut model, 100, 11).1, "dev http://dev - v2 0");
+    }
+
+    /// Say that the failed runs of `environment` could not be read.
+    fn unreadable(model: &mut ConfigModel, environment: &str, reason: &str) {
+        model.set_failed_runs(environment, Err(reason.to_string()));
+    }
+
+    #[test]
+    fn unreadable_environments_come_before_the_failed_runs() {
+        let mut model = model_with_failed_runs();
+        unreadable(&mut model, "dev", "HTTP 401: Token Expired");
+        let expected = [
+            "Name Endpoint Managed Version Failed 24h",
+            "prod http://prod - v2 6",
+            "dev http://dev - v2 error",
+            "",
+            "Needs attention failed in the last 24h latest 2 of 6",
+            "dev could not be read: HTTP 401: Token Expired",
+            "Environment DAG DAG Run ID Ended",
+            "prod etl monday 5m ago",
+            "prod load monday 2h ago",
+            "",
+        ];
+        assert_eq!(draw(&mut model, 100, 11).0, expected);
+
+        // The cursor goes past them.
+        let mut after = |key: char| {
+            press(&mut model, KeyCode::Char(key));
+            draw(&mut model, 100, 11).1
+        };
+        assert_eq!(after(' '), "prod etl monday 5m ago");
+        assert_eq!(after('k'), "prod load monday 2h ago");
+        assert_eq!(after('j'), "prod etl monday 5m ago");
+    }
+
+    #[test]
+    fn without_failed_runs_only_the_unreadable_environments_show() {
+        let mut model = model_with_failed_runs();
+        // Some of its failed runs are not listed.
+        let unlisted = DagRunList {
+            dag_runs: vec![],
+            total: 4,
+        };
+        model.set_failed_runs("prod", Ok(unlisted));
+        unreadable(&mut model, "dev", "HTTP 401: Token Expired");
+        let expected = [
+            "Name Endpoint Managed Version Failed 24h",
+            "prod http://prod - v2 4",
+            "dev http://dev - v2 error",
+            "",
+            "Needs attention",
+            "dev could not be read: HTTP 401: Token Expired",
+            "",
+        ];
+        assert_eq!(draw(&mut model, 100, 8).0, expected);
+
+        // There is nothing to go to.
+        press(&mut model, KeyCode::Char(' '));
+        assert_eq!(draw(&mut model, 100, 8).1, "prod http://prod - v2 4");
+
+        // `prod` is still loading.
+        model.failed_runs.remove("prod");
+        model.set_failed_runs("dev", Ok(DagRunList::default()));
+        let (lines, _) = draw(&mut model, 100, 8);
+        assert!(lines[3..].iter().all(String::is_empty), "{lines:?}");
+    }
+
+    #[test]
+    fn error_has_the_color_of_a_warning() {
+        let mut model = model_with_failed_runs();
+        unreadable(&mut model, "dev", "HTTP 502");
+        let area = Rect::new(0, 0, 100, 11);
+        let mut buf = Buffer::empty(area);
+        model.render(area, &mut buf);
+
+        let cells = buf.content().windows(5);
+        let mut words = cells.filter(|cells| {
+            let word: String = cells.iter().map(Cell::symbol).collect();
+            word == "error"
+        });
+        let error = words.next().unwrap();
+        assert_eq!(error[0].fg, theme().state_up_for_retry);
+    }
+
+    #[test]
+    fn unreadable_environments_follow_the_filter() {
+        let mut model = model_with_failed_runs();
+        unreadable(&mut model, "prod", "HTTP 502");
+        unreadable(&mut model, "dev", "HTTP 401: Token Expired");
+        for key in "/dev".chars() {
+            press(&mut model, KeyCode::Char(key));
+        }
+        press(&mut model, KeyCode::Enter);
+
+        let (lines, _) = draw(&mut model, 100, 11);
+        assert!(lines.contains(&"dev could not be read: HTTP 401: Token Expired".to_string()));
+        assert!(!lines.iter().any(|line| line.contains("prod")), "{lines:?}");
+    }
+
+    #[test]
+    fn many_unreadable_environments_take_three_lines() {
+        let toml: String = (0..30).map(|i| server(&format!("env_{i}"))).collect();
+        let config = FlowrsConfig::parse_toml(&toml).unwrap();
+        let mut model = ConfigModel::new(&config.servers);
+        let mut below_the_title = |count: usize| {
+            for i in 0..count {
+                unreadable(&mut model, &format!("env_{i}"), "HTTP 502");
+            }
+            let (lines, _) = draw(&mut model, 100, 21);
+            let title = lines.iter().position(|line| line == "Needs attention");
+            let after = lines[title.unwrap() + 1..].iter();
+            after.filter(|line| !line.is_empty()).cloned().collect()
+        };
+
+        let three: Vec<String> = below_the_title(3);
+        let line = |i: usize| format!("env_{i} could not be read: HTTP 502");
+        assert_eq!(three, [line(0), line(1), line(2)]);
+        let more: Vec<String> = below_the_title(12);
+        assert_eq!(more, [line(0), line(1), "and 10 more".to_string()]);
+    }
+
+    #[test]
+    fn a_long_reason_is_cut() {
+        let mut model = model_with_failed_runs();
+        unreadable(&mut model, "dev", &"r".repeat(200));
+        for width in [80, 40] {
+            let (lines, _) = draw(&mut model, width, 12);
+            let line = lines.iter().find(|line| line.contains("rrr")).unwrap();
+            assert!(line.starts_with("dev could not be read: r"), "{line}");
+            assert!(line.ends_with("r…"), "{line}");
+        }
+    }
+
+    #[test]
+    fn unreadable_environments_never_hide_the_cursor() {
+        let names = (0..8).map(|i| format!("env_{i}"));
+        let toml: String = names.map(|name| server(&name)).collect();
+        let config = FlowrsConfig::parse_toml(&toml).unwrap();
+        let mut model = ConfigModel::new(&config.servers);
+        model.table.state_mut().select(Some(7));
+        for i in 0..5 {
+            unreadable(&mut model, &format!("env_{i}"), "HTTP 502");
+        }
+        let on_environment = "env_7 http://env_7 - v2 ...";
+        for height in 3..30 {
+            assert_eq!(draw(&mut model, 100, height).1, on_environment, "{height}");
+        }
+
+        let runs = DagRunList {
+            dag_runs: vec![failed("etl", "newest", 5), failed("etl", "oldest", 150)],
+            total: 2,
+        };
+        model.set_failed_runs("env_6", Ok(runs));
+        for height in 3..30 {
+            assert_eq!(draw(&mut model, 100, height).1, on_environment, "{height}");
+        }
+        for key in " G".chars() {
+            press(&mut model, KeyCode::Char(key));
+        }
+        // The border, the heading and one row.
+        for height in 5..30 {
+            let cursor = draw(&mut model, 100, height).1;
+            assert_eq!(cursor, "env_6 etl oldest 2h ago", "{height}");
+        }
     }
 
     #[test]
@@ -637,7 +861,7 @@ mod tests {
         assert!(hints(&model).contains("Space environments"));
 
         for name in ["prod", "dev"] {
-            model.set_failed_runs(name, None);
+            model.set_failed_runs(name, Err("down".to_string()));
         }
         assert!(!hints(&model).contains("Space"));
     }
@@ -659,14 +883,14 @@ mod tests {
             dag_runs: vec![failed("report", "tuesday", 1), failed("etl", "monday", 60)],
             total: 2,
         };
-        model.set_failed_runs("dev", Some(newer));
+        model.set_failed_runs("dev", Ok(newer));
         assert_eq!(Panel::selection(&model), in_dev);
 
         // Once it is gone, the cursor is on another one, and without any it is
         // back among the environments.
-        model.set_failed_runs("dev", Some(DagRunList::default()));
+        model.set_failed_runs("dev", Ok(DagRunList::default()));
         assert!(model.is_in_failed_runs());
-        model.set_failed_runs("prod", Some(DagRunList::default()));
+        model.set_failed_runs("prod", Ok(DagRunList::default()));
         let prod = Some(Selection::Environment("prod".to_string()));
         assert_eq!(Panel::selection(&model), prod);
     }
@@ -749,7 +973,7 @@ mod tests {
             dag_runs: vec![failed("new", "tuesday", 30), failed("etl", "monday", 60)],
             total: 2,
         };
-        model.set_failed_runs("dev", Some(dev));
+        model.set_failed_runs("dev", Ok(dev));
         assert!(!status(&mut model).contains("VISUAL"));
     }
 
@@ -807,7 +1031,7 @@ mod tests {
             total: 5,
         };
         for i in 0..3 {
-            model.set_failed_runs(&format!("env_{i}"), Some(runs.clone()));
+            model.set_failed_runs(&format!("env_{i}"), Ok(runs.clone()));
         }
 
         let (lines, _) = draw(&mut model, 100, 21);
@@ -825,7 +1049,7 @@ mod tests {
             dag_runs: vec![long],
             total: 1,
         };
-        model.set_failed_runs("dev", Some(runs));
+        model.set_failed_runs("dev", Ok(runs));
 
         let (lines, _) = draw(&mut model, 80, 12);
         let line = lines.iter().find(|line| line.contains("ddd")).unwrap();
