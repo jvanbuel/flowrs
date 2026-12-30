@@ -9,8 +9,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Row, StatefulWidget, Table, TableState, Widget};
 use time::OffsetDateTime;
 
-use crate::airflow::model::common::{DagRun, DagRunKey, DagRunList};
+use crate::airflow::model::common::{DagRun, DagRunKey, DagRunList, DagRunState};
 use crate::app::model::popup::commands_help::{Command, PanelCommands, TABLE_COMMANDS};
+use crate::app::model::popup::confirm::ConfirmPopup;
 use crate::app::navigation::{Path, Selection};
 use crate::app::worker::Action;
 use crate::ui::common::{create_headers, truncate_cols};
@@ -25,8 +26,8 @@ use super::{FilterableTable, KeyResult, Popup};
 pub struct ConfigModel {
     /// Filterable table containing all configs and filtered view
     pub table: FilterableTable<AirflowConfig>,
-    /// Unified popup state (error, commands, or none for this model)
-    pub popup: Popup,
+    /// Unified popup state (error, commands, or marking a failed run)
+    pub popup: Popup<ConfirmPopup>,
     /// The latest runs that failed in the last 24 hours, by environment name;
     /// `None` if they could not be read, and missing until they are known.
     pub failed_runs: HashMap<String, Option<DagRunList>>,
@@ -41,7 +42,10 @@ const FAILED_RUNS_HEADING: u16 = 3;
 /// The hints while the cursor is among the failed runs.
 const FAILED_RUN_HINTS: PanelCommands = PanelCommands {
     title: "",
-    commands: &[Command::main("Space", "environments", "")],
+    commands: &[
+        Command::main("m", "mark", ""),
+        Command::main("Space", "environments", ""),
+    ],
     shared: TABLE_COMMANDS,
 };
 
@@ -108,6 +112,7 @@ impl ConfigModel {
             KeyCode::Char('g') => self.go_to_failed_run(0),
             KeyCode::Char('G') => self.go_to_failed_run(last),
             KeyCode::Char(' ' | 'h') | KeyCode::Esc | KeyCode::Left => self.failed_run = None,
+            KeyCode::Char('m') => self.ask_mark(),
             // Not the environment, which the cursor is not on.
             KeyCode::Char('o') => {}
             // The filter is for the environments.
@@ -125,6 +130,50 @@ impl ConfigModel {
         let listed = self.listed_failed_runs();
         let run = listed.get(row);
         self.failed_run = run.map(|(name, run)| ((*name).to_string(), run_key(run)));
+    }
+
+    /// Ask which state to mark the failed run under the cursor as.
+    fn ask_mark(&mut self) {
+        let Some((environment, run)) = self.failed_run.clone() else {
+            return;
+        };
+        let question = format!(
+            "Mark {} of {} in {environment} as",
+            run.dag_run_id, run.dag_id
+        );
+        let mark_as = |status| {
+            let (environment, run) = (environment.clone(), run.clone());
+            vec![Action::MarkFailedRun {
+                environment,
+                run,
+                status,
+            }
+            .into()]
+        };
+        self.popup.show_custom(ConfirmPopup::choose(
+            question,
+            vec![
+                ("Success", mark_as(DagRunState::Success)),
+                ("Queued", mark_as(DagRunState::Queued)),
+            ],
+        ));
+    }
+
+    /// Take a run that no longer counts as failed off the list. If the cursor
+    /// is on it, it goes to the run that takes its place.
+    pub fn remove_failed_run(&mut self, environment: &str, key: &DagRunKey) {
+        let row = self.failed_run_position();
+        let Some(Some(runs)) = self.failed_runs.get_mut(environment) else {
+            return;
+        };
+        let listed = runs.dag_runs.len();
+        runs.dag_runs.retain(|run| run_key(run) != *key);
+        let removed = listed - runs.dag_runs.len();
+        runs.total = runs.total.saturating_sub(removed);
+        if let (Some(row), None) = (row, self.failed_run_position()) {
+            let last = self.listed_failed_runs().len().saturating_sub(1);
+            self.go_to_failed_run(row.min(last));
+        }
     }
 
     /// The main keys for where the cursor is.
@@ -258,19 +307,27 @@ impl ConfigModel {
 
 impl TablePanel for ConfigModel {
     type Row = AirflowConfig;
-    type PopUp = ();
+    type PopUp = ConfirmPopup;
     const VISUAL_MODE: bool = false;
     const COMMANDS: &'static PanelCommands = &PanelCommands {
         title: "Environment keys",
-        commands: &[Command::main(
-            "Space",
-            "failed runs",
-            "Go to the failed runs, or back to the environments",
-        )],
+        commands: &[
+            Command::main(
+                "Space",
+                "failed runs",
+                "Go to the failed runs, or back to the environments",
+            ),
+            Command::new("m", "Mark the selected failed run as success or queued"),
+        ],
         shared: TABLE_COMMANDS,
     };
 
-    fn table_and_popup(&mut self) -> (&mut FilterableTable<AirflowConfig>, &mut Popup) {
+    fn table_and_popup(
+        &mut self,
+    ) -> (
+        &mut FilterableTable<AirflowConfig>,
+        &mut Popup<ConfirmPopup>,
+    ) {
         (&mut self.table, &mut self.popup)
     }
 
@@ -584,6 +641,41 @@ mod tests {
         model.failed_runs.insert("dev".to_string(), none);
         let prod = Some(Selection::Environment("prod".to_string()));
         assert_eq!(Panel::selection(&model), prod);
+    }
+
+    #[test]
+    fn m_asks_for_the_run_and_its_environment_and_the_cursor_goes_to_the_next() {
+        let mut model = model_with_failed_runs();
+        // Not while the cursor is on an environment.
+        press(&mut model, KeyCode::Char('m'));
+        assert!(model.popup.is_none());
+
+        for key in " jm".chars() {
+            press(&mut model, KeyCode::Char(key));
+        }
+        let (lines, _) = draw(&mut model, 100, 20);
+        let question = "Mark monday of etl in dev as";
+        assert!(lines.iter().any(|l| l.contains(question)), "{lines:?}");
+
+        let enter = FlowrsEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let (passed_on, messages) = model.update(&enter, &Path::None);
+        assert!(passed_on.is_none() && model.popup.is_none());
+        let [WorkerMessage::Action(Action::MarkFailedRun {
+            environment,
+            run,
+            status: DagRunState::Success,
+        })] = messages.as_slice()
+        else {
+            panic!("{messages:?}");
+        };
+        assert_eq!(environment, "dev");
+
+        model.remove_failed_run(environment, run);
+        assert_eq!(draw(&mut model, 100, 11).1, "prod load monday 2h ago");
+        model.remove_failed_run("prod", &DagRunKey::new("load", "monday"));
+        assert_eq!(draw(&mut model, 100, 11).1, "prod etl monday 5m ago");
+        model.remove_failed_run("prod", &DagRunKey::new("etl", "monday"));
+        assert_eq!(draw(&mut model, 100, 11).1, "prod http://prod - v2 4");
     }
 
     #[test]

@@ -11,7 +11,6 @@ use crate::airflow::model::common::{DagRunKey, TaskId, TaskInstanceKey, TaskInst
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::popup::confirm::ConfirmPopup;
 use crate::app::model::table_panel::PanelPopup;
-use crate::app::model::Model;
 use crate::app::navigation::Path;
 use crate::app::worker::{Action, WorkerMessage};
 

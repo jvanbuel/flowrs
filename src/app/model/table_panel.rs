@@ -48,7 +48,7 @@ pub trait PanelPopup {
     }
 }
 
-/// The environments panel has no popup of its own.
+/// For the logs panel, which has no popup of its own.
 impl PanelPopup for () {
     fn update(&mut self, _: &FlowrsEvent, _: &Path) -> (Option<FlowrsEvent>, Vec<WorkerMessage>) {
         (None, vec![])

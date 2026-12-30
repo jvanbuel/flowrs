@@ -98,6 +98,12 @@ pub enum Action {
         run: DagRunKey,
         status: DagRunState,
     },
+    /// Mark a run of `environment`, active or not.
+    MarkFailedRun {
+        environment: String,
+        run: DagRunKey,
+        status: DagRunState,
+    },
     ClearTaskInstance {
         task_instance: TaskInstanceKey,
     },

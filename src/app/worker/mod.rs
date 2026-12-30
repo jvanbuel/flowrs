@@ -43,14 +43,8 @@ impl Context {
     /// Report the server's answer to a change that already shows: a rejected
     /// change is undone, and the user sees why.
     fn settle(&self, patch: PatchId, result: anyhow::Result<()>) {
-        self.report(Outcome::Settled {
-            patch,
-            accepted: result.is_ok(),
-        });
-        if let Err(e) = result {
-            log::debug!("The server rejected a change: {e}");
-            self.report(Outcome::Failed(vec![e.to_string()]));
-        }
+        let error = result.err().map(|e| e.to_string());
+        self.report(Outcome::Settled { patch, error });
     }
 }
 
@@ -114,6 +108,18 @@ impl Dispatcher {
                     self.start(app, &environment, Refresh::FailedRuns.into());
                 }
             }
+            return;
+        }
+        // The environment on screen is the one last opened, if any, and not
+        // the one the run is in.
+        if let WorkerMessage::Action(Action::MarkFailedRun {
+            environment,
+            run,
+            status,
+        }) = message
+        {
+            self.remove_finished();
+            self.start(app, &environment, Action::MarkDagRun { run, status }.into());
             return;
         }
         let Some(environment) = app.navigation.path().environment().cloned() else {
@@ -339,8 +345,8 @@ impl Dispatcher {
             Action::OpenItem(item) => {
                 tasks.spawn_blocking(move || browser::handle_open_item(&context, &item));
             }
-            Action::OpenEnvironment { .. } => {
-                unreachable!("needs no client, so `send` starts it")
+            Action::OpenEnvironment { .. } | Action::MarkFailedRun { .. } => {
+                unreachable!("not for the environment on screen, so `send` starts it")
             }
         }
     }
@@ -886,6 +892,85 @@ mod tests {
         assert_eq!(count_of(&mut app, "prod"), "312");
         assert_eq!(count_of(&mut app, "dev"), "error");
         assert!(matches!(app.configs.popup, Popup::None), "no error popup");
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_is_marked_in_its_own_environment() {
+        for status in [200, 403] {
+            let (prod, dev) = (MockServer::start().await, MockServer::start().await);
+            let run = |id: &str| json!({ "dag_id": "etl", "dag_run_id": id, "state": "failed", "run_type": "manual", "external_trigger": true });
+            let both = json!({ "dag_runs": [run("a"), run("b")], "total_entries": 2 });
+            let only_b = json!({ "dag_runs": [run("b")], "total_entries": 1 });
+            let at = "dags/~/dagRuns";
+            // The second one starts before the mark, and is answered after it.
+            answer("GET", at, 200, both.clone(), Duration::ZERO)
+                .up_to_n_times(1)
+                .mount(&dev)
+                .await;
+            answer("GET", at, 200, both.clone(), Duration::from_millis(300))
+                .up_to_n_times(1)
+                .mount(&dev)
+                .await;
+            let after = if status == 200 { only_b } else { both };
+            answer("GET", at, 200, after, Duration::ZERO)
+                .mount(&dev)
+                .await;
+            let mark = "dags/etl/dagRuns/a";
+            answer("PATCH", mark, status, json!({}), Duration::from_millis(600))
+                .expect(1)
+                .mount(&dev)
+                .await;
+
+            // `prod` is the environment last opened.
+            let mut app = app_for(&prod);
+            let mut config = app.configs.table.all()[0].clone();
+            config.name = "dev".to_string();
+            config.endpoint = dev.uri();
+            app.environment_state.connect(&config).unwrap();
+            app.configs.table.set_items(vec![config]);
+            app.go_back();
+            assert_eq!(app.navigation.level(), Level::Environments);
+            let failed = |app: &App| {
+                let runs = app.configs.failed_runs["dev"].as_ref().unwrap();
+                let ids = runs.dag_runs.iter().map(|run| run.dag_run_id.to_string());
+                (ids.collect::<Vec<_>>().join(" "), runs.total)
+            };
+            let mut dispatcher = Dispatcher::default();
+            dispatcher.send(&mut app, Refresh::FailedRuns);
+            finish(&mut dispatcher, &mut app).await;
+            assert_eq!(failed(&app), ("a b".to_string(), 2));
+
+            dispatcher.send(&mut app, Refresh::FailedRuns);
+            let mark = Action::MarkFailedRun {
+                environment: "dev".to_string(),
+                run: DagRunKey::new("etl", "a"),
+                status: DagRunState::Success,
+            };
+            dispatcher.send(&mut app, mark);
+            assert_eq!(failed(&app), ("b".to_string(), 1), "at once");
+            assert_eq!(dispatcher.unfinished_changes(), 1);
+            loop {
+                let result = dispatcher.next_result().await.unwrap();
+                let is_from_dev = result.0 == "dev";
+                dispatcher.deliver(&mut app, result);
+                if is_from_dev {
+                    break;
+                }
+            }
+            assert_eq!(failed(&app), ("b".to_string(), 1), "still marked");
+
+            finish(&mut dispatcher, &mut app).await;
+            let is_error = matches!(app.configs.popup, Popup::Error(_));
+            if status == 200 {
+                assert_eq!(failed(&app), ("b".to_string(), 1));
+                assert!(!is_error);
+            } else {
+                assert_eq!(failed(&app), ("a b".to_string(), 2));
+                assert!(is_error, "the user sees that it was rejected");
+            }
+            let patches = prod.received_requests().await.unwrap();
+            assert!(patches.iter().all(|r| r.method.as_str() == "GET"));
+        }
     }
 
     #[tokio::test]

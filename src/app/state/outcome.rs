@@ -30,9 +30,12 @@ pub enum Outcome {
     },
     /// The runs that failed lately, for the environments panel; `None` if the
     /// request failed.
-    FailedRuns(Option<DagRunList>),
-    /// The server's answer to a patched change.
-    Settled { patch: PatchId, accepted: bool },
+    FailedRuns(FetchTicket, Option<DagRunList>),
+    /// The server's answer to a patched change: an error if it was rejected.
+    Settled {
+        patch: PatchId,
+        error: Option<String>,
+    },
     /// The server accepted a new run of a DAG.
     Triggered { dag_id: DagId },
     /// A DAG's source code, to show on the panel that asked for it.
@@ -82,14 +85,34 @@ impl App {
                 };
                 self.apply_fetched(&ticket, fetched);
             }
-            Outcome::FailedRuns(runs) => {
+            Outcome::FailedRuns(ticket, mut runs) => {
+                if let Some(runs) = &mut runs {
+                    self.environment_state.leave_out_marked(&ticket, runs);
+                }
                 let failed_runs = &mut self.configs.failed_runs;
                 failed_runs.insert(environment.to_string(), runs);
             }
             // The run was triggered whatever is on screen, so its list is
             // refreshed for the environment it was triggered in.
             Outcome::Triggered { dag_id } => return Some(Refresh::DagRuns { dag_id }),
-            Outcome::Settled { patch, accepted } => self.settle(environment, patch, accepted),
+            Outcome::Settled { patch, error } => {
+                self.settle(environment, patch, error.is_none());
+                let on_environments = self.navigation.level() == Level::Environments;
+                if let Some(error) = error {
+                    if on_environments {
+                        self.show_error(vec![format!("{environment}: {error}")]);
+                    } else if self.is_showing(environment) {
+                        self.show_error(vec![error]);
+                    } else {
+                        log::error!("{environment} rejected a change: {error}");
+                    }
+                }
+                // Bring back a run whose mark was rejected, and list the next
+                // ones: once, after the last of the marks.
+                if on_environments && !self.environment_state.has_unsettled(environment) {
+                    return Some(Refresh::FailedRuns);
+                }
+            }
             Outcome::DagParams { dag_id, params } => {
                 if let Some(env) = self.environment_state.environments.get_mut(environment) {
                     match params {

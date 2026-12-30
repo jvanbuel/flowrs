@@ -10,6 +10,7 @@ use crate::app::{
     events::custom::FlowrsEvent,
     model::{
         popup::{confirm::ConfirmPopup, SelectedButton},
+        table_panel::PanelPopup,
         Model,
     },
     worker::{Action, WorkerMessage},

@@ -128,6 +128,7 @@ Press `?` on any panel to see its keys.
 | Panel | Key | Action |
 |---|---|---|
 | Environments | `Space` | Go to the failed runs, or back to the environments |
+| Environments | `m` | Mark the selected failed run as success or queued |
 | DAGs | `p` | Pause / unpause the DAG |
 | DAGs, DAG runs | `t` | Trigger a DAG run |
 | DAGs, DAG runs | `v` | Show the DAG's code |

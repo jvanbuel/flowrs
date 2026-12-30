@@ -5,7 +5,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use events::{custom::FlowrsEvent, generator::EventGenerator};
 use flowrs_config::FlowrsConfig;
 use log::debug;
-use model::{popup::confirm::ConfirmPopup, Model};
+use model::{popup::confirm::ConfirmPopup, table_panel::PanelPopup};
 use navigation::Level;
 use ratatui::{prelude::Backend, Terminal};
 use state::App;
