@@ -86,6 +86,8 @@ impl ConfigModel {
     /// Handle a key while the cursor is in the list of failed runs.
     fn failed_run_key(&mut self, key: KeyCode) -> KeyResult {
         let Some(position) = self.failed_run_position() else {
+            // Forget a run that is no longer listed.
+            self.failed_run = None;
             return KeyResult::Ignored;
         };
         let keys = self.failed_run_keys();
@@ -564,6 +566,17 @@ mod tests {
         assert_eq!(selected(&model), environment);
         let (screen, _) = draw(&mut model, 6);
         assert!(screen.contains("http://prod"), "{screen}");
+
+        // A run that is gone is forgotten once the user moves on, so it cannot
+        // be mistaken for one with the same ids in another environment.
+        press(&mut model, KeyCode::Char(' '));
+        model
+            .failed_runs
+            .insert("prod".to_string(), Some(runs(5..6)));
+        press(&mut model, KeyCode::Char('j'));
+        let known = Some(runs(0..10));
+        model.failed_runs.insert("prod".to_string(), known);
+        assert_eq!(selected(&model), environment);
 
         // A space typed in the filter is not for the list.
         press(&mut model, KeyCode::Char('/'));
