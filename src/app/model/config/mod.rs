@@ -11,6 +11,7 @@ use crate::airflow::model::common::DagRunList;
 use crate::app::model::popup::commands_help::{PanelCommands, TABLE_COMMANDS};
 use crate::app::navigation::{Path, Selection};
 use crate::app::worker::Action;
+use crate::ui::common::truncate_cols;
 use crate::ui::constants::AirflowStateColor;
 use flowrs_config::AirflowConfig;
 
@@ -43,8 +44,8 @@ impl ConfigModel {
     }
 
     /// The latest failed runs of the environment under the cursor, as a tree
-    /// below it. Empty until they are known.
-    fn failed_run_lines(&self) -> Vec<Line<'static>> {
+    /// below it, in a panel of `width` columns. Empty until they are known.
+    fn failed_run_lines(&self, width: u16) -> Vec<Line<'static>> {
         let selected = self.table.current();
         let Some(Some(runs)) = selected.and_then(|config| self.failed_runs.get(&config.name))
         else {
@@ -54,10 +55,16 @@ impl ConfigModel {
         let longest = |lengths: &mut dyn Iterator<Item = usize>| lengths.max().unwrap_or(0);
         let dag_width = longest(&mut shown.iter().map(|run| run.dag_id.chars().count()));
         let run_width = longest(&mut shown.iter().map(|run| run.dag_run_id.chars().count()));
+        // The ids share what the borders (2), the branch (4), the gaps (6) and
+        // the age (7) leave. One gets more than half if the other needs less.
+        let room = usize::from(width).saturating_sub(19);
+        let dag_width = dag_width.min((room / 2).max(room.saturating_sub(run_width)));
+        let run_width = run_width.min(room - dag_width);
         let mut lines: Vec<String> = shown
             .iter()
             .map(|run| {
-                let (dag_id, dag_run_id) = (&*run.dag_id, &*run.dag_run_id);
+                let dag_id = truncate_cols(&run.dag_id, dag_width);
+                let dag_run_id = truncate_cols(&run.dag_run_id, run_width);
                 let ended = run.end_date.map(time_since).unwrap_or_default();
                 format!("{dag_id:<dag_width$}   {dag_run_id:<run_width$}   {ended}")
             })
@@ -126,7 +133,7 @@ impl TablePanel for ConfigModel {
             // One wider than its title, to keep it off the border.
             ("Failed 24h", Constraint::Length(11)),
         ];
-        let details = self.failed_run_lines();
+        let details = self.failed_run_lines(area.width);
         self.table.render_rows_with_details(
             area,
             buf,
@@ -327,6 +334,51 @@ mod tests {
 
         let screen: String = buf.content().iter().map(Cell::symbol).collect();
         assert!(screen.contains("http://prod"), "{screen}");
+    }
+
+    #[test]
+    fn long_ids_leave_room_for_each_other_and_the_age() {
+        let config = FlowrsConfig::parse_toml(
+            r#"
+            [[servers]]
+            name = "prod"
+            endpoint = "http://prod"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+            "#,
+        )
+        .unwrap();
+        let mut model = ConfigModel::new(&config.servers);
+        model.table.state_mut().select(Some(0));
+        let mut line_for = |dag_id: &str, dag_run_id: &str| {
+            let run = DagRun {
+                dag_id: dag_id.into(),
+                dag_run_id: dag_run_id.into(),
+                end_date: Some(OffsetDateTime::now_utc() - time::Duration::minutes(150)),
+                ..DagRun::default()
+            };
+            let runs = DagRunList {
+                dag_runs: vec![run],
+                total: 1,
+            };
+            model.failed_runs.insert("prod".to_string(), Some(runs));
+            let area = Rect::new(0, 0, 60, 6);
+            let mut buf = Buffer::empty(area);
+            model.render(area, &mut buf);
+            let cells: Vec<&str> = buf.content().iter().map(Cell::symbol).collect();
+            cells.chunks(60).nth(2).unwrap().concat()
+        };
+        let (long_dag, long_run) = ("d".repeat(100), "r".repeat(100));
+
+        let line = line_for(&long_dag, "manual_1");
+        assert!(line.contains("d…   manual_1   2h ago"), "{line}");
+        let line = line_for("etl", &long_run);
+        assert!(line.contains("etl   rrr"), "{line}");
+        assert!(line.contains("r…   2h ago"), "{line}");
+        let line = line_for(&long_dag, &long_run);
+        assert!(line.contains("d…   rrr"), "{line}");
+        assert!(line.contains("r…   2h ago"), "{line}");
     }
 
     #[test]
