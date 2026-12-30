@@ -110,7 +110,7 @@ Configuration structure:
 - `App::receive` stores cached data whatever is on screen; anything else (errors, DAG code, the trigger form, the graph, the Gantt chart) shows only while the request's environment is on screen, on the panel the user is on. A browser that fails to open an environment is the exception: it shows only on the environments panel. `receive` may return a refresh the result calls for (after triggering a run), which `Dispatcher::deliver()` starts with a new ticket, without deduplication
 - The loading indicator shows while any task runs, so there is no count to keep
 - Marks and clears are sent two at a time per environment (`MAX_CONCURRENT_CHANGES` in `src/airflow/client/mod.rs`), since many at once overload the API server; the others wait in their task. `Dispatcher::unfinished_changes()` counts them, and quitting asks first while there are any
-- `Refresh::FailedRuns` is the one refresh sent to every environment. `run_app` sends it each time the environments panel opens, for its "Failed 24h" column and the latest failed runs shown under the environment at the cursor; it is not polled
+- `Refresh::FailedRuns` is the one refresh sent to every environment. `run_app` sends it each time the environments panel opens, for its "Failed 24h" column and the list below the environments with the latest failed runs of the one at the cursor; it is not polled
 - Opening a browser may block, so it runs with `spawn_blocking`
 - `WorkerMessage` (`message.rs`) is either a `Refresh`, which fetches data flowrs keeps and is what `Navigation` returns, or an `Action`, which the user asked for with a key press and is never dropped
 
@@ -135,7 +135,7 @@ Each panel has:
 - Esc / Left / `h` not consumed by a panel → `App::go_back()`
 - Each step returns a `Move`: the shallowest level whose content changed (every panel at or below it gets `reset_view()`) plus the `Refresh`es for the new level
 - Selecting the item the user came back from keeps the deeper path; selecting a different item drops it
-- `Space` on the environments panel moves the cursor into the failed runs of the environment (`ConfigModel::failed_run`); Enter there gives `Selection::FailedRun`, which opens the run's task instances directly. Going back passes through its DAG's runs and the DAG list as usual, which the next tick loads
+- `Space` on the environments panel moves the cursor to the list of failed runs below the environments and back (`ConfigModel::failed_run`); Enter there gives `Selection::FailedRun`, which opens the run's task instances directly. Going back passes through its DAG's runs and the DAG list as usual, which the next tick loads
 - Environment switches happen here too: `App::go_forward()` creates the environment's client if it has none, before navigating; if that fails the user stays where they are
 
 ### Client Architecture

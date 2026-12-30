@@ -29,6 +29,10 @@ use super::{KeyResult, StatefulTable};
 /// items are never cloned. Callers interact through the item-oriented API
 /// (`items`, `current`, ...) and never see the index representation.
 #[derive(Debug, Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a separate fact about the table"
+)]
 pub struct FilterableTable<T> {
     /// Canonical items, in display order unless `longest_first` is set; shared
     /// with the environment cache.
@@ -51,6 +55,8 @@ pub struct FilterableTable<T> {
     loaded: bool,
     /// Blank cells between two columns.
     column_spacing: u16,
+    /// Whether the user is in this table, and not in another list on the panel.
+    focused: bool,
     /// Shown in the status line, such as how many rows are not loaded.
     note: Option<String>,
     /// Shown when no row is in view, instead of the usual reason.
@@ -94,6 +100,7 @@ impl<T: Filterable> FilterableTable<T> {
             start_on: None,
             loaded: false,
             column_spacing: 1,
+            focused: true,
             note: None,
             empty_note: None,
             more: MoreRows::None,
@@ -224,6 +231,12 @@ impl<T: Filterable> FilterableTable<T> {
     /// Set how many blank cells there are between two columns.
     pub fn set_column_spacing(&mut self, spacing: u16) {
         self.column_spacing = spacing;
+    }
+
+    /// Set whether the user is in this table. If not, the row under the cursor
+    /// is only bold, and the hints for the keys are left out.
+    pub fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
     }
 
     /// Set whether the server has more rows after the last one.
