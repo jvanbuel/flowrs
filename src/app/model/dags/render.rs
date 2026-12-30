@@ -59,10 +59,7 @@ impl DagModel {
                     schedule(item).map_or_else(
                         || Line::styled("manual", muted),
                         |schedule| {
-                            Line::styled(
-                                truncate_cols(schedule, SCHEDULE_WIDTH.into()),
-                                Style::default().fg(theme.schedule_fg),
-                            )
+                            Line::styled(truncate_cols(schedule, SCHEDULE_WIDTH.into()), muted)
                         },
                     ),
                     item.next_dagrun_create_after.map_or_else(
