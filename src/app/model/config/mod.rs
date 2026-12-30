@@ -33,8 +33,15 @@ pub struct ConfigModel {
     pub failed_runs: HashMap<String, Option<DagRunList>>,
     /// The environment and key of the failed run the cursor is on, while it is
     /// below the environments. Not a position, since a refresh can move the run.
-    failed_run: Option<(String, DagRunKey)>,
+    failed_run: Option<FailedRun>,
+    /// The failed runs in the visual selection, from where it started; empty
+    /// without one. The runs and not their rows, so that a refresh cannot add
+    /// one the user did not pick.
+    picked: Vec<FailedRun>,
 }
+
+/// The environment and key of a failed run.
+type FailedRun = (String, DagRunKey);
 
 /// The lines above the failed runs: a blank one, the title and the header.
 const FAILED_RUNS_HEADING: u16 = 3;
@@ -68,6 +75,7 @@ impl ConfigModel {
             popup: Popup::None,
             failed_runs: HashMap::new(),
             failed_run: None,
+            picked: Vec::new(),
         }
     }
 
@@ -89,35 +97,49 @@ impl ConfigModel {
 
     /// Where the cursor is among the failed runs, if it is there.
     fn failed_run_position(&self) -> Option<usize> {
-        let (environment, key) = self.failed_run.as_ref()?;
+        self.row_of(self.failed_run.as_ref()?)
+    }
+
+    /// The row of `run` among the failed runs, if it is listed.
+    fn row_of(&self, (environment, key): &FailedRun) -> Option<usize> {
         self.listed_failed_runs()
             .iter()
             .position(|(name, run)| name == environment && run_key(run) == *key)
+    }
+
+    /// The rows of the visual selection.
+    fn picked_rows(&self) -> Vec<usize> {
+        let rows = self.picked.iter().filter_map(|run| self.row_of(run));
+        rows.collect()
     }
 
     /// Handle a key while the cursor is among the failed runs.
     fn failed_run_key(&mut self, key: KeyCode) -> KeyResult {
         let Some(row) = self.failed_run_position() else {
             // Forget a run that is no longer listed.
-            self.failed_run = None;
+            self.leave_failed_runs();
             return KeyResult::Ignored;
         };
         let last = self.listed_failed_runs().len() - 1;
         match key {
-            KeyCode::Down | KeyCode::Char('j') => self.go_to_failed_run((row + 1) % (last + 1)),
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.move_among_failed_runs((row + 1) % (last + 1));
+            }
             KeyCode::Up | KeyCode::Char('k') => {
-                self.go_to_failed_run(row.checked_sub(1).unwrap_or(last));
+                self.move_among_failed_runs(row.checked_sub(1).unwrap_or(last));
             }
             // The first `g` of `gg` is enough here, and the second changes nothing.
-            KeyCode::Char('g') => self.go_to_failed_run(0),
-            KeyCode::Char('G') => self.go_to_failed_run(last),
-            KeyCode::Char(' ' | 'h') | KeyCode::Esc | KeyCode::Left => self.failed_run = None,
+            KeyCode::Char('g') => self.move_among_failed_runs(0),
+            KeyCode::Char('G') => self.move_among_failed_runs(last),
+            KeyCode::Char('V') => self.picked = self.failed_run.iter().cloned().collect(),
+            KeyCode::Esc if !self.picked.is_empty() => self.picked.clear(),
+            KeyCode::Char(' ' | 'h') | KeyCode::Esc | KeyCode::Left => self.leave_failed_runs(),
             KeyCode::Char('m') => self.ask_mark(),
             // Not the environment, which the cursor is not on.
             KeyCode::Char('o') => {}
             // The filter is for the environments.
             KeyCode::Char('/') => {
-                self.failed_run = None;
+                self.leave_failed_runs();
                 return KeyResult::Ignored;
             }
             _ => return KeyResult::Ignored,
@@ -125,30 +147,72 @@ impl ConfigModel {
         KeyResult::Consumed
     }
 
+    /// Go back to the environments.
+    fn leave_failed_runs(&mut self) {
+        self.failed_run = None;
+        self.picked.clear();
+    }
+
     /// Put the cursor on the failed run at `row`, if there is one.
     fn go_to_failed_run(&mut self, row: usize) {
         let listed = self.listed_failed_runs();
-        let run = listed.get(row);
-        self.failed_run = run.map(|(name, run)| ((*name).to_string(), run_key(run)));
+        self.failed_run = listed.get(row).copied().map(failed_run);
     }
 
-    /// Ask which state to mark the failed run under the cursor as.
-    fn ask_mark(&mut self) {
-        let Some((environment, run)) = self.failed_run.clone() else {
-            return;
-        };
-        let question = format!(
-            "Mark {} of {} in {environment} as",
-            run.dag_run_id, run.dag_id
-        );
-        let mark_as = |status| {
-            let (environment, run) = (environment.clone(), run.clone());
-            vec![Action::MarkFailedRun {
-                environment,
-                run,
-                status,
+    /// Move the cursor to `row`. A visual selection then runs from where it
+    /// started to there, or from the cursor if that run is no longer listed.
+    fn move_among_failed_runs(&mut self, row: usize) {
+        if let Some(start) = self.picked.first() {
+            let start = self.row_of(start).or_else(|| self.failed_run_position());
+            let start = start.unwrap_or(row);
+            let listed = self.listed_failed_runs();
+            let mut picked: Vec<_> = listed[start.min(row)..=start.max(row)]
+                .iter()
+                .copied()
+                .map(failed_run)
+                .collect();
+            if row < start {
+                picked.reverse();
             }
-            .into()]
+            self.picked = picked;
+        }
+        self.go_to_failed_run(row);
+    }
+
+    /// Ask which state to mark the selected failed runs as, or the one under
+    /// the cursor.
+    fn ask_mark(&mut self) {
+        let listed = self.listed_failed_runs();
+        let mut rows = self.picked_rows();
+        if rows.is_empty() {
+            rows.extend(self.failed_run_position());
+        }
+        let runs: Vec<FailedRun> = rows.iter().map(|&row| failed_run(listed[row])).collect();
+        let question = match runs.as_slice() {
+            [] => return,
+            [(environment, run)] => format!(
+                "Mark {} of {} in {environment} as",
+                run.dag_run_id, run.dag_id
+            ),
+            _ => {
+                let mut environments: Vec<&str> = runs.iter().map(|(name, _)| &**name).collect();
+                environments.sort_unstable();
+                environments.dedup();
+                let environments = environments.join(", ");
+                format!("Mark {} failed runs in {environments} as", runs.len())
+            }
+        };
+        let mark_as = |status: DagRunState| {
+            runs.iter()
+                .map(|(environment, run)| {
+                    Action::MarkFailedRun {
+                        environment: environment.clone(),
+                        run: run.clone(),
+                        status: status.clone(),
+                    }
+                    .into()
+                })
+                .collect()
         };
         self.popup.show_custom(ConfirmPopup::choose(
             question,
@@ -249,6 +313,7 @@ impl ConfigModel {
         let name_width = (width + 2) / 5;
         let room = width.saturating_sub(name_width + 11 + 3 * 3);
         let dag_width = room * 2 / 5;
+        let picked = self.picked_rows();
         let rows = runs.iter().enumerate().map(|(i, (name, run))| {
             Row::new([
                 truncate_cols(name, name_width),
@@ -256,7 +321,9 @@ impl ConfigModel {
                 truncate_cols(&run.dag_run_id, room - dag_width),
                 run.end_date.map(time_since).unwrap_or_default(),
             ])
-            .style(if i.is_multiple_of(2) {
+            .style(if picked.contains(&i) {
+                t.marked_style
+            } else if i.is_multiple_of(2) {
                 t.default_style
             } else {
                 t.alt_row_style
@@ -317,7 +384,8 @@ impl TablePanel for ConfigModel {
                 "failed runs",
                 "Go to the failed runs, or back to the environments",
             ),
-            Command::new("m", "Mark the selected failed run as success or queued"),
+            Command::new("m", "Mark the selected failed runs as success or queued"),
+            Command::new("V", "Select several failed runs"),
         ],
         shared: TABLE_COMMANDS,
     };
@@ -329,6 +397,10 @@ impl TablePanel for ConfigModel {
         &mut Popup<ConfirmPopup>,
     ) {
         (&mut self.table, &mut self.popup)
+    }
+
+    fn end_selection(&mut self) {
+        self.picked.clear();
     }
 
     fn overlay_key(&mut self, key: KeyCode) -> KeyResult {
@@ -367,6 +439,9 @@ impl TablePanel for ConfigModel {
         let below = self.failed_runs_height(inside.height);
         self.table.set_space_below(below);
         self.table.set_focused(self.failed_run_position().is_none());
+        let picked = self.picked_rows().len();
+        let visual = (picked > 0).then(|| format!("-- VISUAL ({picked} selected) --"));
+        self.table.set_notes(visual, None);
         let hints = self.hints();
         self.table.render_rows(area, buf, hints, columns, |item| {
             [
@@ -402,6 +477,10 @@ impl TablePanel for ConfigModel {
         };
         self.draw_failed_runs(failed_runs_area, buf);
     }
+}
+
+fn failed_run((environment, run): (&str, &DagRun)) -> FailedRun {
+    (environment.to_string(), run_key(run))
 }
 
 fn run_key(run: &DagRun) -> DagRunKey {
@@ -676,6 +755,69 @@ mod tests {
         assert_eq!(draw(&mut model, 100, 11).1, "prod etl monday 5m ago");
         model.remove_failed_run("prod", &DagRunKey::new("etl", "monday"));
         assert_eq!(draw(&mut model, 100, 11).1, "prod http://prod - v2 4");
+    }
+
+    #[test]
+    fn a_visual_selection_marks_only_the_runs_the_user_picked() {
+        let mut model = model_with_failed_runs();
+        for key in " Vj".chars() {
+            press(&mut model, KeyCode::Char(key));
+        }
+        let status = |model: &mut ConfigModel| {
+            let area = Rect::new(0, 0, 100, 11);
+            let mut buf = Buffer::empty(area);
+            model.render(area, &mut buf);
+            let cells = buf.content().iter().map(Cell::symbol);
+            cells.collect::<String>()
+        };
+        assert!(status(&mut model).contains("-- VISUAL (2 selected) --"));
+
+        // A run that fails in between is not selected.
+        let dev = DagRunList {
+            dag_runs: vec![failed("new", "tuesday", 30), failed("etl", "monday", 60)],
+            total: 2,
+        };
+        model.failed_runs.insert("dev".to_string(), Some(dev));
+        press(&mut model, KeyCode::Char('m'));
+        let (lines, _) = draw(&mut model, 100, 20);
+        let question = "Mark 2 failed runs in dev, prod as";
+        assert!(lines.iter().any(|l| l.contains(question)), "{lines:?}");
+
+        let enter = FlowrsEvent::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let (_, messages) = model.update(&enter, &Path::None);
+        let marked: Vec<String> = messages
+            .iter()
+            .map(|message| match message {
+                WorkerMessage::Action(Action::MarkFailedRun {
+                    environment, run, ..
+                }) => format!("{environment}/{run}"),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(marked, ["prod/etl/monday", "dev/etl/monday"]);
+        assert!(!status(&mut model).contains("VISUAL"));
+    }
+
+    #[test]
+    fn esc_ends_a_visual_selection_before_it_leaves_the_failed_runs() {
+        let mut model = model_with_failed_runs();
+        for key in " GVkk".chars() {
+            press(&mut model, KeyCode::Char(key));
+        }
+        assert_eq!(model.picked_rows(), [2, 1, 0]);
+        press(&mut model, KeyCode::Char('j'));
+        assert_eq!(model.picked_rows(), [2, 1]);
+
+        press(&mut model, KeyCode::Esc);
+        assert!(model.picked.is_empty() && model.failed_run.is_some());
+        press(&mut model, KeyCode::Esc);
+        assert!(model.failed_run.is_none());
+
+        // Leaving with a selection ends it.
+        for key in " V ".chars() {
+            press(&mut model, KeyCode::Char(key));
+        }
+        assert!(model.picked.is_empty() && model.failed_run.is_none());
     }
 
     #[test]

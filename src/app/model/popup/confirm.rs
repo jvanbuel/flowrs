@@ -90,6 +90,10 @@ impl PanelPopup for ConfirmPopup {
     fn render(&mut self, area: Rect, buf: &mut Buffer) {
         Widget::render(&*self, area, buf);
     }
+
+    fn acts_on_selection(&self) -> bool {
+        true
+    }
 }
 
 impl Widget for &ConfirmPopup {

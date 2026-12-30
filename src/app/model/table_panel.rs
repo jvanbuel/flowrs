@@ -76,6 +76,11 @@ pub trait TablePanel {
         KeyResult::Ignored
     }
 
+    /// End the visual selection, after a popup that acted on it.
+    fn end_selection(&mut self) {
+        self.table_and_popup().0.clear_visual_mode();
+    }
+
     /// The row under the cursor, as a navigation selection.
     fn selection(&self) -> Option<Selection>;
 
@@ -145,7 +150,7 @@ fn update<P: TablePanel>(
             let ends_selection = custom.acts_on_selection();
             popup.close();
             if ends_selection {
-                table.clear_visual_mode();
+                panel.end_selection();
             }
         }
         return (None, messages);
