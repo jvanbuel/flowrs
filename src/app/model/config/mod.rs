@@ -72,6 +72,7 @@ const NO_FAILED_RUNS_HINTS: PanelCommands = PanelCommands {
 impl ConfigModel {
     pub fn new(configs: &[AirflowConfig]) -> Self {
         let mut table = FilterableTable::new();
+        table.reset_cursor();
         table.set_items(configs.to_vec());
         // Long endpoints would otherwise run into the next column.
         table.set_column_spacing(3);
@@ -512,7 +513,6 @@ mod tests {
     fn model_with_failed_runs() -> ConfigModel {
         let config = FlowrsConfig::parse_toml(&(server("prod") + &server("dev"))).unwrap();
         let mut model = ConfigModel::new(&config.servers);
-        model.table.state_mut().select(Some(0));
         let prod = DagRunList {
             dag_runs: vec![failed("etl", "monday", 5), failed("load", "monday", 150)],
             total: 6,

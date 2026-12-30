@@ -121,8 +121,8 @@ async fn test_keys_act_once_and_the_token_helper_runs() {
         let words = screen.split_whitespace();
         words.filter(|word| *word == "312").count() == 3
     });
-    // The first `j` puts the cursor on the first row.
-    tui.press("j\r");
+    // The cursor starts on the first row.
+    tui.press("\r");
     tui.wait_for("dag_3");
     // The first line names the environment.
     assert!(tui.contents().contains("env_1"), "{}", tui.contents());

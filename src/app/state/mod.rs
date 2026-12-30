@@ -80,12 +80,19 @@ impl App {
 
         let poll_tick_multiplier = config.poll_tick_multiplier();
 
+        let mut configs = ConfigModel::new(&servers);
+        if let Some(name) = &active_server {
+            // Where the user lands when going back from it.
+            configs.table.reset_cursor_to(name.clone());
+            configs.table.apply_filter();
+        }
+
         let mut app = Self {
             config,
             environment_state: EnvironmentStateContainer::new(),
             navigation: Navigation::new(active_server),
             dags: DagModel::default(),
-            configs: ConfigModel::new(&servers),
+            configs,
             dagruns: DagRunModel::default(),
             task_instances: TaskInstanceModel::default(),
             logs: LogModel::default(),
@@ -477,6 +484,11 @@ mod tests {
             Level::Logs => unreachable!("the log view has no rows"),
         };
         table_state.select(Some(row));
+    }
+
+    fn selected_environment(app: &App) -> Option<&str> {
+        let server = app.configs.table.current();
+        server.map(|server| server.name.as_str())
     }
 
     #[test]
@@ -990,6 +1002,40 @@ mod tests {
     }
 
     #[test]
+    fn the_cursor_starts_on_the_first_environment() {
+        let config = CONFIG.replace("active_server = \"prod\"", "");
+        let config = FlowrsConfig::parse_toml(&config).unwrap();
+        let mut app = App::new(config.clone());
+        assert_eq!(selected_environment(&app), Some("prod"));
+        app.go_forward();
+        assert!(app.is_showing("prod"));
+        assert_eq!(app.navigation.level(), Level::Dags);
+
+        let none = FlowrsConfig {
+            servers: vec![],
+            ..config.clone()
+        };
+        let discovery = Discovery {
+            servers: config.servers,
+            errors: vec![],
+        };
+        let app = App::new_with_discovery_and_warnings(none.clone(), discovery, vec![]);
+        assert_eq!(selected_environment(&app), Some("prod"));
+        assert_eq!(selected_environment(&App::new(none)), None);
+    }
+
+    #[test]
+    fn going_back_from_the_active_environment_lands_on_it() {
+        let config = CONFIG.replace("active_server = \"prod\"", "active_server = \"dev\"");
+        let mut app = App::new(FlowrsConfig::parse_toml(&config).unwrap());
+
+        app.go_back();
+
+        assert_eq!(app.navigation.level(), Level::Environments);
+        assert_eq!(selected_environment(&app), Some("dev"));
+    }
+
+    #[test]
     fn startup_errors_show_on_the_panel_the_app_opens_on() {
         let app = App::new_with_discovery_and_warnings(
             FlowrsConfig::parse_toml(CONFIG).unwrap(),
@@ -1149,6 +1195,7 @@ mod tests {
         assert_eq!(app.navigation.level(), Level::Environments);
         assert_eq!(app.navigation.path().environment(), None);
         assert!(!app.is_showing("broken"));
+        assert_eq!(selected_environment(&app), Some("broken"));
         assert_eq!(
             shown_error(&app),
             Some(vec![
