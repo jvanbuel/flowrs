@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.1](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.21.0...flowrs-tui-v0.21.1) - 2026-12-30
+
+### Added
+
+- open the logs on the latest try
+
+### Fixed
+
+- give the selected row a color that does not mean success
+- show the schedule on the DAGs panel in the muted color
+
 ## [0.21.0](https://github.com/jvanbuel/flowrs/compare/flowrs-tui-v0.20.0...flowrs-tui-v0.21.0) - 2026-12-30
 
 ### Added
