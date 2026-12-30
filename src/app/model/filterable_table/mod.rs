@@ -138,9 +138,8 @@ impl<T: Filterable> FilterableTable<T> {
     /// keeping the cursor and a visual selection on their rows as described
     /// at [`Self::set_items`].
     fn refresh_view(&mut self, change: impl FnOnce(&mut Self)) {
-        // Not while the cursor still has to go to another row.
-        let current = self.current().filter(|_| self.start_on.is_none());
-        let current_key = current.map(Filterable::row_key);
+        let current_key = self.current().map(Filterable::row_key);
+        let had_to_go = self.start_on.is_some();
         let selected_before = self.visual_row_keys();
         let anchor_key = self
             .visual_anchor
@@ -148,6 +147,9 @@ impl<T: Filterable> FilterableTable<T> {
             .map(Filterable::row_key);
         change(self);
         self.apply_filter();
+        // Unless the cursor has just gone to the row it had to go to.
+        let arrived = had_to_go && self.start_on.is_none();
+        let current_key = current_key.filter(|_| !arrived);
         let followed =
             current_key.and_then(|key| self.items().position(|item| item.row_key() == key));
         if self.visual_anchor.is_some() {

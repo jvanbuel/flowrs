@@ -566,6 +566,27 @@ mod tests {
     }
 
     #[test]
+    fn the_cursor_follows_its_row_while_the_row_to_go_to_is_not_loaded() {
+        let mut app = app_on_dag_list();
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        app.dagruns.table.reset_cursor_to("old".to_string());
+        let current = |app: &App| {
+            let run = app.dagruns.table.current().unwrap();
+            run.dag_run_id.to_string()
+        };
+
+        fetch_runs(&mut app, "a", vec![dag_run("a", "run_1")]);
+        assert_eq!(current(&app), "run_1");
+        let newer = vec![dag_run("a", "run_2"), dag_run("a", "run_1")];
+        fetch_runs(&mut app, "a", newer.clone());
+        assert_eq!(current(&app), "run_1");
+
+        fetch_runs(&mut app, "a", [newer, vec![dag_run("a", "old")]].concat());
+        assert_eq!(current(&app), "old");
+    }
+
+    #[test]
     fn results_for_an_environment_the_user_left_are_not_shown() {
         let mut app = app_on_dag_list();
         assert!(app.is_showing("prod"));
