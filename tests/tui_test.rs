@@ -50,7 +50,7 @@ async fn find_and_mark_failed_runs(version: AirflowVersion) {
 
     let mut tui = Tui::start(path);
     tui.wait_for("Enter open");
-    tui.press("j\r");
+    tui.press("\r");
     tui.wait_for("v code");
     tui.press(&format!("/{DAG}\r"));
     tui.wait_until("the DAG", |screen| {
