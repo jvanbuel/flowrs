@@ -78,7 +78,7 @@ impl<T: Filterable> FilterableTable<T> {
             .row_highlight_style(if self.focused {
                 t.selected_row_style
             } else {
-                Style::default()
+                Style::default().add_modifier(Modifier::BOLD)
             });
         StatefulWidget::render(table, table_area, buf, self.state_mut());
 

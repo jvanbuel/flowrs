@@ -533,8 +533,8 @@ mod tests {
             total: 1,
         };
         app.receive("prod", Outcome::FailedRuns(Some(failed_runs)));
-        let down = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
-        app.update_active_panel(&FlowrsEvent::Key(down));
+        let space = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.update_active_panel(&FlowrsEvent::Key(space));
 
         app.go_forward();
         assert_eq!(app.navigation.level(), Level::TaskInstances);
