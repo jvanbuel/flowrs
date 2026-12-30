@@ -143,6 +143,7 @@ impl Path {
         let environment = || self.environment().cloned();
         Some(match selection {
             Selection::Environment(environment) => Path::Environment { environment },
+            Selection::FailedRun { environment, run } => Path::DagRun { environment, run },
             Selection::Dag(dag_id) => Path::Dag {
                 environment: environment()?,
                 dag_id,
@@ -172,6 +173,11 @@ impl Path {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Selection {
     Environment(String),
+    /// A failed run listed under an environment, which opens that run.
+    FailedRun {
+        environment: String,
+        run: DagRunKey,
+    },
     Dag(DagId),
     DagRun(DagRunId),
     TaskInstance {
@@ -185,10 +191,18 @@ impl Selection {
     /// The level whose list this selection is made from.
     const fn level(&self) -> Level {
         match self {
-            Selection::Environment(_) => Level::Environments,
+            Selection::Environment(_) | Selection::FailedRun { .. } => Level::Environments,
             Selection::Dag(_) => Level::Dags,
             Selection::DagRun(_) => Level::DagRuns,
             Selection::TaskInstance { .. } => Level::TaskInstances,
+        }
+    }
+
+    /// The level that selecting this opens.
+    const fn opens(&self) -> Level {
+        match self {
+            Selection::FailedRun { .. } => Level::TaskInstances,
+            _ => self.level().deeper(),
         }
     }
 }
@@ -232,7 +246,8 @@ impl Navigation {
         self.level
     }
 
-    /// Move one level deeper by selecting the item under the cursor.
+    /// Move deeper by selecting the item under the cursor: one level, or to
+    /// the task instances for a failed run.
     ///
     /// Selecting the item the user came back from keeps what was selected
     /// below it; selecting a different item drops it. A selection that does
@@ -243,20 +258,31 @@ impl Navigation {
             return Move::default();
         }
 
-        let changed = self.path.selection_at(self.level).as_ref() != Some(selection);
-        if changed {
-            let Some(path) = self.path.with(selection.clone()) else {
-                debug!(
-                    "Ignoring {selection:?}: the path does not reach {:?}",
-                    self.level
-                );
-                return Move::default();
-            };
+        let Some(path) = self.path.with(selection.clone()) else {
+            debug!(
+                "Ignoring {selection:?}: the path does not reach {:?}",
+                self.level
+            );
+            return Move::default();
+        };
+        let changed_at = [
+            Level::Environments,
+            Level::Dags,
+            Level::DagRuns,
+            Level::TaskInstances,
+        ]
+        .into_iter()
+        .find(|&level| {
+            let selected = path.selection_at(level);
+            selected.is_some() && selected != self.path.selection_at(level)
+        })
+        .map(Level::deeper);
+        if changed_at.is_some() {
             self.path = path;
         }
-        self.level = self.level.deeper();
+        self.level = selection.opens();
         Move {
-            changed_at: changed.then_some(self.level),
+            changed_at,
             refreshes: self.refreshes().unwrap_or_default(),
         }
     }
@@ -410,6 +436,34 @@ mod tests {
         assert_eq!(step.changed_at, Some(Level::DagRuns));
         assert_eq!(nav.path().dag_id().map(|id| &**id), Some("dag_b"));
         assert_eq!(nav.path().dag_run_id(), None);
+    }
+
+    #[test]
+    fn a_failed_run_opens_its_task_instances_from_the_environments() {
+        let failed = |environment: &str, dag_id: &str, run_id: &str| Selection::FailedRun {
+            environment: environment.to_string(),
+            run: DagRunKey::new(dag_id, run_id),
+        };
+        let mut nav = Navigation::new(None);
+        let mut changed_at = |selection: Selection| {
+            let step = nav.select(&selection);
+            assert_eq!(nav.level(), Level::TaskInstances);
+            assert_eq!(step.refreshes.len(), 2, "{:?}", step.refreshes);
+            for _ in 0..3 {
+                nav.back();
+            }
+            step.changed_at
+        };
+
+        let first = failed("prod", "dag_a", "run_1");
+        assert_eq!(changed_at(first.clone()), Some(Level::Dags));
+        assert_eq!(changed_at(first), None);
+        let other_run = failed("prod", "dag_a", "run_2");
+        assert_eq!(changed_at(other_run), Some(Level::TaskInstances));
+        let other_dag = failed("prod", "dag_b", "run_2");
+        assert_eq!(changed_at(other_dag), Some(Level::DagRuns));
+        let other_environment = failed("dev", "dag_b", "run_2");
+        assert_eq!(changed_at(other_environment), Some(Level::Dags));
     }
 
     #[test]

@@ -7,8 +7,8 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use time::OffsetDateTime;
 
-use crate::airflow::model::common::DagRunList;
-use crate::app::model::popup::commands_help::{PanelCommands, TABLE_COMMANDS};
+use crate::airflow::model::common::{DagRunKey, DagRunList};
+use crate::app::model::popup::commands_help::{Command, PanelCommands, TABLE_COMMANDS};
 use crate::app::navigation::{Path, Selection};
 use crate::app::worker::Action;
 use crate::ui::common::truncate_cols;
@@ -27,7 +27,13 @@ pub struct ConfigModel {
     /// The latest runs that failed in the last 24 hours, by environment name;
     /// `None` if they could not be read, and missing until they are known.
     pub failed_runs: HashMap<String, Option<DagRunList>>,
+    /// The failed run the cursor is on, while the user is in the list below the
+    /// environment. A key and not a position, since a refresh can move the run.
+    failed_run: Option<DagRunKey>,
 }
+
+/// How many failed runs show while the user is not in their list.
+const FAILED_RUNS_PREVIEW: usize = 3;
 
 impl ConfigModel {
     pub fn new(configs: &[AirflowConfig]) -> Self {
@@ -40,18 +46,72 @@ impl ConfigModel {
             table,
             popup: Popup::None,
             failed_runs: HashMap::new(),
+            failed_run: None,
         }
+    }
+
+    /// The failed runs of the environment under the cursor, once known.
+    fn current_failed_runs(&self) -> Option<&DagRunList> {
+        self.failed_runs.get(&self.table.current()?.name)?.as_ref()
+    }
+
+    /// The keys of the failed runs of the environment under the cursor.
+    fn failed_run_keys(&self) -> Vec<DagRunKey> {
+        let runs = self.current_failed_runs().map(|runs| &*runs.dag_runs);
+        runs.unwrap_or_default()
+            .iter()
+            .map(|run| DagRunKey::new(run.dag_id.clone(), run.dag_run_id.clone()))
+            .collect()
+    }
+
+    /// Where the cursor is in the list of failed runs, if it is in there.
+    fn failed_run_position(&self) -> Option<usize> {
+        let selected = self.failed_run.as_ref()?;
+        self.failed_run_keys()
+            .iter()
+            .position(|key| key == selected)
+    }
+
+    /// Handle a key while the cursor is in the list of failed runs.
+    fn failed_run_key(&mut self, key: KeyCode) -> KeyResult {
+        let Some(position) = self.failed_run_position() else {
+            return KeyResult::Ignored;
+        };
+        let keys = self.failed_run_keys();
+        let last = keys.len() - 1;
+        let position = match key {
+            KeyCode::Down | KeyCode::Char('j') => (position + 1) % keys.len(),
+            KeyCode::Up | KeyCode::Char('k') => position.checked_sub(1).unwrap_or(last),
+            KeyCode::Char('g') => 0,
+            KeyCode::Char('G') => last,
+            KeyCode::Char(' ' | 'h') | KeyCode::Esc | KeyCode::Left => {
+                self.failed_run = None;
+                return KeyResult::Consumed;
+            }
+            // Not the environment, which the cursor is not on.
+            KeyCode::Char('o') => return KeyResult::Consumed,
+            // The filter is for the environments.
+            KeyCode::Char('/') => {
+                self.failed_run = None;
+                return KeyResult::Ignored;
+            }
+            _ => return KeyResult::Ignored,
+        };
+        self.failed_run = keys.into_iter().nth(position);
+        KeyResult::Consumed
     }
 
     /// The latest failed runs of the environment under the cursor, as a tree
     /// below it, in a panel of `width` columns. Empty until they are known.
     fn failed_run_lines(&self, width: u16) -> Vec<Line<'static>> {
-        let selected = self.table.current();
-        let Some(Some(runs)) = selected.and_then(|config| self.failed_runs.get(&config.name))
-        else {
+        let Some(runs) = self.current_failed_runs() else {
             return vec![];
         };
-        let shown = &runs.dag_runs;
+        let limit = match self.failed_run_position() {
+            Some(_) => usize::MAX,
+            None => FAILED_RUNS_PREVIEW,
+        };
+        let shown: Vec<_> = runs.dag_runs.iter().take(limit).collect();
         let longest = |lengths: &mut dyn Iterator<Item = usize>| lengths.max().unwrap_or(0);
         let dag_width = longest(&mut shown.iter().map(|run| run.dag_id.chars().count()));
         let run_width = longest(&mut shown.iter().map(|run| run.dag_run_id.chars().count()));
@@ -85,6 +145,10 @@ impl ConfigModel {
     /// Handle model-specific keys
     fn keys(&mut self, key: KeyCode) -> KeyResult {
         match key {
+            KeyCode::Char(' ') => {
+                self.failed_run = self.failed_run_keys().into_iter().next();
+                KeyResult::Consumed
+            }
             KeyCode::Char('o') => {
                 if let Some(item) = self.table.current() {
                     return KeyResult::PassWith(vec![Action::OpenEnvironment {
@@ -106,7 +170,11 @@ impl TablePanel for ConfigModel {
     const VISUAL_MODE: bool = false;
     const COMMANDS: &'static PanelCommands = &PanelCommands {
         title: "Environment keys",
-        commands: &[],
+        commands: &[Command::main(
+            "Space",
+            "failed runs",
+            "Go to the failed runs of the environment, or back",
+        )],
         shared: TABLE_COMMANDS,
     };
 
@@ -114,10 +182,19 @@ impl TablePanel for ConfigModel {
         (&mut self.table, &mut self.popup)
     }
 
+    fn overlay_key(&mut self, key: KeyCode) -> KeyResult {
+        self.failed_run_key(key)
+    }
+
     fn selection(&self) -> Option<Selection> {
-        self.table
-            .current()
-            .map(|config| Selection::Environment(config.name.clone()))
+        let environment = self.table.current()?.name.clone();
+        Some(match (&self.failed_run, self.failed_run_position()) {
+            (Some(run), Some(_)) => Selection::FailedRun {
+                environment,
+                run: run.clone(),
+            },
+            _ => Selection::Environment(environment),
+        })
     }
 
     fn handle_keys(&mut self, key: KeyCode, _ctx: &Path) -> KeyResult {
@@ -134,6 +211,7 @@ impl TablePanel for ConfigModel {
             ("Failed 24h", Constraint::Length(11)),
         ];
         let details = self.failed_run_lines(area.width);
+        let selected_detail = self.failed_run_position();
         self.table.render_rows_with_details(
             area,
             buf,
@@ -167,6 +245,7 @@ impl TablePanel for ConfigModel {
                 ]
             },
             details,
+            selected_detail,
         );
     }
 }
@@ -379,6 +458,99 @@ mod tests {
         let line = line_for(&long_dag, &long_run);
         assert!(line.contains("d…   rrr"), "{line}");
         assert!(line.contains("r…   2h ago"), "{line}");
+    }
+
+    #[test]
+    fn space_goes_into_the_failed_runs_and_back() {
+        let config = FlowrsConfig::parse_toml(
+            r#"
+            [[servers]]
+            name = "prod"
+            endpoint = "http://prod"
+            [servers.auth.Basic]
+            username = "airflow"
+            password = "airflow"
+            "#,
+        )
+        .unwrap();
+        let mut model = ConfigModel::new(&config.servers);
+        model.table.state_mut().select(Some(0));
+        let runs = |ids: std::ops::Range<usize>| DagRunList {
+            dag_runs: ids
+                .map(|i| DagRun {
+                    dag_id: "etl".into(),
+                    dag_run_id: format!("run_{i}").into(),
+                    ..DagRun::default()
+                })
+                .collect(),
+            total: 12,
+        };
+        let press = |model: &mut ConfigModel, code| {
+            let key = FlowrsEvent::Key(KeyEvent::new(code, KeyModifiers::NONE));
+            model.update(&key, &Path::None).0.is_some()
+        };
+        let selected = |model: &ConfigModel| match Panel::selection(model) {
+            Some(Selection::FailedRun { run, .. }) => run.dag_run_id.to_string(),
+            other => format!("{other:?}"),
+        };
+        // The text on screen, and the text of the highlighted lines.
+        let draw = |model: &mut ConfigModel, height: u16| {
+            let area = Rect::new(0, 0, 100, height);
+            let mut buf = Buffer::empty(area);
+            model.render(area, &mut buf);
+            let highlight = crate::ui::theme::theme().selected_row_style.bg;
+            let text = |cells: &mut dyn Iterator<Item = &Cell>| -> String {
+                cells.map(Cell::symbol).collect()
+            };
+            let cells = buf.content();
+            let highlighted = |cell: &&Cell| Some(cell.bg) == highlight;
+            (
+                text(&mut cells.iter()),
+                text(&mut cells.iter().filter(highlighted)),
+            )
+        };
+        let environment = r#"Some(Environment("prod"))"#;
+
+        // Nothing to go into yet.
+        press(&mut model, KeyCode::Char(' '));
+        assert_eq!(selected(&model), environment);
+
+        let known = Some(runs(0..10));
+        model.failed_runs.insert("prod".to_string(), known);
+        let (screen, highlighted) = draw(&mut model, 20);
+        assert!(!screen.contains("run_3") && screen.contains("9 more"));
+        assert!(highlighted.contains("http://prod"), "{highlighted}");
+
+        press(&mut model, KeyCode::Char(' '));
+        press(&mut model, KeyCode::Char('j'));
+        assert_eq!(selected(&model), "run_1");
+        let (screen, highlighted) = draw(&mut model, 20);
+        assert!(screen.contains("run_9") && screen.contains("2 more"));
+        assert!(highlighted.contains("run_1"), "{highlighted}");
+        assert!(!highlighted.contains("http://prod"), "{highlighted}");
+
+        // Enter is for the app, which opens the selection.
+        assert!(press(&mut model, KeyCode::Enter));
+
+        // A newer failure moves the run down, and the cursor with it.
+        let mut newer = runs(0..10);
+        newer.dag_runs.rotate_right(1);
+        model.failed_runs.insert("prod".to_string(), Some(newer));
+        assert_eq!(selected(&model), "run_1");
+
+        // The last run stays in view on a short terminal.
+        press(&mut model, KeyCode::Char('G'));
+        assert_eq!(selected(&model), "run_8");
+        assert!(draw(&mut model, 6).1.contains("run_8"));
+
+        // Esc leaves the list, and is not passed on.
+        assert!(!press(&mut model, KeyCode::Esc));
+        assert_eq!(selected(&model), environment);
+
+        // A space typed in the filter is not for the list.
+        press(&mut model, KeyCode::Char('/'));
+        press(&mut model, KeyCode::Char(' '));
+        assert!(model.failed_run.is_none());
     }
 
     #[test]

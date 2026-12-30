@@ -44,6 +44,9 @@ pub struct FilterableTable<T> {
     /// Put the cursor on the first row once the view has rows; set when the
     /// table's content is about to belong to a different selection.
     select_first_row: bool,
+    /// The key of the row to put the cursor on instead of the first, if it is
+    /// in view by then.
+    start_on: Option<String>,
     /// Whether the items are known; until then, an empty table is loading.
     loaded: bool,
     /// Blank cells between two columns.
@@ -88,6 +91,7 @@ impl<T: Filterable> FilterableTable<T> {
             filter: FilterStateMachine::new(T::primary_field()),
             visual_anchor: None,
             select_first_row: false,
+            start_on: None,
             loaded: false,
             column_spacing: 1,
             note: None,
@@ -270,7 +274,9 @@ impl<T: Filterable> FilterableTable<T> {
                 .sort_by_cached_key(|&i| Reverse(all.get(i).and_then(duration)));
         }
         if self.select_first_row && !self.view.items.is_empty() {
-            self.view.state.select(Some(0));
+            let start = self.start_on.take();
+            let row = start.and_then(|key| self.items().position(|item| item.row_key() == key));
+            self.view.state.select(Some(row.unwrap_or(0)));
             self.select_first_row = false;
         }
     }
@@ -281,6 +287,20 @@ impl<T: Filterable> FilterableTable<T> {
         self.view.state.select(None);
         self.visual_anchor = None;
         self.select_first_row = true;
+        self.start_on = None;
+    }
+
+    /// Put the cursor on the first row, or on the one given to
+    /// [`Self::reset_cursor_to`], as soon as the table has rows.
+    pub fn select_first_when_loaded(&mut self) {
+        self.select_first_row = true;
+    }
+
+    /// Like [`Self::reset_cursor`], but the cursor goes to the row with `key`
+    /// if the table has it.
+    pub fn reset_cursor_to(&mut self, key: String) {
+        self.reset_cursor();
+        self.start_on = Some(key);
     }
 
     // ── The filtered view ───────────────────────────────────

@@ -42,11 +42,13 @@ impl<T: Filterable> FilterableTable<T> {
         columns: [(&str, Constraint); N],
         cells: impl Fn(&T) -> [Line<'static>; N],
     ) {
-        self.render_rows_with_details(area, buf, commands, columns, cells, vec![]);
+        self.render_rows_with_details(area, buf, commands, columns, cells, vec![], None);
     }
 
     /// Like [`Self::render_rows`], with `details` below the row under the cursor.
-    /// They run across the columns, and are cut off when there is no room.
+    /// They run across the columns, and are cut off when there is no room. The
+    /// cursor is on the line `selected_detail` instead of the row, if given.
+    #[expect(clippy::too_many_arguments, reason = "drawing input, used once")]
     pub fn render_rows_with_details<const N: usize>(
         &mut self,
         area: Rect,
@@ -55,6 +57,7 @@ impl<T: Filterable> FilterableTable<T> {
         columns: [(&str, Constraint); N],
         cells: impl Fn(&T) -> [Line<'static>; N],
         details: Vec<Line<'static>>,
+        selected_detail: Option<usize>,
     ) {
         let t = theme();
         let header =
@@ -99,7 +102,11 @@ impl<T: Filterable> FilterableTable<T> {
             .header(header)
             .column_spacing(self.column_spacing)
             .block(block)
-            .row_highlight_style(t.selected_row_style);
+            .row_highlight_style(if selected_detail.is_some() {
+                Style::default()
+            } else {
+                t.selected_row_style
+            });
         StatefulWidget::render(table, area, buf, self.state_mut());
 
         if let Some(selected) = selected.filter(|_| details_height > 0) {
@@ -114,9 +121,21 @@ impl<T: Filterable> FilterableTable<T> {
             };
             // Without the highlight, which is for the row alone.
             Clear.render(details_area, buf);
+            // Keep the line under the cursor in view.
+            let cursor = selected_detail.and_then(|line| u16::try_from(line).ok());
+            let scroll = cursor.map_or(0, |line| (line + 1).saturating_sub(details_height));
             Paragraph::new(details)
                 .style(Style::default().fg(t.text_muted))
+                .scroll((scroll, 0))
                 .render(details_area, buf);
+            if let Some(line) = cursor {
+                let line_area = Rect {
+                    y: details_area.y + line - scroll,
+                    height: 1,
+                    ..details_area
+                };
+                buf.set_style(line_area, t.selected_row_style);
+            }
         }
 
         if self.is_empty() {
