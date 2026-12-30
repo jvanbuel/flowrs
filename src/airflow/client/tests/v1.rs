@@ -228,17 +228,23 @@ async fn list_dagruns_in_a_state_has_the_server_filter_and_count() {
 }
 
 #[tokio::test]
-async fn count_failed_runs_reads_the_total_of_the_last_day() {
+async fn list_failed_runs_reads_the_latest_of_the_last_day() {
     let airflow = Airflow::v1().await;
     airflow
         .get_with_query(
             "/api/v1/dags/~/dagRuns",
-            &[("state", "failed"), ("limit", "1")],
+            &[
+                ("state", "failed"),
+                ("order_by", "-end_date"),
+                ("limit", "3"),
+            ],
             json!({ "dag_runs": [dag_run("etl", "run_1", "failed")], "total_entries": 312 }),
         )
         .await;
 
-    assert_eq!(airflow.client.count_failed_runs().await.unwrap(), 312);
+    let runs = airflow.client.list_failed_runs().await.unwrap();
+    assert_eq!(runs.total, 312);
+    assert_eq!(&*runs.dag_runs[0].dag_run_id, "run_1");
 
     let request = airflow.only_request().await;
     let mut query = request.url.query_pairs();

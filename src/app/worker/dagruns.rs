@@ -30,15 +30,15 @@ pub async fn handle_update_dag_runs(context: Context, dag_id: DagId, window: Run
     context.report(outcome);
 }
 
-/// Handle counting the runs that failed lately. A failure shows in the row of
+/// Handle listing the runs that failed lately. A failure shows in the row of
 /// its environment, not as a popup: there can be several at once.
-pub async fn handle_count_failed_runs(context: Context) {
-    let count = context.client.count_failed_runs().await;
-    if let Err(e) = &count {
+pub async fn handle_list_failed_runs(context: Context) {
+    let runs = context.client.list_failed_runs().await;
+    if let Err(e) = &runs {
         let environment = context.ticket.environment();
-        log::error!("Could not count the failed runs of {environment}: {e:#}");
+        log::error!("Could not list the failed runs of {environment}: {e:#}");
     }
-    context.report(Outcome::FailedRuns(count.ok()));
+    context.report(Outcome::FailedRuns(runs.ok()));
 }
 
 /// Handle clearing a DAG run (resets all task instances).

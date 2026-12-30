@@ -462,6 +462,7 @@ fn distinct(values: impl Iterator<Item = String>) -> Vec<String> {
 mod tests {
     use crossterm::event::KeyModifiers;
     use ratatui::layout::{Constraint, Rect};
+    use ratatui::text::Line;
 
     use super::*;
     use crate::app::model::filter::FilterableField;
@@ -769,7 +770,7 @@ mod tests {
             let columns = [("Id", Constraint::Fill(1))];
             let commands = &crate::app::model::dags::commands::COMMANDS;
             table.render_rows(area, &mut buf, commands, columns, |item| {
-                [item.id.clone().into()]
+                [Line::from(item.id.clone())]
             });
             let row: String = (1..39).map(|x| buf[(x, 2)].symbol()).collect();
             row.trim().to_string()

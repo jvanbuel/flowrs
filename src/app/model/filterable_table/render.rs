@@ -1,7 +1,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{
     Block, BorderType, Borders, Paragraph, Row, StatefulWidget, Table, Widget, Wrap,
 };
@@ -33,14 +33,14 @@ impl<T: Filterable> FilterableTable<T> {
     /// hints for its main keys.
     ///
     /// `columns` holds the header and width of each column, and `cells` gives
-    /// the cells of one row.
-    pub fn render_rows<const N: usize>(
+    /// the cells of one row, which is as high as its highest cell.
+    pub fn render_rows<const N: usize, C: Into<Text<'static>>>(
         &mut self,
         area: Rect,
         buf: &mut Buffer,
         commands: &PanelCommands,
         columns: [(&str, Constraint); N],
-        cells: impl Fn(&T) -> [Line<'static>; N],
+        cells: impl Fn(&T) -> [C; N],
     ) {
         let t = theme();
         let header =
@@ -48,7 +48,13 @@ impl<T: Filterable> FilterableTable<T> {
         let rows: Vec<Row> = self
             .items()
             .enumerate()
-            .map(|(idx, item)| Row::new(cells(item)).style(self.row_style(idx)))
+            .map(|(idx, item)| {
+                let cells = cells(item).map(Into::into);
+                let height = cells.iter().map(Text::height).max().unwrap_or(1);
+                Row::new(cells)
+                    .height(u16::try_from(height).unwrap_or(u16::MAX))
+                    .style(self.row_style(idx))
+            })
             .collect();
 
         let mut block = Block::default()

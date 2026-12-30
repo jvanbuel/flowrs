@@ -219,7 +219,7 @@ impl Dispatcher {
         let run_window = app.run_window(&environment, &refresh);
         let tasks = &mut self.tasks;
         let task = match refresh.clone() {
-            Refresh::FailedRuns => tasks.spawn(dagruns::handle_count_failed_runs(context)),
+            Refresh::FailedRuns => tasks.spawn(dagruns::handle_list_failed_runs(context)),
             Refresh::Dags => {
                 let dag_ids = app.environment_state.dag_ids(&environment);
                 tasks.spawn(dags::handle_update_dags_and_stats(context, dag_ids))

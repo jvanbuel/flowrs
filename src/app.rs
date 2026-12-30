@@ -64,7 +64,7 @@ where
 
     let mut was_on_environments = false;
     loop {
-        // Count the failed runs each time the environments panel opens, at
+        // List the failed runs each time the environments panel opens, at
         // startup too. They are not polled, as that would keep every
         // environment busy.
         let on_environments = app.navigation.level() == Level::Environments;

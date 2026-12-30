@@ -231,22 +231,27 @@ impl AirflowClient {
         }
     }
 
-    /// How many runs, of all DAGs, failed and ended at or after `ended_after`,
-    /// an RFC 3339 timestamp.
-    pub async fn fetch_failed_run_count(&self, ended_after: &str) -> Result<i64> {
-        // `~` stands for every DAG. One run is enough: `total_entries` counts
-        // them all.
+    /// The `limit` runs, of all DAGs, that failed last, latest first.
+    ///
+    /// Only runs that ended at or after `ended_after`, an RFC 3339 timestamp.
+    /// `total_entries` counts all of those, not only the ones returned.
+    pub async fn fetch_failed_dagruns(
+        &self,
+        ended_after: &str,
+        limit: usize,
+    ) -> Result<DagRunList> {
+        // `~` stands for every DAG.
         let request = self
             .request(Method::GET, &["dags", "~", "dagRuns"])
             .await?
             .query(&[
                 ("state", "failed"),
                 ("end_date_gte", ended_after),
-                ("limit", "1"),
+                ("order_by", "-end_date"),
+                ("limit", &limit.to_string()),
             ]);
         let response = self.execute(request).await?;
-        let runs: DagRunList = read_json(response, "failed DAG runs response").await?;
-        Ok(runs.total_entries)
+        read_json(response, "failed DAG runs response").await
     }
 
     pub async fn patch_dag_run(&self, dag_id: &str, dag_run_id: &str, status: &str) -> Result<()> {
