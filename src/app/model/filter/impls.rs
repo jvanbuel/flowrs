@@ -6,6 +6,7 @@
 use crate::airflow::model::common::dag::Dag;
 use crate::airflow::model::common::dagrun::DagRun;
 use crate::airflow::model::common::taskinstance::TaskInstance;
+use crate::app::model::config::FailedRun;
 use crate::impl_filterable;
 use flowrs_config::AirflowConfig;
 
@@ -59,6 +60,16 @@ impl_filterable! {
     fields: [
         endpoint => |s: &AirflowConfig| Some(s.endpoint.clone()),
     ]
+}
+
+// Listed below the environments, whose filter it follows.
+impl_filterable! {
+    FailedRun,
+    plural: "failed runs",
+    none_exist: "No failed runs",
+    primary: dag_run_id => |s: &FailedRun| Some(s.run.dag_run_id.to_string()),
+    fields: [],
+    row_key: |s: &FailedRun| format!("{}/{}", s.environment, s.key()),
 }
 
 #[cfg(test)]
