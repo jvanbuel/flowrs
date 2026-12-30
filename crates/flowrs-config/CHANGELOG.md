@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.9](https://github.com/jvanbuel/flowrs/compare/flowrs-config-v0.15.8...flowrs-config-v0.15.9) - 2026-12-30
+
+### Other
+
+- updated the following local packages: flowrs-airflow
+
 ## [0.15.8](https://github.com/jvanbuel/flowrs/compare/flowrs-config-v0.15.7...flowrs-config-v0.15.8) - 2026-12-29
 
 ### Other
