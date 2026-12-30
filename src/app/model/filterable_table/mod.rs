@@ -55,8 +55,10 @@ pub struct FilterableTable<T> {
     loaded: bool,
     /// Blank cells between two columns.
     column_spacing: u16,
-    /// Whether the user is in this table, and not in another list on the panel.
+    /// Whether the cursor is in this table, and not in another list on the panel.
     focused: bool,
+    /// Lines between the rows and the bottom border that the panel draws in.
+    space_below: u16,
     /// Shown in the status line, such as how many rows are not loaded.
     note: Option<String>,
     /// Shown when no row is in view, instead of the usual reason.
@@ -101,6 +103,7 @@ impl<T: Filterable> FilterableTable<T> {
             loaded: false,
             column_spacing: 1,
             focused: true,
+            space_below: 0,
             note: None,
             empty_note: None,
             more: MoreRows::None,
@@ -235,10 +238,15 @@ impl<T: Filterable> FilterableTable<T> {
         self.column_spacing = spacing;
     }
 
-    /// Set whether the user is in this table. If not, the row under the cursor
-    /// is only bold, and the hints for the keys are left out.
+    /// Set whether the cursor is in this table, which highlights its row.
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
+    }
+
+    /// Set how many lines to leave free between the rows and the bottom border,
+    /// for something else the panel draws there.
+    pub fn set_space_below(&mut self, lines: u16) {
+        self.space_below = lines;
     }
 
     /// Set whether the server has more rows after the last one.
@@ -350,7 +358,6 @@ impl<T: Filterable> FilterableTable<T> {
     }
 
     /// The selected position within the filtered view.
-    #[cfg(test)]
     pub fn selected_position(&self) -> Option<usize> {
         self.view.state.selected()
     }

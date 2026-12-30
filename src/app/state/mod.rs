@@ -527,14 +527,14 @@ mod tests {
         // Read before the run existed.
         fetch_runs(&mut app, "b", vec![dag_run("b", "run_b1")]);
         app.go_back();
-        put_cursor_on(&mut app, 0);
+        put_cursor_on(&mut app, 2);
         let failed_runs = DagRunList {
             dag_runs: vec![dag_run("b", "run_b2")],
             total: 1,
         };
         app.receive("prod", Outcome::FailedRuns(Some(failed_runs)));
-        let space = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE);
-        app.update_active_panel(&FlowrsEvent::Key(space));
+        let down = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE);
+        app.update_active_panel(&FlowrsEvent::Key(down));
 
         app.go_forward();
         assert_eq!(app.navigation.level(), Level::TaskInstances);

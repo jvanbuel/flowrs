@@ -59,28 +59,28 @@ impl<T: Filterable> FilterableTable<T> {
         let status = self.status_title().unwrap_or_default();
         // The corners and one column between the two titles
         let width = usize::from(area.width).saturating_sub(status.width() + 3);
-        let hints = if self.focused {
-            commands.hints(width)
-        } else {
-            Line::default()
-        };
+        let hints = commands.hints(width);
         for title in [status, hints.right_aligned()] {
             if title.width() > 0 {
                 block = block.title_bottom(title);
             }
         }
 
+        let inner = block.inner(area);
+        block.render(area, buf);
+        let table_area = Rect {
+            height: inner.height.saturating_sub(self.space_below),
+            ..inner
+        };
         let table = Table::new(rows, columns.map(|(_, width)| width))
             .header(header)
             .column_spacing(self.column_spacing)
-            .block(block)
             .row_highlight_style(if self.focused {
                 t.selected_row_style
             } else {
-                // Bold alone, as the colors in a row mean something.
-                Style::default().add_modifier(Modifier::BOLD)
+                Style::default()
             });
-        StatefulWidget::render(table, area, buf, self.state_mut());
+        StatefulWidget::render(table, table_area, buf, self.state_mut());
 
         if self.is_empty() {
             // Below the header and a blank line, inside the borders
