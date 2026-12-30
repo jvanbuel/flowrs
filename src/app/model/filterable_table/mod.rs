@@ -48,8 +48,8 @@ pub struct FilterableTable<T> {
     /// Put the cursor on the first row once the view has rows; set when the
     /// table's content is about to belong to a different selection.
     select_first_row: bool,
-    /// The key of the row to put the cursor on instead of the first, if it is
-    /// in view by then.
+    /// The key of the row to put the cursor on instead of the first, as soon as
+    /// it is in view, unless the user moves the cursor before that.
     start_on: Option<String>,
     /// Whether the items are known; until then, an empty table is loading.
     loaded: bool,
@@ -135,7 +135,9 @@ impl<T: Filterable> FilterableTable<T> {
     /// keeping the cursor and a visual selection on their rows as described
     /// at [`Self::set_items`].
     fn refresh_view(&mut self, change: impl FnOnce(&mut Self)) {
-        let current_key = self.current().map(Filterable::row_key);
+        // Not while the cursor still has to go to another row.
+        let current = self.current().filter(|_| self.start_on.is_none());
+        let current_key = current.map(Filterable::row_key);
         let selected_before = self.visual_row_keys();
         let anchor_key = self
             .visual_anchor
@@ -287,10 +289,14 @@ impl<T: Filterable> FilterableTable<T> {
                 .sort_by_cached_key(|&i| Reverse(all.get(i).and_then(duration)));
         }
         if self.select_first_row && !self.view.items.is_empty() {
-            let start = self.start_on.take();
-            let row = start.and_then(|key| self.items().position(|item| item.row_key() == key));
-            self.view.state.select(Some(row.unwrap_or(0)));
+            self.view.state.select(Some(0));
             self.select_first_row = false;
+        }
+        let start = self.start_on.as_ref();
+        let row = start.and_then(|key| self.items().position(|item| item.row_key() == *key));
+        if row.is_some() {
+            self.view.state.select(row);
+            self.start_on = None;
         }
     }
 
@@ -427,6 +433,7 @@ impl<T: Filterable> FilterableTable<T> {
     /// Handle cursor keys: `j`/`k`, `G`, and `gg` when `after_g` (from
     /// [`Self::take_pending_g`]) says the previous key was `g`.
     pub fn handle_navigation(&mut self, key_code: KeyCode, after_g: bool) -> KeyResult {
+        self.start_on = None;
         match key_code {
             KeyCode::Down | KeyCode::Char('j') => {
                 let on_last_row = self.view.state.selected() == self.len().checked_sub(1);

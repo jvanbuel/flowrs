@@ -522,6 +522,10 @@ mod tests {
     #[test]
     fn going_back_from_a_failed_run_loads_the_levels_it_skipped() {
         let mut app = App::new(FlowrsConfig::parse_toml(CONFIG).unwrap());
+        let prod = app.configs.table.all()[0].clone();
+        app.environment_state.connect(&prod).unwrap();
+        // Read before the run existed.
+        fetch_runs(&mut app, "b", vec![dag_run("b", "run_b1")]);
         app.go_back();
         put_cursor_on(&mut app, 0);
         let failed_runs = DagRunList {
