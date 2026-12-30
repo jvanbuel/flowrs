@@ -130,7 +130,7 @@ async fn test_keys_act_once_and_the_token_helper_runs() {
     tui.press("j\r");
     tui.wait_for("run_of_");
     let screen = tui.contents();
-    assert!(screen.contains("env_1 > dag_2"), "{screen}");
+    assert!(screen.contains("env_1 › dag_2"), "{screen}");
     assert!(screen.contains("run_of_dag_2"), "{screen}");
 
     tui.quit();
