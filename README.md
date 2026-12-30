@@ -128,13 +128,13 @@ Press `?` on any panel to see its keys.
 | Panel | Key | Action |
 |---|---|---|
 | Environments | `Space` | Go to the failed runs, or back to the environments |
-| Environments | `m` | Mark the selected failed run as success or queued |
+| Environments | `m` | Mark the selected failed runs as success or queued |
 | DAGs | `p` | Pause / unpause the DAG |
 | DAGs, DAG runs | `t` | Trigger a DAG run |
 | DAGs, DAG runs | `v` | Show the DAG's code |
 | DAG runs, task instances | `c` | Clear |
 | DAG runs, task instances | `m` | Mark with a new state (success, failed, ...) |
-| DAG runs, task instances | `V` | Visual selection, to act on many rows at once |
+| DAG runs, task instances, failed runs | `V` | Visual selection, to act on many rows at once |
 | DAG runs, task instances | `d` | Show the DAG's task dependency graph |
 | Task instances | `s` | Sort by duration, longest first / back to graph order |
 | Logs | `h` / `l` | Previous / next try |
