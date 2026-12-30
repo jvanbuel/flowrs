@@ -112,28 +112,14 @@ impl ConfigModel {
         KeyResult::Consumed
     }
 
-    /// Split `area` into the environments and the failed runs below them. The
-    /// failed runs take the lines they need, but no more than the environments
-    /// leave or two fifths. Without room for both, only the list the user is in
-    /// shows.
+    /// Split `area` in half: the environments, and the failed runs below them.
+    /// Without room for both, only the list the user is in shows.
     fn split(&self, area: Rect) -> (Rect, Rect) {
-        let lines = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
-        // The header and the bottom border. All environments count, so that
-        // typing a filter does not move the list below.
-        let environments = lines(self.table.all().len() + 2);
-        // The borders and a message, or the borders, the header and the runs.
-        let (needed, least) = match self.current_failed_runs() {
-            Some(runs) if !runs.dag_runs.is_empty() => (lines(runs.dag_runs.len() + 3), 4),
-            _ => (3, 3),
-        };
-        let free = area.height.saturating_sub(environments);
-        let room = free.max(area.height.saturating_mul(2) / 5);
-        let below = if room >= least {
-            needed.min(room)
-        } else if self.failed_run_position().is_some() {
-            area.height
-        } else {
-            0
+        let below = match area.height / 2 {
+            // The borders, the header and at least one run.
+            half if half >= 4 => half,
+            _ if self.failed_run_position().is_some() => area.height,
+            _ => 0,
         };
         let [top, bottom] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(below)]).areas(area);
@@ -542,7 +528,7 @@ mod tests {
 
         let known = Some(runs(0..10));
         model.failed_runs.insert("prod".to_string(), known);
-        let (screen, highlighted) = draw(&mut model, 20);
+        let (screen, highlighted) = draw(&mut model, 26);
         assert!(screen.contains("run_9") && screen.contains("latest 10 of 12"));
         assert!(screen.contains("Space failed runs"));
         assert!(highlighted.contains("http://prod"), "{highlighted}");
@@ -550,7 +536,7 @@ mod tests {
         press(&mut model, KeyCode::Char(' '));
         press(&mut model, KeyCode::Char('j'));
         assert_eq!(selected(&model), "run_1");
-        let (screen, highlighted) = draw(&mut model, 20);
+        let (screen, highlighted) = draw(&mut model, 26);
         assert!(screen.contains("Space environments"));
         assert!(!screen.contains("Space failed runs"));
         assert!(highlighted.contains("run_1"), "{highlighted}");
