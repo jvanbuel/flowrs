@@ -895,15 +895,89 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_older_list_of_failed_runs_does_not_replace_a_newer_one() {
+    async fn unreadable_failed_runs_say_why() {
+        let server = MockServer::start().await;
+        let at = |environment: &str| format!("/{environment}/api/v1/dags/~/dagRuns");
+        // As Airflow 2 answers.
+        let rejected = json!({ "detail": null, "status": 401, "title": "Unauthorized" });
+        let leaking = json!({ "detail": "no route to http://alice:s3cret@db/x" });
+        for (environment, answer) in [
+            (
+                "expired",
+                ResponseTemplate::new(401).set_body_json(rejected),
+            ),
+            (
+                "page",
+                ResponseTemplate::new(200).set_body_string("<!doctype html>\n<html>"),
+            ),
+            ("leaking", ResponseTemplate::new(500).set_body_json(leaking)),
+        ] {
+            Mock::given(path(at(environment)))
+                .respond_with(answer)
+                .mount(&server)
+                .await;
+        }
+        // Nothing listens on a port that was just given back.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let down = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+
+        for (endpoint, reason) in [
+            (
+                format!("{}/expired", server.uri()),
+                "HTTP 401: Unauthorized",
+            ),
+            (
+                format!("{}/page", server.uri()),
+                "the answer is not from the Airflow API",
+            ),
+            (
+                format!("{}/leaking", server.uri()),
+                "HTTP 500: no route to http://***@db/x",
+            ),
+            // The rest differs between systems.
+            (down, "refused"),
+        ] {
+            let mut app = app_for(&server);
+            let mut config = app.configs.table.all()[0].clone();
+            config.endpoint = endpoint;
+            app.environment_state.environments.clear();
+            app.environment_state.connect(&config).unwrap();
+            let mut dispatcher = Dispatcher::default();
+            dispatcher.send(&mut app, Refresh::FailedRuns);
+            finish(&mut dispatcher, &mut app).await;
+
+            let area = Rect::new(0, 0, 160, 12);
+            let mut buf = Buffer::empty(area);
+            app.configs.render(area, &mut buf);
+            let screen: String = buf.content().iter().map(Cell::symbol).collect();
+            let shown = screen.split("could not be read: ").nth(1).unwrap();
+            let shown = shown.split("  ").next().unwrap();
+            if reason == "refused" {
+                assert!(shown.contains(reason), "{shown}");
+            } else {
+                assert_eq!(shown, reason);
+            }
+            assert!(!screen.contains("s3cret"), "{screen}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_older_answer_on_failed_runs_does_not_replace_a_newer_one() {
+        for (older, newer) in [(200, 200), (500, 200), (200, 500)] {
+            older_failed_runs_are_dropped(older, newer).await;
+        }
+    }
+
+    async fn older_failed_runs_are_dropped(older: u16, newer: u16) {
         let server = MockServer::start().await;
         let runs = |total| json!({ "dag_runs": [], "total_entries": total });
         let at = "dags/~/dagRuns";
-        answer("GET", at, 200, runs(5), Duration::from_millis(500))
+        answer("GET", at, older, runs(5), Duration::from_millis(500))
             .up_to_n_times(1)
             .mount(&server)
             .await;
-        answer("GET", at, 200, runs(4), Duration::ZERO)
+        answer("GET", at, newer, runs(4), Duration::ZERO)
             .mount(&server)
             .await;
         let mut app = app_for(&server);
@@ -917,8 +991,9 @@ mod tests {
         finish(&mut dispatcher, &mut app).await;
 
         assert_eq!(requests_received(&server).await, 2);
-        let shown = app.configs.failed_runs["prod"].as_ref().unwrap();
-        assert_eq!(shown.total, 4);
+        let shown = app.configs.failed_runs["prod"].as_ref();
+        let total = shown.ok().map(|runs| runs.total);
+        assert_eq!(total, (newer == 200).then_some(4), "{older} {newer}");
     }
 
     #[tokio::test]

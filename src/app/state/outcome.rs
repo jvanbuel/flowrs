@@ -28,9 +28,9 @@ pub enum Outcome {
         task_instances: Vec<TaskInstance>,
         gantt: GanttData,
     },
-    /// The runs that failed lately, for the environments panel; `None` if the
-    /// request failed.
-    FailedRuns(FetchTicket, Option<DagRunList>),
+    /// The runs that failed lately, for the environments panel, or why they
+    /// could not be read, in one line.
+    FailedRuns(FetchTicket, Result<DagRunList, String>),
     /// The server's answer to a patched change: an error if it was rejected.
     Settled {
         patch: PatchId,
@@ -88,7 +88,7 @@ impl App {
             Outcome::FailedRuns(ticket, mut runs) => {
                 if self
                     .environment_state
-                    .take_failed_runs(&ticket, runs.as_mut())
+                    .take_failed_runs(&ticket, runs.as_mut().ok())
                 {
                     self.configs.set_failed_runs(environment, runs);
                 }

@@ -23,6 +23,7 @@ use crate::app::navigation::{Level, Move, Navigation, Path, Selection};
 use crate::app::worker::{Refresh, WorkerMessage};
 use environment_state::{EnvironmentStateContainer, FetchTicket, Fetched, RunWindow};
 use flowrs_airflow::managed_services::expand::Discovery;
+use flowrs_airflow::AirflowError;
 use flowrs_config::{AirflowConfig, FlowrsConfig};
 use pending::{Patch, PatchId};
 use throbber_widgets_tui::ThrobberState;
@@ -189,6 +190,35 @@ impl App {
         }
         out.push_str(rest);
         out
+    }
+
+    /// Why a request failed, in one line, for where there is no room for the
+    /// whole error.
+    pub fn short_reason(error: &anyhow::Error) -> String {
+        let cause = error.root_cause();
+        let reason = match error.downcast_ref() {
+            // A wrong endpoint can answer with a web page.
+            _ if cause.is::<serde_json::Error>() => {
+                "the answer is not from the Airflow API".to_string()
+            }
+            Some(AirflowError::Status { status, detail, .. }) => {
+                let reason = match serde_json::from_str::<serde_json::Value>(detail) {
+                    Ok(body) => ["detail", "title"]
+                        .iter()
+                        .find_map(|key| body.get(key)?.as_str())
+                        .map_or_else(|| body.to_string(), ToString::to_string),
+                    Err(_) if detail.trim_start().starts_with('<') => String::new(),
+                    Err(_) => detail.clone(),
+                };
+                let separator = if reason.is_empty() { "" } else { ": " };
+                format!("HTTP {status}{separator}{reason}")
+            }
+            // The error itself only says that sending failed.
+            Some(AirflowError::Http { .. }) => cause.to_string(),
+            _ => error.to_string(),
+        };
+        let reason = Self::redact_url_credentials(&reason);
+        reason.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// Call once the clients are built. When the client of the active server
@@ -386,6 +416,7 @@ const fn patch_level(patch: &Patch) -> Level {
 mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use flowrs_airflow::managed_services::expand::Discovery;
+    use flowrs_airflow::AirflowError;
     use flowrs_config::{FlowrsConfig, ManagedService};
     use ratatui::buffer::{Buffer, Cell};
     use ratatui::layout::Rect;
@@ -539,7 +570,7 @@ mod tests {
             total: 1,
         };
         let ticket = app.environment_state.begin_fetch("prod");
-        app.receive("prod", Outcome::FailedRuns(ticket, Some(failed_runs)));
+        app.receive("prod", Outcome::FailedRuns(ticket, Ok(failed_runs)));
         let space = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE);
         app.update_active_panel(&FlowrsEvent::Key(space));
 
@@ -1175,6 +1206,56 @@ mod tests {
             "to 'http://airflow.example/' ok"
         );
         assert_eq!(redact("no url here"), "no url here");
+    }
+
+    #[test]
+    fn a_failed_request_has_a_reason_of_one_line() {
+        let status = |status, detail: &str| {
+            let error = AirflowError::Status {
+                method: "GET".to_string(),
+                path: "/api/v2/dags/~/dagRuns?state=failed".to_string(),
+                status,
+                detail: detail.to_string(),
+            };
+            App::short_reason(&error.into())
+        };
+        assert_eq!(
+            status(401, r#"{"detail":"Token Expired"}"#),
+            "HTTP 401: Token Expired"
+        );
+        // Airflow 2
+        let body = "{\n  \"detail\": null,\n  \"title\": \"Unauthorized\"\n}";
+        assert_eq!(status(401, body), "HTTP 401: Unauthorized");
+        assert_eq!(status(404, "Not Found"), "HTTP 404: Not Found");
+        assert_eq!(status(500, "two\n  lines"), "HTTP 500: two lines");
+        assert_eq!(
+            status(422, r#"{"detail": [1]}"#),
+            r#"HTTP 422: {"detail":[1]}"#
+        );
+        assert_eq!(status(502, "\n<html>Bad Gateway</html>"), "HTTP 502");
+
+        // The server can quote a URL too, with its slashes escaped or not.
+        for body in [
+            r#"{"detail":"no route to http://alice:s3cret@host/x"}"#,
+            r#"{"detail":"no route to http:\/\/alice:s3cret@host\/x"}"#,
+            "no route to http://alice:s3cret@host/x",
+        ] {
+            assert_eq!(status(404, body), "HTTP 404: no route to http://***@host/x");
+        }
+        assert_eq!(
+            status(422, r#"{"errors":["http:\/\/alice:s3cret@host"]}"#),
+            r#"HTTP 422: {"errors":["http://***@host"]}"#
+        );
+
+        // Any other error is kept as it is.
+        let error = AirflowError::Auth {
+            provider: "Cookie",
+            message: "not over http to 'http://alice:s3cret@host'".to_string(),
+        };
+        assert_eq!(
+            App::short_reason(&error.into()),
+            "Cookie authentication failed: not over http to 'http://***@host'"
+        );
     }
 
     #[test]
