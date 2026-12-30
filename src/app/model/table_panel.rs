@@ -233,9 +233,12 @@ mod tests {
             assert!(table.contains(part), "{part} in {table}");
         }
 
-        runs.popup
-            .show_custom(DagRunPopUp::clear(&"dag".into(), &["manual_1".into()]));
-        assert!(drawn(&mut runs).contains("Clear this DAG Run?"));
+        runs.popup.show_custom(DagRunPopUp::clear(
+            "dev",
+            &"dag".into(),
+            &["manual_1".into()],
+        ));
+        assert!(drawn(&mut runs).contains("Clear manual_1 of dag in dev?"));
     }
 
     #[test]
@@ -317,9 +320,9 @@ mod tests {
         };
         let (dag_id, ids) = ("dag".into(), ["a".into(), "b".into()]);
 
-        assert_eq!(selected_after(DagRunPopUp::clear(&dag_id, &ids)), 1);
-        assert_eq!(selected_after(DagRunPopUp::mark(&dag_id, &ids)), 1);
-        let trigger = DagRunPopUp::Trigger(TriggerDagRunPopUp::new(dag_id, None));
+        assert_eq!(selected_after(DagRunPopUp::clear("dev", &dag_id, &ids)), 1);
+        assert_eq!(selected_after(DagRunPopUp::mark("dev", &dag_id, &ids)), 1);
+        let trigger = DagRunPopUp::Trigger(TriggerDagRunPopUp::new("dev", dag_id, None));
         assert_eq!(selected_after(trigger), 2);
     }
 }

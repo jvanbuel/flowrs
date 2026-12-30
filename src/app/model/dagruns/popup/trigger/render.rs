@@ -6,11 +6,11 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Modifier, Style},
     text::Span,
-    widgets::{Cell, Clear, Paragraph, Row, StatefulWidget, Table, Widget},
+    widgets::{Cell, Clear, Paragraph, Row, StatefulWidget, Table, Widget, Wrap},
 };
 
 use crate::{
-    app::model::popup::{centered_rect, render_buttons},
+    app::model::popup::{centered_rect, render_buttons, shorten_middle},
     ui::common::popup_block,
     ui::theme::theme,
 };
@@ -70,10 +70,19 @@ impl TriggerDagRunPopUp {
             );
         }
 
-        // chrome = header(1) + spacer(1) + buttons(3) + legend(1) + table header(1) + borders(2)
-        let desired_h = total_rows_h.saturating_add(9);
-        let max_h = area.height.saturating_mul(PARAMS_POPUP_MAX_H_PCT) / 100;
-        let popup_h = desired_h.clamp(10, max_h.max(10));
+        let max_h = (area.height.saturating_mul(PARAMS_POPUP_MAX_H_PCT) / 100).max(10);
+        let text_w = popup_w.saturating_sub(2);
+        // The question leaves room for the chrome below and one param.
+        let max_question_h = max_h.min(area.height).saturating_sub(9).max(1);
+        let question = Paragraph::new(shorten_middle(&self.question, text_w, max_question_h))
+            .style(t.default_style)
+            .centered()
+            .wrap(Wrap { trim: true });
+        let question_h = u16::try_from(question.line_count(text_w)).unwrap_or(1);
+
+        // chrome = spacer(1) + buttons(3) + legend(1) + table header(1) + borders(2)
+        let desired_h = total_rows_h.saturating_add(question_h).saturating_add(8);
+        let popup_h = desired_h.clamp(10, max_h);
         let area = centered_rect(area, popup_w, popup_h);
 
         let popup_block = popup_block().title(Span::styled(
@@ -84,12 +93,12 @@ impl TriggerDagRunPopUp {
         ));
         let inner = popup_block.inner(area);
 
-        // header · param table · spacer · buttons · key legend. The table gets
+        // question · param table · spacer · buttons · key legend. The table gets
         // `Fill` (lowest priority) so that on very short screens it shrinks
         // first and the buttons keep their 3 rows — with `Min(3)` the solver
         // squeezed the buttons instead, rendering them as empty boxes.
-        let [header_area, table_area, _, buttons_area, legend_area] = Layout::vertical([
-            Constraint::Length(1),
+        let [question_area, table_area, _, buttons_area, legend_area] = Layout::vertical([
+            Constraint::Length(question_h),
             Constraint::Fill(1),
             Constraint::Length(1),
             Constraint::Length(3),
@@ -100,10 +109,7 @@ impl TriggerDagRunPopUp {
         Clear.render(area, buffer);
         popup_block.render(area, buffer);
 
-        Paragraph::new("Edit parameters and confirm:")
-            .style(t.default_style)
-            .centered()
-            .render(header_area, buffer);
+        question.render(question_area, buffer);
 
         let header_row =
             Row::new(["Parameter", "Value", "Description"]).style(t.table_header_style);
@@ -176,7 +182,7 @@ mod tests {
             "b": {"value": "2", "schema": {"type": "string"}},
             "c": {"value": "3", "schema": {"type": "string"}},
         });
-        let mut popup = TriggerDagRunPopUp::new(DagId::from("d"), Some(&schema));
+        let mut popup = TriggerDagRunPopUp::new("dev", DagId::from("d"), Some(&schema));
 
         for height in [6u16, 8, 10, 12, 24] {
             let area = Rect::new(0, 0, 60, height);
@@ -189,13 +195,40 @@ mod tests {
     }
 
     #[test]
+    fn the_form_names_the_dag_and_the_environment() {
+        let schema = serde_json::json!({
+            "country": {"value": "BE", "schema": {"type": "string"}},
+        });
+        let long = "orders_of_every_country_from_the_warehouse_to_the_monthly_report";
+        for (dag_id, width, height) in [
+            ("etl_orders", 80, 18),
+            (long, 80, 18),
+            (long, 40, 14),
+            (long, 40, 10),
+        ] {
+            let mut popup =
+                TriggerDagRunPopUp::new("production", DagId::from(dag_id), Some(&schema));
+            let area = Rect::new(0, 0, width, height);
+            let mut buf = Buffer::empty(area);
+            (&mut popup).render(area, &mut buf);
+
+            let text = buffer_text(&buf);
+            for part in ["Trigger ", "in production?", "country", "Yes"] {
+                assert!(text.contains(part), "{part} at {width}x{height}\n{text}");
+            }
+            // Only the small screens have no room for the whole id.
+            assert_eq!(text.contains('…'), width == 40, "{text}");
+        }
+    }
+
+    #[test]
     fn editing_the_longest_value_keeps_its_first_character_in_view() {
         crate::ui::theme::init_theme(flowrs_config::Theme::Dark);
 
         let schema = serde_json::json!({
             "key": {"value": "example_value", "schema": {"type": "string"}},
         });
-        let mut popup = TriggerDagRunPopUp::new(DagId::from("d"), Some(&schema));
+        let mut popup = TriggerDagRunPopUp::new("dev", DagId::from("d"), Some(&schema));
         popup.editing = true;
         popup.cursor_pos = "example_value".len();
 
@@ -222,7 +255,7 @@ mod tests {
                 "schema": {"type": "string"}
             },
         });
-        let mut popup = TriggerDagRunPopUp::new(DagId::from("d"), Some(&schema));
+        let mut popup = TriggerDagRunPopUp::new("dev", DagId::from("d"), Some(&schema));
 
         // Render at a normal size and a cramped one (where the width math is
         // most likely to underflow), plus in editing mode.

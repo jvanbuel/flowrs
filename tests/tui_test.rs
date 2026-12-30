@@ -65,7 +65,8 @@ async fn find_and_mark_failed_runs(version: AirflowVersion) {
     tui.wait_for(&format!("50 of {failed} failed runs loaded"));
 
     tui.press("m");
-    tui.wait_for("Mark status as");
+    // The rest of the question may be on the next line.
+    tui.wait_for("Mark manual__");
     tui.press("\r");
     let failed = failed - 1;
     tui.wait_for(&format!("50 of {failed} failed runs loaded"));

@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::airflow::graph::TaskGraph;
-use crate::airflow::model::common::{calculate_duration, GanttData, TaskId, TaskInstance};
+use crate::airflow::model::common::{
+    calculate_duration, DagRunKey, GanttData, TaskId, TaskInstance,
+};
 use crate::app::model::popup::commands_help::PanelCommands;
 use crate::app::navigation::{Path, Selection};
 
@@ -62,6 +64,16 @@ impl TaskInstanceModel {
         self.table
             .selected_ids(|item| (item.task_id.clone(), item.map_index))
     }
+
+    /// Names the selected task instances of `run` in a mark/clear popup.
+    fn target(&self, environment: &str, run: &DagRunKey) -> String {
+        let tasks = match self.table.selected_ids(TaskInstance::label).as_slice() {
+            [task] => task.clone(),
+            tasks => format!("{} task instances", tasks.len()),
+        };
+        let DagRunKey { dag_id, dag_run_id } = run;
+        format!("{tasks} of {dag_run_id} of {dag_id} in {environment}")
+    }
 }
 
 impl TaskInstanceModel {
@@ -71,18 +83,21 @@ impl TaskInstanceModel {
             KeyCode::Char('m') => {
                 let task_ids = self.selected_task_ids();
                 if !task_ids.is_empty() {
-                    if let Some(run) = ctx.dag_run_key() {
+                    if let (Some(environment), Some(run)) = (ctx.environment(), ctx.dag_run_key()) {
+                        let target = self.target(environment, run);
                         self.popup
-                            .show_custom(TaskInstancePopUp::mark(run, &task_ids));
+                            .show_custom(TaskInstancePopUp::mark(&target, run, &task_ids));
                     }
                 }
                 KeyResult::Consumed
             }
             KeyCode::Char('c') => {
                 let task_ids = self.selected_task_ids();
-                if let Some(run) = ctx.dag_run_key() {
+                if let (Some(environment), Some(run)) = (ctx.environment(), ctx.dag_run_key()) {
                     if !task_ids.is_empty() {
+                        let target = self.target(environment, run);
                         self.popup.show_custom(TaskInstancePopUp::clear(
+                            &target,
                             run,
                             &task_ids,
                             self.clears_single_map_index,
@@ -163,6 +178,64 @@ mod tests {
     use super::*;
     use crate::app::events::custom::FlowrsEvent;
     use crate::app::model::{Model, Panel};
+
+    #[test]
+    fn clear_and_mark_name_what_they_act_on() {
+        let task = |map_index, name: Option<&str>| TaskInstance {
+            task_id: "load".into(),
+            map_index,
+            rendered_map_index: name.map(Into::into),
+            ..TaskInstance::default()
+        };
+        let path = Path::DagRun {
+            environment: "prod".into(),
+            run: DagRunKey::new("etl", "monday"),
+        };
+        for (task, keys, question) in [
+            (task(-1, None), "c", "Clear load of monday of etl in prod?"),
+            (
+                task(2, None),
+                "m",
+                "Mark load[2] of monday of etl in prod as",
+            ),
+            (
+                task(2, Some("be")),
+                "c",
+                "Clear load[be] of monday of etl in prod?",
+            ),
+            (
+                task(2, None),
+                "Vjc",
+                "Clear 2 task instances of monday of etl in prod?",
+            ),
+            (
+                task(2, None),
+                "Vjm",
+                "Mark 2 task instances of monday of etl in prod as",
+            ),
+        ] {
+            let other = TaskInstance {
+                task_id: "other".into(),
+                ..TaskInstance::default()
+            };
+            let mut tasks = TaskInstanceModel::default();
+            tasks.table.set_items(vec![task, other]);
+            tasks.table.state_mut().select(Some(0));
+            for key in keys.chars() {
+                let key = KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE);
+                tasks.update(&FlowrsEvent::Key(key), &path);
+            }
+            let area = Rect::new(0, 0, 160, 20);
+            let mut buf = Buffer::empty(area);
+            tasks.render(area, &mut buf);
+            let screen: String = buf
+                .content()
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect();
+            assert!(screen.contains(question), "{question} in {screen}");
+        }
+    }
 
     #[test]
     fn s_sorts_by_duration_and_marks_the_column() {

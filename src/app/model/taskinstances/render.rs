@@ -46,16 +46,7 @@ impl TaskInstanceModel {
         self.table
             .render_rows(content_area, buf, &COMMANDS, columns, |item| {
                 [
-                    Line::from(if item.map_index >= 0 {
-                        match item.rendered_map_index.as_deref() {
-                            Some(name) if !name.is_empty() => {
-                                format!("{}[{name}]", item.task_id)
-                            }
-                            _ => format!("{}[{}]", item.task_id, item.map_index),
-                        }
-                    } else {
-                        item.task_id.to_string()
-                    }),
+                    Line::from(item.label()),
                     Line::from(
                         calculate_duration(item).map_or_else(|| "-".to_string(), format_duration),
                     ),

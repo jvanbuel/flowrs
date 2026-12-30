@@ -225,10 +225,13 @@ impl DagRunModel {
             }
             KeyCode::Char('m') => {
                 let dag_run_ids = self.selected_dag_run_ids();
-                if let Some(dag_id) = ctx.dag_id() {
+                if let (Some(environment), Some(dag_id)) = (ctx.environment(), ctx.dag_id()) {
                     if !dag_run_ids.is_empty() {
-                        self.popup
-                            .show_custom(DagRunPopUp::mark(dag_id, &dag_run_ids));
+                        self.popup.show_custom(DagRunPopUp::mark(
+                            environment,
+                            dag_id,
+                            &dag_run_ids,
+                        ));
                     }
                 }
                 KeyResult::Consumed
@@ -255,10 +258,13 @@ impl DagRunModel {
             }
             KeyCode::Char('c') => {
                 let dag_run_ids = self.selected_dag_run_ids();
-                if let Some(dag_id) = ctx.dag_id() {
+                if let (Some(environment), Some(dag_id)) = (ctx.environment(), ctx.dag_id()) {
                     if !dag_run_ids.is_empty() {
-                        self.popup
-                            .show_custom(DagRunPopUp::clear(dag_id, &dag_run_ids));
+                        self.popup.show_custom(DagRunPopUp::clear(
+                            environment,
+                            dag_id,
+                            &dag_run_ids,
+                        ));
                     }
                 }
                 KeyResult::Consumed
@@ -352,7 +358,7 @@ mod tests {
         use crossterm::event::{KeyEvent, KeyModifiers};
 
         let schema = serde_json::json!({ "path": { "value": "", "schema": { "type": "string" } } });
-        let mut trigger = TriggerDagRunPopUp::new("dag".into(), Some(&schema));
+        let mut trigger = TriggerDagRunPopUp::new("dev", "dag".into(), Some(&schema));
         trigger.editing = true;
         let mut model = DagRunModel::default();
         model.popup.show_custom(DagRunPopUp::Trigger(trigger));

@@ -8,7 +8,7 @@ use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Flex, Layout, Rect},
     style::Style,
-    widgets::{Block, BorderType, Borders, Paragraph, Widget},
+    widgets::{Block, BorderType, Borders, Paragraph, Widget, Wrap},
 };
 
 use crate::ui::theme::theme;
@@ -134,6 +134,32 @@ pub fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
     let x = area.x + (area.width - width) / 2;
     let y = area.y + (area.height - height) / 2;
     Rect::new(x, y, width, height)
+}
+
+/// `message`, without its middle if it wraps to more than `rows` rows of
+/// `width` columns. The end stays because it names the environment.
+pub fn shorten_middle(message: &str, width: u16, rows: u16) -> String {
+    let fits = |text: &str| {
+        let text = Paragraph::new(text).wrap(Wrap { trim: true });
+        text.line_count(width) <= usize::from(rows)
+    };
+    if fits(message) {
+        return message.to_string();
+    }
+    let chars: Vec<char> = message.chars().collect();
+    // Fewer fit when a row ends before a long word.
+    let most = chars.len().min(usize::from(width) * usize::from(rows));
+    (1..most)
+        .rev()
+        .map(|kept| {
+            // Two thirds for the end, so the environment fits on a single row.
+            let start = kept / 3;
+            let end = chars.len() - (kept - start);
+            let (start, end) = (&chars[..start], &chars[end..]);
+            start.iter().chain(&['…']).chain(end).collect()
+        })
+        .find(|text: &String| fits(text))
+        .unwrap_or_default()
 }
 
 /// Represents which button is currently selected in a confirmation popup.

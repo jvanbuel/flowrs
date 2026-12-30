@@ -29,6 +29,8 @@ pub(crate) enum FocusZone {
 #[derive(Debug)]
 pub struct TriggerDagRunPopUp {
     pub dag_id: DagId,
+    /// Names the DAG and the environment.
+    question: String,
     /// Shown instead of the form when the DAG has no params.
     confirm: Option<ConfirmPopup>,
     pub(crate) params: Vec<ParamEntry>,
@@ -43,17 +45,19 @@ pub struct TriggerDagRunPopUp {
 }
 
 impl TriggerDagRunPopUp {
-    pub fn new(dag_id: DagId, raw_params: Option<&serde_json::Value>) -> Self {
+    pub fn new(environment: &str, dag_id: DagId, raw_params: Option<&serde_json::Value>) -> Self {
         let params = build_params(raw_params);
+        let question = format!("Trigger {dag_id} in {environment}?");
         let confirm = params.is_empty().then(|| {
             let trigger = Action::TriggerDagRun {
                 dag_id: dag_id.clone(),
                 conf: None,
             };
-            ConfirmPopup::yes_no("Trigger a new DAG Run?", vec![trigger.into()])
+            ConfirmPopup::yes_no(question.as_str(), vec![trigger.into()])
         });
         Self {
             dag_id,
+            question,
             confirm,
             params,
             active_param: 0,
@@ -269,7 +273,7 @@ mod tests {
 
     fn esc(focus: FocusZone) -> (Option<FlowrsEvent>, FocusZone) {
         let schema = serde_json::json!({ "x": { "value": 1, "schema": { "type": "integer" } } });
-        let mut popup = TriggerDagRunPopUp::new(DagId::from("d"), Some(&schema));
+        let mut popup = TriggerDagRunPopUp::new("dev", DagId::from("d"), Some(&schema));
         popup.focus = focus;
         let key = crossterm::event::KeyEvent::from(KeyCode::Esc);
         let (event, _) = popup.update_with_params(KeyCode::Esc, key);
@@ -295,7 +299,7 @@ mod tests {
     #[test]
     fn tab_exits_edit_mode() {
         let schema = serde_json::json!({ "x": { "value": "hi", "schema": { "type": "string" } } });
-        let mut popup = TriggerDagRunPopUp::new(DagId::from("d"), Some(&schema));
+        let mut popup = TriggerDagRunPopUp::new("dev", DagId::from("d"), Some(&schema));
         popup.editing = true;
         popup.handle_editing(KeyCode::Tab);
         assert!(!popup.editing);

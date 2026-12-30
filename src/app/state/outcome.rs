@@ -157,7 +157,7 @@ impl App {
                     .environments
                     .get(environment)
                     .and_then(|env| env.dag_params.get(&dag_id).cloned());
-                let form = TriggerDagRunPopUp::new(dag_id, params.as_deref());
+                let form = TriggerDagRunPopUp::new(environment, dag_id, params.as_deref());
                 let shown = match self.navigation.level() {
                     Level::Dags => self.dags.popup.show_custom_if_free(DagPopUp::Trigger(form)),
                     Level::DagRuns => self

@@ -25,11 +25,8 @@ pub enum DagRunPopUp {
 
 impl DagRunPopUp {
     /// Ask whether to clear `dag_run_ids`.
-    pub fn clear(dag_id: &DagId, dag_run_ids: &[DagRunId]) -> Self {
-        let message = match dag_run_ids {
-            [_] => "Clear this DAG Run?".to_string(),
-            _ => format!("Clear {} DAG Runs?", dag_run_ids.len()),
-        };
+    pub fn clear(environment: &str, dag_id: &DagId, dag_run_ids: &[DagRunId]) -> Self {
+        let message = format!("Clear {}?", target(environment, dag_id, dag_run_ids));
         let clear = dag_run_ids
             .iter()
             .map(|dag_run_id| {
@@ -41,7 +38,7 @@ impl DagRunPopUp {
     }
 
     /// Ask which state to mark `dag_run_ids` as.
-    pub fn mark(dag_id: &DagId, dag_run_ids: &[DagRunId]) -> Self {
+    pub fn mark(environment: &str, dag_id: &DagId, dag_run_ids: &[DagRunId]) -> Self {
         let mark_as = |status: DagRunState| {
             dag_run_ids
                 .iter()
@@ -55,13 +52,21 @@ impl DagRunPopUp {
                 .collect()
         };
         Self::Confirm(ConfirmPopup::choose(
-            "Mark status as",
+            format!("Mark {} as", target(environment, dag_id, dag_run_ids)),
             vec![
                 ("Success", mark_as(DagRunState::Success)),
                 ("Failed", mark_as(DagRunState::Failed)),
                 ("Queued", mark_as(DagRunState::Queued)),
             ],
         ))
+    }
+}
+
+/// What a question about `dag_run_ids` is about.
+fn target(environment: &str, dag_id: &DagId, dag_run_ids: &[DagRunId]) -> String {
+    match dag_run_ids {
+        [dag_run_id] => format!("{dag_run_id} of {dag_id} in {environment}"),
+        _ => format!("{} runs of {dag_id} in {environment}", dag_run_ids.len()),
     }
 }
 
@@ -88,5 +93,17 @@ impl PanelPopup for DagRunPopUp {
 
     fn acts_on_selection(&self) -> bool {
         matches!(self, DagRunPopUp::Confirm(_))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_names_one_run_or_counts_them() {
+        let (dag_id, ids) = ("etl".into(), ["monday".into(), "tuesday".into()]);
+        assert_eq!(target("prod", &dag_id, &ids[..1]), "monday of etl in prod");
+        assert_eq!(target("prod", &dag_id, &ids), "2 runs of etl in prod");
     }
 }
