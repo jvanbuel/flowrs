@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::App;
+use crate::airflow::model::common::Log;
 use crate::app::navigation::Level;
 
 impl App {
@@ -45,8 +46,19 @@ impl App {
                 if let (Some(environment), Some(task_instance)) =
                     (path.environment(), path.task_instance_key())
                 {
-                    self.logs
-                        .update_logs(self.environment_state.task_logs(environment, task_instance));
+                    let mut logs = self.environment_state.task_logs(environment, task_instance);
+                    // Until the log of the latest try is there, show that try
+                    // empty: an earlier one would be replaced as it arrives.
+                    if let (Some(last), Some(latest)) = (logs.last(), path.try_number()) {
+                        if last.try_number < latest {
+                            let loading = Log {
+                                try_number: latest,
+                                content: String::new(),
+                            };
+                            logs = logs.iter().cloned().chain([loading]).collect();
+                        }
+                    }
+                    self.logs.update_logs(logs);
                 } else {
                     // Go through update_logs so the selected try is clamped and
                     // the search matches are refreshed, like any other update.
