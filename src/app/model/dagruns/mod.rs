@@ -317,7 +317,7 @@ impl TablePanel for DagRunModel {
 mod tests {
     use super::*;
     use crate::app::events::custom::FlowrsEvent;
-    use crate::app::model::Model;
+    use crate::app::model::{Model, Panel};
 
     #[test]
     fn test_duration_gauge_ratios() {
@@ -364,5 +364,24 @@ mod tests {
             panic!("the trigger popup must stay open");
         };
         assert_eq!(trigger.params[0].value, "/");
+    }
+
+    #[test]
+    fn the_logical_date_shows_in_utc_whatever_offset_airflow_sent() {
+        let mut model = DagRunModel::default();
+        model.table.set_items(vec![DagRun {
+            dag_run_id: "manual".into(),
+            logical_date: Some(time::macros::datetime!(2026-10-05 01:30 +2)),
+            ..DagRun::default()
+        }]);
+        let area = Rect::new(0, 0, 80, 5);
+        let mut buf = Buffer::empty(area);
+
+        model.render(area, &mut buf);
+
+        let row = |y| -> String { (0..area.width).map(|x| buf[(x, y)].symbol()).collect() };
+        assert!(row(0).contains(" Logical Date (UTC) "), "{}", row(0));
+        assert!(row(0).contains(" Duration "), "{}", row(0));
+        assert!(row(1).contains("2026-10-04 23:30:00"), "{}", row(1));
     }
 }
