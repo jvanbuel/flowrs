@@ -599,7 +599,7 @@ mod tests {
 
         for model in [&mut empty, &mut following, &mut scrolled] {
             let shown = screen_of_width(model, 40);
-            assert!(shown.contains("?: help"), "{shown}");
+            assert!(shown.contains("? help"), "{shown}");
         }
     }
 

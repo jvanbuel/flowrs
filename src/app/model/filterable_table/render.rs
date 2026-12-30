@@ -43,20 +43,13 @@ impl<T: Filterable> FilterableTable<T> {
         cells: impl Fn(&T) -> [Line<'static>; N],
     ) {
         let t = theme();
-        let mut block = Block::default()
+        let block = Block::default()
             .border_type(BorderType::Rounded)
             .borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM)
             .border_style(t.border_style)
             .title_style(t.default_style);
         let status = self.status_title().unwrap_or_default();
-        // The corners and one column between the two titles
-        let width = usize::from(area.width).saturating_sub(status.width() + 3);
-        let hints = commands.hints(width);
-        for title in [status, hints.right_aligned()] {
-            if title.width() > 0 {
-                block = block.title_bottom(title);
-            }
-        }
+        let block = commands.bottom_titles(block, status, area.width);
 
         let inner = block.inner(area);
         block.render(area, buf);

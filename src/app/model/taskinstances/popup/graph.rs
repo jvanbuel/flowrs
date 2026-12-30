@@ -7,6 +7,7 @@ use crate::airflow::graph::TaskGraph;
 use crate::airflow::model::common::taskinstance::TaskInstanceState;
 use crate::airflow::model::common::TaskInstance;
 use crate::app::events::custom::FlowrsEvent;
+use crate::app::model::popup::commands_help::{Command, PanelCommands};
 use crate::app::worker::WorkerMessage;
 use crate::ui::constants::AirflowStateColor;
 
@@ -24,6 +25,13 @@ const HORIZONTAL_GAP: u16 = 6;
 const MARGIN: u16 = 1;
 /// Scroll step for arrow keys.
 const SCROLL_STEP: u16 = 3;
+
+/// The keys of the graph. Scrolling gives way first in a narrow window.
+pub const GRAPH_HINTS: PanelCommands = PanelCommands {
+    title: "",
+    commands: &[Command::main("←↑↓→/hjkl", "scroll", "")],
+    shared: &[Command::main("Esc/q", "close", "")],
+};
 
 /// A node in the graph layout.
 #[derive(Debug)]
