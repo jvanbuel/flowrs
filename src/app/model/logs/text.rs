@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use ansi_to_tui::IntoText;
 use ratatui::{
-    style::Style,
+    style::{Color, Style},
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
 };
@@ -29,7 +29,8 @@ pub struct LogText {
     plain: String,
     /// Byte range of each line in `plain`, without its line ending.
     lines: Vec<Range<usize>>,
-    /// Styles set by escape sequences, ordered by position.
+    /// Styles set by escape sequences, and the colors of levels, ordered by
+    /// position.
     styles: Vec<StyleRun>,
     layout: Layout,
 }
@@ -75,6 +76,7 @@ impl LogText {
 
     fn push_line<'a>(&mut self, spans: impl IntoIterator<Item = (&'a str, Style)>) {
         let start = self.plain.len();
+        let first_run = self.styles.len();
         for (content, style) in spans {
             let from = self.plain.len() - start;
             self.plain.push_str(content);
@@ -84,6 +86,22 @@ impl LogText {
                     range: from..self.plain.len() - start,
                     style,
                 });
+            }
+        }
+        if let Some((range, color)) = level(&self.plain[start..]) {
+            let runs = &self.styles[first_run..];
+            let next = runs.partition_point(|run| run.range.end <= range.start);
+            // A level the log already gave a style keeps it.
+            if runs
+                .get(next)
+                .is_none_or(|run| run.range.start >= range.end)
+            {
+                let run = StyleRun {
+                    line: self.lines.len(),
+                    range,
+                    style: Style::new().fg(color),
+                };
+                self.styles.insert(first_run + next, run);
             }
         }
         self.lines.push(start..self.plain.len());
@@ -183,6 +201,26 @@ impl LogText {
     }
 }
 
+/// Where the level of `line` is, and its color, if it is a warning or worse.
+///
+/// Reads the format of Airflow 2, `[time] {file:line} LEVEL - message`, where
+/// `{file:line}` may be missing. The levels of Airflow 3 already have a color
+/// when they get here.
+fn level(line: &str) -> Option<(Range<usize>, Color)> {
+    let (_, mut rest) = line.strip_prefix('[')?.split_once("] ")?;
+    if let Some(source) = rest.strip_prefix('{') {
+        (_, rest) = source.split_once("} ")?;
+    }
+    let (word, _) = rest.split_once(" - ")?;
+    let color = match word {
+        "ERROR" | "CRITICAL" => theme().state_failed,
+        "WARNING" => theme().state_up_for_retry,
+        _ => return None,
+    };
+    let start = line.len() - rest.len();
+    Some((start..start + word.len(), color))
+}
+
 /// The style of the range that covers `at`, from ranges in order.
 fn style_at(ranges: &[(Range<usize>, Style)], at: usize) -> Style {
     let next = ranges.partition_point(|(range, _)| range.end <= at);
@@ -253,8 +291,6 @@ fn row_count(line: &str, width: u16) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::style::Color;
-
     use super::*;
     use crate::app::model::logs::search::find_matches;
 
@@ -312,6 +348,93 @@ mod tests {
         assert_eq!(first.spans[1].style, Style::default());
         // A color stays on until it is reset, also across lines
         assert_eq!(text.line(2, None).spans[0].style.fg, Some(Color::Green));
+    }
+
+    #[test]
+    fn the_level_of_a_line_is_colored() {
+        let t = theme();
+        for (level, color) in [
+            ("ERROR", t.state_failed),
+            ("CRITICAL", t.state_failed),
+            ("WARNING", t.state_up_for_retry),
+        ] {
+            for before in [
+                "[2026-12-30T05:00:01.123+0000] {taskinstance.py:1234} ",
+                "[2026-12-30T05:00:01.123+0000] ",
+            ] {
+                let text = LogText::new(&format!("first\n{before}{level} - it broke"));
+                let line = text.line(1, None);
+                assert_eq!(contents(&line), [before, level, " - it broke"]);
+                assert_eq!(line.spans[1].style, Style::new().fg(color));
+                assert_eq!(line.spans[2].style, Style::default());
+            }
+        }
+    }
+
+    #[test]
+    fn a_level_word_elsewhere_in_a_line_is_not_colored() {
+        for content in [
+            "[2026-12-30T05:00:01.123+0000] {task.py:1} INFO - got ERROR - retrying",
+            "[2026-12-30T05:00:01.123+0000] {task.py:1} INFO - [now] {job.py:2} ERROR - nested",
+            "[2026-12-30T05:00:01.123+0000] {task.py:1} ERRORS - not a level",
+            "ERROR - no time before it",
+            "ValueError: ERROR - bad row",
+            "[",
+            "[] {",
+        ] {
+            assert_eq!(contents(&LogText::new(content).line(0, None)), [content]);
+        }
+    }
+
+    #[test]
+    fn a_level_that_has_a_color_keeps_it() {
+        for content in [
+            // As flowrs-airflow writes the structured messages of Airflow 3
+            "2026-12-17T00:02:08Z \u{1b}[35mERROR\u{1b}[0m Task failed",
+            "[2026-12-17T00:02:08Z] {task.py:1} \u{1b}[35mERROR\u{1b}[0m - Task failed",
+        ] {
+            let text = LogText::new(content);
+            let line = text.line(0, None);
+            assert_eq!(line.spans[1].content, "ERROR");
+            assert_eq!(line.spans[1].style.fg, Some(Color::Magenta));
+        }
+    }
+
+    #[test]
+    fn a_level_is_colored_between_other_colors() {
+        let text = LogText::new(
+            "[\u{1b}[34mnow\u{1b}[0m] {task.py:1} ERROR - \u{1b}[32mgreen\u{1b}[0m end",
+        );
+        let line = text.line(0, None);
+        assert_eq!(
+            contents(&line),
+            [
+                "[",
+                "now",
+                "] {task.py:1} ",
+                "ERROR",
+                " - ",
+                "green",
+                " end"
+            ]
+        );
+        assert_eq!(line.spans[1].style.fg, Some(Color::Blue));
+        assert_eq!(line.spans[3].style.fg, Some(theme().state_failed));
+        assert_eq!(line.spans[5].style.fg, Some(Color::Green));
+    }
+
+    #[test]
+    fn search_matches_show_on_top_of_a_level() {
+        let t = theme();
+        let text = LogText::new("[now] {task.py:1} ERROR - an error");
+        for (current, highlight) in [(0, t.search_current_match_style), (1, t.search_match_style)] {
+            let line = text.line(0, Some(&search(&text, "error", current)));
+            assert_eq!(line.spans[1].content, "ERROR");
+            assert_eq!(
+                line.spans[1].style,
+                Style::new().fg(t.state_failed).patch(highlight)
+            );
+        }
     }
 
     #[test]
