@@ -43,14 +43,6 @@ impl<T: Filterable> FilterableTable<T> {
         cells: impl Fn(&T) -> [Line<'static>; N],
     ) {
         let t = theme();
-        let header =
-            Row::new(create_headers(columns.map(|(name, _)| name))).style(t.table_header_style);
-        let rows: Vec<Row> = self
-            .items()
-            .enumerate()
-            .map(|(idx, item)| Row::new(cells(item)).style(self.row_style(idx)))
-            .collect();
-
         let mut block = Block::default()
             .border_type(BorderType::Rounded)
             .borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM)
@@ -72,15 +64,7 @@ impl<T: Filterable> FilterableTable<T> {
             height: inner.height.saturating_sub(self.space_below),
             ..inner
         };
-        let table = Table::new(rows, columns.map(|(_, width)| width))
-            .header(header)
-            .column_spacing(self.column_spacing)
-            .row_highlight_style(if self.focused {
-                t.selected_row_style
-            } else {
-                Style::default().add_modifier(Modifier::BOLD)
-            });
-        StatefulWidget::render(table, table_area, buf, self.state_mut());
+        self.render_table(table_area, buf, columns, cells);
 
         if self.is_empty() {
             // Below the header and a blank line, inside the borders
@@ -96,6 +80,34 @@ impl<T: Filterable> FilterableTable<T> {
                 .wrap(Wrap { trim: true })
                 .render(message_area, buf);
         }
+    }
+
+    /// Draw only the header and the rows, for a table inside another panel's
+    /// border. See [`Self::render_rows`] for `columns` and `cells`.
+    pub fn render_table<const N: usize>(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        columns: [(&str, Constraint); N],
+        cells: impl Fn(&T) -> [Line<'static>; N],
+    ) {
+        let t = theme();
+        let header =
+            Row::new(create_headers(columns.map(|(name, _)| name))).style(t.table_header_style);
+        let rows: Vec<Row> = self
+            .items()
+            .enumerate()
+            .map(|(idx, item)| Row::new(cells(item)).style(self.row_style(idx)))
+            .collect();
+        let table = Table::new(rows, columns.map(|(_, width)| width))
+            .header(header)
+            .column_spacing(self.column_spacing)
+            .row_highlight_style(if self.focused {
+                t.selected_row_style
+            } else {
+                Style::default().add_modifier(Modifier::BOLD)
+            });
+        StatefulWidget::render(table, area, buf, self.state_mut());
     }
 
     /// Why the table shows no rows.
@@ -132,7 +144,7 @@ impl<T: Filterable> FilterableTable<T> {
 
     /// Returns the bottom title line for table blocks: visual mode, the filter
     /// and the note on the rows, whichever there are.
-    fn status_title(&self) -> Option<Line<'static>> {
+    pub fn status_title(&self) -> Option<Line<'static>> {
         let accent = Style::default()
             .fg(theme().accent)
             .add_modifier(Modifier::BOLD);

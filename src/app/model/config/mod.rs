@@ -6,7 +6,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Row, StatefulWidget, Table, TableState, Widget};
+use ratatui::widgets::Widget;
 use time::OffsetDateTime;
 
 use crate::airflow::model::common::{DagRun, DagRunKey, DagRunList, DagRunState};
@@ -14,7 +14,7 @@ use crate::app::model::popup::commands_help::{Command, PanelCommands, TABLE_COMM
 use crate::app::model::popup::confirm::ConfirmPopup;
 use crate::app::navigation::{Path, Selection};
 use crate::app::worker::Action;
-use crate::ui::common::{create_headers, truncate_cols};
+use crate::ui::common::truncate_cols;
 use crate::ui::constants::AirflowStateColor;
 use crate::ui::theme::theme;
 use flowrs_config::AirflowConfig;
@@ -31,17 +31,23 @@ pub struct ConfigModel {
     /// The latest runs that failed in the last 24 hours, by environment name;
     /// `None` if they could not be read, and missing until they are known.
     pub failed_runs: HashMap<String, Option<DagRunList>>,
-    /// The environment and key of the failed run the cursor is on, while it is
-    /// below the environments. Not a position, since a refresh can move the run.
-    failed_run: Option<FailedRun>,
-    /// The failed runs in the visual selection, from where it started; empty
-    /// without one. The runs and not their rows, so that a refresh cannot add
-    /// one the user did not pick.
-    picked: Vec<FailedRun>,
+    /// The failed runs of the environments in view, newest first. The cursor is
+    /// here while a row is selected, and otherwise among the environments.
+    listed_runs: FilterableTable<FailedRun>,
 }
 
-/// The environment and key of a failed run.
-type FailedRun = (String, DagRunKey);
+/// A failed run and the environment it is in.
+#[derive(Clone, Debug)]
+pub struct FailedRun {
+    pub environment: String,
+    pub run: DagRun,
+}
+
+impl FailedRun {
+    pub fn key(&self) -> DagRunKey {
+        DagRunKey::new(self.run.dag_id.clone(), self.run.dag_run_id.clone())
+    }
+}
 
 /// The lines above the failed runs: a blank one, the title and the header.
 const FAILED_RUNS_HEADING: u16 = 3;
@@ -69,125 +75,97 @@ impl ConfigModel {
         table.set_items(configs.to_vec());
         // Long endpoints would otherwise run into the next column.
         table.set_column_spacing(3);
+        let mut listed_runs = FilterableTable::new();
+        listed_runs.set_column_spacing(3);
 
         Self {
             table,
             popup: Popup::None,
             failed_runs: HashMap::new(),
-            failed_run: None,
-            picked: Vec::new(),
+            listed_runs,
         }
     }
 
-    /// The latest failed runs of the environments in view, newest first, each
-    /// with the name of its environment.
-    fn listed_failed_runs(&self) -> Vec<(&str, &DagRun)> {
-        let mut listed: Vec<_> = self
-            .table
-            .items()
-            .filter_map(|config| {
-                let runs = self.failed_runs.get(&config.name)?.as_ref()?;
-                Some(runs.dag_runs.iter().map(|run| (config.name.as_str(), run)))
-            })
-            .flatten()
-            .collect();
-        listed.sort_by_key(|(_, run)| Reverse(run.end_date));
-        listed
+    /// Store the failed runs of `environment`; `None` if they could not be read.
+    pub fn set_failed_runs(&mut self, environment: &str, runs: Option<DagRunList>) {
+        self.failed_runs.insert(environment.to_string(), runs);
+        self.list_failed_runs();
     }
 
-    /// Where the cursor is among the failed runs, if it is there.
-    fn failed_run_position(&self) -> Option<usize> {
-        self.row_of(self.failed_run.as_ref()?)
+    /// Take a run that no longer counts as failed off the list.
+    pub fn remove_failed_run(&mut self, environment: &str, key: &DagRunKey) {
+        let Some(Some(runs)) = self.failed_runs.get_mut(environment) else {
+            return;
+        };
+        let listed = runs.dag_runs.len();
+        runs.dag_runs
+            .retain(|run| run.dag_id != key.dag_id || run.dag_run_id != key.dag_run_id);
+        let removed = listed - runs.dag_runs.len();
+        runs.total = runs.total.saturating_sub(removed);
+        self.list_failed_runs();
     }
 
-    /// The row of `run` among the failed runs, if it is listed.
-    fn row_of(&self, (environment, key): &FailedRun) -> Option<usize> {
-        self.listed_failed_runs()
-            .iter()
-            .position(|(name, run)| name == environment && run_key(run) == *key)
+    /// List the failed runs of the environments in view.
+    fn list_failed_runs(&mut self) {
+        let mut listed = Vec::new();
+        for config in self.table.items() {
+            if let Some(Some(runs)) = self.failed_runs.get(&config.name) {
+                listed.extend(runs.dag_runs.iter().map(|run| FailedRun {
+                    environment: config.name.clone(),
+                    run: run.clone(),
+                }));
+            }
+        }
+        listed.sort_by_key(|failed| Reverse(failed.run.end_date));
+        self.listed_runs.set_items(listed);
     }
 
-    /// The rows of the visual selection.
-    fn picked_rows(&self) -> Vec<usize> {
-        let rows = self.picked.iter().filter_map(|run| self.row_of(run));
-        rows.collect()
+    /// Whether the cursor is among the failed runs.
+    fn is_in_failed_runs(&self) -> bool {
+        self.listed_runs.current().is_some()
     }
 
     /// Handle a key while the cursor is among the failed runs.
     fn failed_run_key(&mut self, key: KeyCode) -> KeyResult {
-        let Some(row) = self.failed_run_position() else {
-            // Forget a run that is no longer listed.
-            self.leave_failed_runs();
+        let after_g = self.listed_runs.take_pending_g();
+        if !self.is_in_failed_runs() {
             return KeyResult::Ignored;
-        };
-        let last = self.listed_failed_runs().len() - 1;
+        }
         match key {
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.move_among_failed_runs((row + 1) % (last + 1));
-            }
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.move_among_failed_runs(row.checked_sub(1).unwrap_or(last));
-            }
-            // The first `g` of `gg` is enough here, and the second changes nothing.
-            KeyCode::Char('g') => self.move_among_failed_runs(0),
-            KeyCode::Char('G') => self.move_among_failed_runs(last),
-            KeyCode::Char('V') => self.picked = self.failed_run.iter().cloned().collect(),
-            KeyCode::Esc if !self.picked.is_empty() => self.picked.clear(),
-            KeyCode::Char(' ' | 'h') | KeyCode::Esc | KeyCode::Left => self.leave_failed_runs(),
             KeyCode::Char('m') => self.ask_mark(),
             // Not the environment, which the cursor is not on.
             KeyCode::Char('o') => {}
+            KeyCode::Char(' ' | 'h') | KeyCode::Left => self.leave_failed_runs(),
             // The filter is for the environments.
             KeyCode::Char('/') => {
                 self.leave_failed_runs();
                 return KeyResult::Ignored;
             }
-            _ => return KeyResult::Ignored,
+            KeyCode::Esc if self.listed_runs.visual_selection().is_none() => {
+                self.leave_failed_runs();
+            }
+            _ => {
+                let runs = &mut self.listed_runs;
+                return runs
+                    .handle_visual_mode_key(key)
+                    .or_else(|| runs.handle_navigation(key, after_g));
+            }
         }
         KeyResult::Consumed
     }
 
     /// Go back to the environments.
     fn leave_failed_runs(&mut self) {
-        self.failed_run = None;
-        self.picked.clear();
-    }
-
-    /// Put the cursor on the failed run at `row`, if there is one.
-    fn go_to_failed_run(&mut self, row: usize) {
-        let listed = self.listed_failed_runs();
-        self.failed_run = listed.get(row).copied().map(failed_run);
-    }
-
-    /// Move the cursor to `row`. A visual selection then runs from where it
-    /// started to there, or from the cursor if that run is no longer listed.
-    fn move_among_failed_runs(&mut self, row: usize) {
-        if let Some(start) = self.picked.first() {
-            let start = self.row_of(start).or_else(|| self.failed_run_position());
-            let start = start.unwrap_or(row);
-            let listed = self.listed_failed_runs();
-            let mut picked: Vec<_> = listed[start.min(row)..=start.max(row)]
-                .iter()
-                .copied()
-                .map(failed_run)
-                .collect();
-            if row < start {
-                picked.reverse();
-            }
-            self.picked = picked;
-        }
-        self.go_to_failed_run(row);
+        self.listed_runs.clear_visual_mode();
+        self.listed_runs.state_mut().select(None);
     }
 
     /// Ask which state to mark the selected failed runs as, or the one under
     /// the cursor.
     fn ask_mark(&mut self) {
-        let listed = self.listed_failed_runs();
-        let mut rows = self.picked_rows();
-        if rows.is_empty() {
-            rows.extend(self.failed_run_position());
-        }
-        let runs: Vec<FailedRun> = rows.iter().map(|&row| failed_run(listed[row])).collect();
+        let runs = self
+            .listed_runs
+            .selected_ids(|failed| (failed.environment.clone(), failed.key()));
         let question = match runs.as_slice() {
             [] => return,
             [(environment, run)] => format!(
@@ -223,28 +201,11 @@ impl ConfigModel {
         ));
     }
 
-    /// Take a run that no longer counts as failed off the list. If the cursor
-    /// is on it, it goes to the run that takes its place.
-    pub fn remove_failed_run(&mut self, environment: &str, key: &DagRunKey) {
-        let row = self.failed_run_position();
-        let Some(Some(runs)) = self.failed_runs.get_mut(environment) else {
-            return;
-        };
-        let listed = runs.dag_runs.len();
-        runs.dag_runs.retain(|run| run_key(run) != *key);
-        let removed = listed - runs.dag_runs.len();
-        runs.total = runs.total.saturating_sub(removed);
-        if let (Some(row), None) = (row, self.failed_run_position()) {
-            let last = self.listed_failed_runs().len().saturating_sub(1);
-            self.go_to_failed_run(row.min(last));
-        }
-    }
-
     /// The main keys for where the cursor is.
     fn hints(&self) -> &'static PanelCommands {
-        if self.failed_run_position().is_some() {
+        if self.is_in_failed_runs() {
             &FAILED_RUN_HINTS
-        } else if self.listed_failed_runs().is_empty() {
+        } else if self.listed_runs.is_empty() {
             &NO_FAILED_RUNS_HINTS
         } else {
             Self::COMMANDS
@@ -256,7 +217,7 @@ impl ConfigModel {
     /// those. Without room for both, only the list with the cursor shows.
     fn failed_runs_height(&self, height: u16) -> u16 {
         let lines = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
-        let runs = lines(self.listed_failed_runs().len());
+        let runs = lines(self.listed_runs.len());
         if runs == 0 {
             return 0;
         }
@@ -266,15 +227,15 @@ impl ConfigModel {
         match needed.min(free.max(height / 2)) {
             // All that is left below the environments, so that they stay on top.
             enough if enough > FAILED_RUNS_HEADING => enough.max(free),
-            _ if self.failed_run_position().is_some() => height,
+            _ if self.is_in_failed_runs() => height,
             _ => 0,
         }
     }
 
     /// Draw the failed runs of all environments in `area`.
-    fn draw_failed_runs(&self, area: Rect, buf: &mut Buffer) {
-        let runs = self.listed_failed_runs();
-        if area.is_empty() || runs.is_empty() {
+    fn draw_failed_runs(&mut self, area: Rect, buf: &mut Buffer) {
+        let listed = self.listed_runs.len();
+        if area.is_empty() || listed == 0 {
             return;
         }
         let t = theme();
@@ -296,8 +257,8 @@ impl ConfigModel {
             .filter_map(|config| self.failed_runs.get(&config.name)?.as_ref())
             .map(|runs| runs.total)
             .sum();
-        if total > runs.len() {
-            Line::styled(format!("latest {} of {total} ", runs.len()), muted)
+        if total > listed {
+            Line::styled(format!("latest {listed} of {total} "), muted)
                 .right_aligned()
                 .render(title_area, buf);
         }
@@ -313,48 +274,35 @@ impl ConfigModel {
         let name_width = (width + 2) / 5;
         let room = width.saturating_sub(name_width + 11 + 3 * 3);
         let dag_width = room * 2 / 5;
-        let picked = self.picked_rows();
-        let rows = runs.iter().enumerate().map(|(i, (name, run))| {
-            Row::new([
-                truncate_cols(name, name_width),
-                truncate_cols(&run.dag_id, dag_width),
-                truncate_cols(&run.dag_run_id, room - dag_width),
-                run.end_date.map(time_since).unwrap_or_default(),
-            ])
-            .style(if picked.contains(&i) {
-                t.marked_style
-            } else if i.is_multiple_of(2) {
-                t.default_style
-            } else {
-                t.alt_row_style
-            })
-        });
         let fixed = |width: usize| Constraint::Length(u16::try_from(width).unwrap_or(u16::MAX));
-        let widths = [
-            fixed(name_width),
-            fixed(dag_width),
-            Constraint::Fill(1),
-            Constraint::Length(11),
+        let columns = [
+            ("Environment", fixed(name_width)),
+            ("DAG", fixed(dag_width)),
+            ("DAG Run ID", Constraint::Fill(1)),
+            ("Ended", Constraint::Length(11)),
         ];
-        let header = Row::new(create_headers([
-            "Environment",
-            "DAG",
-            "DAG Run ID",
-            "Ended",
-        ]));
-        let table = Table::new(rows, widths)
-            .header(header.style(t.table_header_style))
-            .column_spacing(3)
-            .row_highlight_style(t.selected_row_style);
-        let mut state = TableState::default().with_selected(self.failed_run_position());
-        StatefulWidget::render(table, table_area, buf, &mut state);
+        self.listed_runs
+            .render_table(table_area, buf, columns, |failed| {
+                [
+                    truncate_cols(&failed.environment, name_width).into(),
+                    truncate_cols(&failed.run.dag_id, dag_width).into(),
+                    truncate_cols(&failed.run.dag_run_id, room - dag_width).into(),
+                    failed
+                        .run
+                        .end_date
+                        .map(time_since)
+                        .unwrap_or_default()
+                        .into(),
+                ]
+            });
     }
 
     /// Handle model-specific keys
     fn keys(&mut self, key: KeyCode) -> KeyResult {
         match key {
             KeyCode::Char(' ') => {
-                self.go_to_failed_run(0);
+                self.listed_runs.state_mut().select_first();
+                self.list_failed_runs();
                 KeyResult::Consumed
             }
             KeyCode::Char('o') => {
@@ -400,7 +348,7 @@ impl TablePanel for ConfigModel {
     }
 
     fn end_selection(&mut self) {
-        self.picked.clear();
+        self.listed_runs.clear_visual_mode();
     }
 
     fn overlay_key(&mut self, key: KeyCode) -> KeyResult {
@@ -408,9 +356,11 @@ impl TablePanel for ConfigModel {
     }
 
     fn selection(&self) -> Option<Selection> {
-        if self.failed_run_position().is_some() {
-            let (environment, run) = self.failed_run.clone()?;
-            return Some(Selection::FailedRun { environment, run });
+        if let Some(failed) = self.listed_runs.current() {
+            return Some(Selection::FailedRun {
+                environment: failed.environment.clone(),
+                run: failed.key(),
+            });
         }
         let environment = self.table.current()?;
         Some(Selection::Environment(environment.name.clone()))
@@ -436,11 +386,13 @@ impl TablePanel for ConfigModel {
             height: area.height.saturating_sub(1),
             ..area
         };
+        // The filter may have changed which environments are in view.
+        self.list_failed_runs();
         let below = self.failed_runs_height(inside.height);
         self.table.set_space_below(below);
-        self.table.set_focused(self.failed_run_position().is_none());
-        let picked = self.picked_rows().len();
-        let visual = (picked > 0).then(|| format!("-- VISUAL ({picked} selected) --"));
+        self.table.set_focused(!self.is_in_failed_runs());
+        let status = self.listed_runs.status_title();
+        let visual = status.map(|line| line.to_string().trim().to_string());
         self.table.set_notes(visual, None);
         let hints = self.hints();
         self.table.render_rows(area, buf, hints, columns, |item| {
@@ -477,14 +429,6 @@ impl TablePanel for ConfigModel {
         };
         self.draw_failed_runs(failed_runs_area, buf);
     }
-}
-
-fn failed_run((environment, run): (&str, &DagRun)) -> FailedRun {
-    (environment.to_string(), run_key(run))
-}
-
-fn run_key(run: &DagRun) -> DagRunKey {
-    DagRunKey::new(run.dag_id.clone(), run.dag_run_id.clone())
 }
 
 /// How long ago `time` was, in whole hours, or minutes within the hour.
@@ -527,7 +471,7 @@ mod tests {
                 dag_runs: vec![],
                 total,
             };
-            model.failed_runs.insert("prod".to_string(), Some(runs));
+            model.set_failed_runs("prod", Some(runs));
             let area = Rect::new(0, 0, 100, 5);
             let mut buf = Buffer::empty(area);
             model.render(area, &mut buf);
@@ -577,8 +521,8 @@ mod tests {
             dag_runs: vec![failed("etl", "monday", 60)],
             total: 1,
         };
-        model.failed_runs.insert("prod".to_string(), Some(prod));
-        model.failed_runs.insert("dev".to_string(), Some(dev));
+        model.set_failed_runs("prod", Some(prod));
+        model.set_failed_runs("dev", Some(dev));
         model
     }
 
@@ -670,6 +614,7 @@ mod tests {
         assert_eq!(after('j'), oldest);
         assert_eq!(after('j'), newest);
         assert_eq!(after('k'), oldest);
+        assert_eq!(after('g'), oldest);
         assert_eq!(after('g'), newest);
         assert_eq!(after('G'), oldest);
         // Back on the environment the cursor was on.
@@ -691,7 +636,9 @@ mod tests {
         press(&mut model, KeyCode::Char(' '));
         assert!(hints(&model).contains("Space environments"));
 
-        model.failed_runs.clear();
+        for name in ["prod", "dev"] {
+            model.set_failed_runs(name, None);
+        }
         assert!(!hints(&model).contains("Space"));
     }
 
@@ -712,12 +659,14 @@ mod tests {
             dag_runs: vec![failed("report", "tuesday", 1), failed("etl", "monday", 60)],
             total: 2,
         };
-        model.failed_runs.insert("dev".to_string(), Some(newer));
+        model.set_failed_runs("dev", Some(newer));
         assert_eq!(Panel::selection(&model), in_dev);
 
-        // Once it is gone, the cursor is back among the environments.
-        let none = Some(DagRunList::default());
-        model.failed_runs.insert("dev".to_string(), none);
+        // Once it is gone, the cursor is on another one, and without any it is
+        // back among the environments.
+        model.set_failed_runs("dev", Some(DagRunList::default()));
+        assert!(model.is_in_failed_runs());
+        model.set_failed_runs("prod", Some(DagRunList::default()));
         let prod = Some(Selection::Environment("prod".to_string()));
         assert_eq!(Panel::selection(&model), prod);
     }
@@ -758,7 +707,7 @@ mod tests {
     }
 
     #[test]
-    fn a_visual_selection_marks_only_the_runs_the_user_picked() {
+    fn a_visual_selection_is_marked_at_once_across_environments() {
         let mut model = model_with_failed_runs();
         for key in " Vj".chars() {
             press(&mut model, KeyCode::Char(key));
@@ -772,12 +721,6 @@ mod tests {
         };
         assert!(status(&mut model).contains("-- VISUAL (2 selected) --"));
 
-        // A run that fails in between is not selected.
-        let dev = DagRunList {
-            dag_runs: vec![failed("new", "tuesday", 30), failed("etl", "monday", 60)],
-            total: 2,
-        };
-        model.failed_runs.insert("dev".to_string(), Some(dev));
         press(&mut model, KeyCode::Char('m'));
         let (lines, _) = draw(&mut model, 100, 20);
         let question = "Mark 2 failed runs in dev, prod as";
@@ -796,6 +739,18 @@ mod tests {
             .collect();
         assert_eq!(marked, ["prod/etl/monday", "dev/etl/monday"]);
         assert!(!status(&mut model).contains("VISUAL"));
+
+        // A run that fails in between would be selected too, so that ends it.
+        for key in "ggVj".chars() {
+            press(&mut model, KeyCode::Char(key));
+        }
+        assert!(status(&mut model).contains("VISUAL"));
+        let dev = DagRunList {
+            dag_runs: vec![failed("new", "tuesday", 30), failed("etl", "monday", 60)],
+            total: 2,
+        };
+        model.set_failed_runs("dev", Some(dev));
+        assert!(!status(&mut model).contains("VISUAL"));
     }
 
     #[test]
@@ -804,20 +759,20 @@ mod tests {
         for key in " GVkk".chars() {
             press(&mut model, KeyCode::Char(key));
         }
-        assert_eq!(model.picked_rows(), [2, 1, 0]);
+        assert_eq!(model.listed_runs.visual_selection(), Some(0..=2));
         press(&mut model, KeyCode::Char('j'));
-        assert_eq!(model.picked_rows(), [2, 1]);
+        assert_eq!(model.listed_runs.visual_selection(), Some(1..=2));
 
         press(&mut model, KeyCode::Esc);
-        assert!(model.picked.is_empty() && model.failed_run.is_some());
+        assert!(model.listed_runs.visual_selection().is_none() && model.is_in_failed_runs());
         press(&mut model, KeyCode::Esc);
-        assert!(model.failed_run.is_none());
+        assert!(!model.is_in_failed_runs());
 
         // Leaving with a selection ends it.
         for key in " V ".chars() {
             press(&mut model, KeyCode::Char(key));
         }
-        assert!(model.picked.is_empty() && model.failed_run.is_none());
+        assert!(model.listed_runs.visual_selection().is_none() && !model.is_in_failed_runs());
     }
 
     #[test]
@@ -826,7 +781,7 @@ mod tests {
         for key in " / ".chars() {
             press(&mut model, KeyCode::Char(key));
         }
-        assert!(model.failed_run.is_none());
+        assert!(!model.is_in_failed_runs());
     }
 
     #[test]
@@ -852,9 +807,7 @@ mod tests {
             total: 5,
         };
         for i in 0..3 {
-            model
-                .failed_runs
-                .insert(format!("env_{i}"), Some(runs.clone()));
+            model.set_failed_runs(&format!("env_{i}"), Some(runs.clone()));
         }
 
         let (lines, _) = draw(&mut model, 100, 21);
@@ -872,7 +825,7 @@ mod tests {
             dag_runs: vec![long],
             total: 1,
         };
-        model.failed_runs.insert("dev".to_string(), Some(runs));
+        model.set_failed_runs("dev", Some(runs));
 
         let (lines, _) = draw(&mut model, 80, 12);
         let line = lines.iter().find(|line| line.contains("ddd")).unwrap();

@@ -90,8 +90,7 @@ impl App {
                     .environment_state
                     .take_failed_runs(&ticket, runs.as_mut())
                 {
-                    let failed_runs = &mut self.configs.failed_runs;
-                    failed_runs.insert(environment.to_string(), runs);
+                    self.configs.set_failed_runs(environment, runs);
                 }
             }
             // The run was triggered whatever is on screen, so its list is

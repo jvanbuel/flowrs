@@ -135,7 +135,7 @@ Each panel has:
 - Esc / Left / `h` not consumed by a panel → `App::go_back()`
 - Each step returns a `Move`: the shallowest level whose content changed (every panel at or below it gets `reset_view()`) plus the `Refresh`es for the new level
 - Selecting the item the user came back from keeps the deeper path; selecting a different item drops it
-- `Space` on the environments panel moves the cursor to the list of failed runs below the environments and back (`ConfigModel::failed_run`); Enter there gives `Selection::FailedRun`, which opens the run's task instances directly. Going back passes through its DAG's runs and the DAG list as usual, which the next tick loads. `m` there sends `Action::MarkFailedRun`, which names the environment, since the one in the path is the last one opened; the run leaves the list at once, and `Outcome::Settled` lists the failed runs again
+- `Space` on the environments panel moves the cursor to the list of failed runs below the environments and back (`ConfigModel::listed_runs`, a second `FilterableTable`); Enter there gives `Selection::FailedRun`, which opens the run's task instances directly. Going back passes through its DAG's runs and the DAG list as usual, which the next tick loads. `m` there sends `Action::MarkFailedRun`, which names the environment, since the one in the path is the last one opened; the run leaves the list at once, and `Outcome::Settled` lists the failed runs again
 - Environment switches happen here too: `App::go_forward()` creates the environment's client if it has none, before navigating; if that fails the user stays where they are
 
 ### Client Architecture
