@@ -105,6 +105,19 @@ pub struct TaskInstanceList {
     pub task_instances: Vec<TaskInstance>,
 }
 
+impl TaskInstance {
+    /// The task's id, with which mapped instance of it this is.
+    pub fn label(&self) -> String {
+        if self.map_index < 0 {
+            return self.task_id.to_string();
+        }
+        match self.rendered_map_index.as_deref() {
+            Some(name) if !name.is_empty() => format!("{}[{name}]", self.task_id),
+            _ => format!("{}[{}]", self.task_id, self.map_index),
+        }
+    }
+}
+
 impl TimeBounded for TaskInstance {
     fn start_date(&self) -> Option<OffsetDateTime> {
         self.start_date

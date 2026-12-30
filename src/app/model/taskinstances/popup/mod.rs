@@ -22,13 +22,15 @@ pub enum TaskInstancePopUp {
 }
 
 impl TaskInstancePopUp {
-    /// Ask whether to clear `tasks`, given as `(task_id, map_index)` pairs.
+    /// Ask whether to clear `tasks`, given as `(task_id, map_index)` pairs and
+    /// named by `target` in the question.
     /// Warns when the API will clear more map indices than were selected.
-    pub fn clear(run: &DagRunKey, tasks: &[(TaskId, i64)], clears_single_map_index: bool) -> Self {
-        let message = match tasks {
-            [_] => "Clear this Task Instance?".to_string(),
-            _ => format!("Clear {} Task Instances?", tasks.len()),
-        };
+    pub fn clear(
+        target: &str,
+        run: &DagRunKey,
+        tasks: &[(TaskId, i64)],
+        clears_single_map_index: bool,
+    ) -> Self {
         let clear = tasks
             .iter()
             .map(|(task_id, map_index)| {
@@ -37,12 +39,12 @@ impl TaskInstancePopUp {
             })
             .collect();
         let warning = map_index_warning(tasks, clears_single_map_index);
-        Self::Confirm(ConfirmPopup::yes_no(message, clear).with_warning(warning))
+        Self::Confirm(ConfirmPopup::yes_no(format!("Clear {target}?"), clear).with_warning(warning))
     }
 
     /// Ask which state to mark `tasks` as, given as `(task_id, map_index)`
-    /// pairs.
-    pub fn mark(run: &DagRunKey, tasks: &[(TaskId, i64)]) -> Self {
+    /// pairs and named by `target` in the question.
+    pub fn mark(target: &str, run: &DagRunKey, tasks: &[(TaskId, i64)]) -> Self {
         let mark_as = |status: TaskInstanceState| {
             tasks
                 .iter()
@@ -60,7 +62,7 @@ impl TaskInstancePopUp {
                 .collect()
         };
         Self::Confirm(ConfirmPopup::choose(
-            "Mark status as",
+            format!("Mark {target} as"),
             vec![
                 ("Success", mark_as(TaskInstanceState::Success)),
                 ("Failed", mark_as(TaskInstanceState::Failed)),
