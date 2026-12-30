@@ -142,7 +142,7 @@ impl DagRunModel {
         let usable = fetched.filter(|(_, query)| query.state.is_none() || query.state == wanted);
         let Some((runs, query)) = usable else {
             self.table.clear();
-            self.table.reset_cursor();
+            self.table.select_first_when_loaded();
             self.table.set_notes(None, None);
             self.table.set_has_more(false);
             return;

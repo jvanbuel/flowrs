@@ -224,7 +224,11 @@ impl App {
             return vec![];
         };
 
-        if let Selection::Environment(name) = &selection {
+        if let Selection::Environment(name)
+        | Selection::FailedRun {
+            environment: name, ..
+        } = &selection
+        {
             if let Err(e) = self.connect(name) {
                 self.configs.popup.show_error(vec![e.to_string()]);
                 return vec![];
@@ -233,13 +237,22 @@ impl App {
 
         let step = self.navigation.select(&selection);
         self.apply(&step);
+        if let Selection::FailedRun { run, .. } = selection {
+            // For when the user goes back through the levels this skipped.
+            self.dags.table.reset_cursor_to(run.dag_id.to_string());
+            self.dagruns
+                .table
+                .reset_cursor_to(run.dag_run_id.to_string());
+        }
         step.refreshes
     }
 
-    /// Move back one level.
+    /// Move back one level. The next tick polls it, since it was never loaded
+    /// if the user opened a failed run from the environments.
     pub fn go_back(&mut self) {
         let step = self.navigation.back();
         self.apply(&step);
+        self.ticks_since_poll = self.poll_tick_multiplier;
     }
 
     /// Store a fetch result in the environment that requested it, and show it
@@ -373,7 +386,7 @@ mod tests {
 
     use super::{App, Outcome};
     use crate::airflow::graph::TaskGraph;
-    use crate::airflow::model::common::{Dag, DagRun, DagRunKey, DagRunState};
+    use crate::airflow::model::common::{Dag, DagRun, DagRunKey, DagRunList, DagRunState};
     use crate::app::events::custom::FlowrsEvent;
     use crate::app::model::{Panel, Popup};
     use crate::app::navigation::Level;
@@ -504,6 +517,48 @@ mod tests {
         app.go_forward();
 
         assert_eq!(app.dagruns.table.selected_position(), Some(0));
+    }
+
+    #[test]
+    fn going_back_from_a_failed_run_loads_the_levels_it_skipped() {
+        let mut app = App::new(FlowrsConfig::parse_toml(CONFIG).unwrap());
+        app.go_back();
+        put_cursor_on(&mut app, 0);
+        let failed_runs = DagRunList {
+            dag_runs: vec![dag_run("b", "run_b2")],
+            total: 1,
+        };
+        app.receive("prod", Outcome::FailedRuns(Some(failed_runs)));
+        let space = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE);
+        app.update_active_panel(&FlowrsEvent::Key(space));
+
+        app.go_forward();
+        assert_eq!(app.navigation.level(), Level::TaskInstances);
+        let run = DagRunKey::new("b", "run_b2");
+        assert_eq!(app.navigation.path().dag_run_key(), Some(&run));
+
+        // Each level is fetched on the next tick, and has the cursor on the
+        // item that leads to the run.
+        app.go_back();
+        let (_, polled) = app.update_active_panel(&FlowrsEvent::Tick);
+        assert!(matches!(
+            polled.as_slice(),
+            [WorkerMessage::Refresh(Refresh::DagRuns { dag_id })] if &**dag_id == "b"
+        ));
+        let runs = vec![dag_run("b", "run_b1"), dag_run("b", "run_b2")];
+        fetch_runs(&mut app, "b", runs);
+        let current = app.dagruns.table.current().map(|run| &*run.dag_run_id);
+        assert_eq!(current, Some("run_b2"));
+
+        app.go_back();
+        let (_, polled) = app.update_active_panel(&FlowrsEvent::Tick);
+        assert!(matches!(
+            polled.as_slice(),
+            [WorkerMessage::Refresh(Refresh::Dags)]
+        ));
+        fetch(&mut app, Fetched::Dags(vec![dag("a"), dag("b")]));
+        let current = app.dags.table.current().map(|dag| &*dag.dag_id);
+        assert_eq!(current, Some("b"));
     }
 
     #[test]
