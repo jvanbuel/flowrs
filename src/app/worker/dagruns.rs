@@ -38,7 +38,7 @@ pub async fn handle_list_failed_runs(context: Context) {
         let environment = context.ticket.environment();
         log::error!("Could not list the failed runs of {environment}: {e:#}");
     }
-    context.report(Outcome::FailedRuns(runs.ok()));
+    context.report(Outcome::FailedRuns(context.ticket.clone(), runs.ok()));
 }
 
 /// Handle clearing a DAG run (resets all task instances).

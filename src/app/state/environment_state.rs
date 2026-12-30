@@ -9,8 +9,8 @@ use super::task_logs::{LogTry, TaskLogs};
 use crate::airflow::client::FlowrsClient;
 use crate::airflow::graph::{sort_task_instances, TaskGraph};
 use crate::airflow::model::common::{
-    Dag, DagId, DagRun, DagRunKey, DagRunState, DagStatistic, EnvironmentKey, Log, TaskInstance,
-    TaskInstanceKey, TaskInstanceState,
+    Dag, DagId, DagRun, DagRunKey, DagRunList, DagRunState, DagStatistic, EnvironmentKey, Log,
+    TaskInstance, TaskInstanceKey, TaskInstanceState,
 };
 
 /// Flat, request-keyed cache for a single Airflow environment.
@@ -377,6 +377,27 @@ impl EnvironmentStateContainer {
         if env.pending.settle(id, succeeded, now) {
             env.rebuild_views();
         }
+    }
+
+    /// Whether the server has yet to answer a change in `environment`.
+    pub fn has_unsettled(&self, environment: &str) -> bool {
+        let env = self.environments.get(environment);
+        env.is_some_and(|env| env.pending.has_unsettled())
+    }
+
+    /// Drop the runs the user has marked with another state since `ticket`
+    /// from the failed runs it fetched.
+    pub fn leave_out_marked(&self, ticket: &FetchTicket, failed_runs: &mut DagRunList) {
+        let Some(env) = self.environments.get(ticket.environment()) else {
+            return;
+        };
+        let fetched = failed_runs.dag_runs.len();
+        failed_runs.dag_runs.retain(|run| {
+            let run = DagRunKey::new(run.dag_id.clone(), run.dag_run_id.clone());
+            !env.pending.hides_failure(&run, ticket.started)
+        });
+        let marked = fetched - failed_runs.dag_runs.len();
+        failed_runs.total = failed_runs.total.saturating_sub(marked);
     }
 
     /// The DAGs of `environment`, by `dag_id`, once fetched.

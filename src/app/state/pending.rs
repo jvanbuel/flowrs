@@ -50,6 +50,30 @@ impl PendingPatches {
         std::mem::take(&mut pending.superseded)
     }
 
+    /// Whether the server has yet to answer a change.
+    pub fn has_unsettled(&self) -> bool {
+        self.0.iter().any(|pending| pending.settled_at.is_none())
+    }
+
+    /// Whether the user has marked `run` with another state than failed, which
+    /// a fetch started at `started` does not carry yet.
+    pub fn hides_failure(&self, run: &DagRunKey, started: u64) -> bool {
+        let last = self
+            .0
+            .iter()
+            .rev()
+            .find_map(|pending| match &pending.patch {
+                Patch::DagRunState { run: marked, state } if marked == run => {
+                    Some((pending, state))
+                }
+                _ => None,
+            });
+        last.is_some_and(|(pending, state)| {
+            *state != DagRunState::Failed
+                && pending.settled_at.is_none_or(|settled| started <= settled)
+        })
+    }
+
     /// Drop the changes that `fetched`, from a fetch started at `started`,
     /// already carries.
     pub fn give_way(&mut self, fetched: &Fetched, started: u64) {

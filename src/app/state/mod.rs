@@ -12,6 +12,7 @@ pub use outcome::Outcome;
 
 use std::collections::HashMap;
 
+use crate::airflow::model::common::DagRunState;
 use crate::app::events::custom::FlowrsEvent;
 use crate::app::model::dagruns::DagRunModel;
 use crate::app::model::dags::DagModel;
@@ -273,6 +274,11 @@ impl App {
     /// returned id to `settle` with the server's answer.
     pub fn patch(&mut self, environment: &str, patch: Patch) -> PatchId {
         let level = patch_level(&patch);
+        if let Patch::DagRunState { run, state } = &patch {
+            if *state != DagRunState::Failed {
+                self.configs.remove_failed_run(environment, run);
+            }
+        }
         let id = self.environment_state.patch(environment, patch);
         if self.is_showing(environment) {
             self.sync_panel(level);
@@ -532,7 +538,8 @@ mod tests {
             dag_runs: vec![dag_run("b", "run_b2")],
             total: 1,
         };
-        app.receive("prod", Outcome::FailedRuns(Some(failed_runs)));
+        let ticket = app.environment_state.begin_fetch("prod");
+        app.receive("prod", Outcome::FailedRuns(ticket, Some(failed_runs)));
         let space = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE);
         app.update_active_panel(&FlowrsEvent::Key(space));
 

@@ -9,7 +9,8 @@ use ratatui::{
 
 use super::{button_row_width, centered_rect, popup_area, render_buttons};
 use crate::app::{
-    events::custom::FlowrsEvent, model::Model, navigation::Path, worker::WorkerMessage,
+    events::custom::FlowrsEvent, model::table_panel::PanelPopup, navigation::Path,
+    worker::WorkerMessage,
 };
 use crate::ui::common::popup_block;
 use crate::ui::theme::theme;
@@ -59,7 +60,7 @@ impl ConfirmPopup {
     }
 }
 
-impl Model for ConfirmPopup {
+impl PanelPopup for ConfirmPopup {
     /// Enter, Esc and `q` are handed back, so the panel closes the popup.
     fn update(
         &mut self,
@@ -84,6 +85,10 @@ impl Model for ConfirmPopup {
             _ => return (Some(event.clone()), vec![]),
         }
         (None, vec![])
+    }
+
+    fn render(&mut self, area: Rect, buf: &mut Buffer) {
+        Widget::render(&*self, area, buf);
     }
 }
 
