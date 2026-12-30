@@ -59,7 +59,10 @@ impl ScrollMode {
 pub struct LogModel {
     /// Logs per try, shared with the environment cache.
     all: Arc<[Log]>,
+    /// Index in `all` of the try on screen.
     current: usize,
+    /// The number of the try the user moved to; `None` shows the latest.
+    picked: Option<u32>,
     /// The selected try's log, prepared for display. Kept in step with `all`
     /// and `current` by `refresh_text`.
     text: LogText,
@@ -78,22 +81,28 @@ pub struct LogModel {
 }
 
 impl LogModel {
-    /// Forget view state tied to the previous task instance: show the first
+    /// Forget view state tied to the previous task instance: show the latest
     /// try and follow the end of the log.
     pub fn reset_view(&mut self) {
-        self.select_try(0);
+        self.picked = None;
+        self.update_logs(Arc::clone(&self.all));
         self.scroll_mode = ScrollMode::Following;
     }
 
-    /// Update the logs content, keeping the selected try in range.
+    /// Update the logs content, showing the try the user picked, or the latest.
     ///
-    /// Clamping here rather than on every read means `current` is always a
-    /// valid index, so readers can use it directly. When in follow mode, the
-    /// scroll position tracks the bottom at render time.
+    /// Finding it here rather than on every read means `current` is a valid
+    /// index whenever there are logs, so readers can use it directly. When in
+    /// follow mode, the scroll position tracks the bottom at render time.
     pub fn update_logs(&mut self, logs: impl Into<Arc<[Log]>>) {
         let shown = std::mem::replace(&mut self.all, logs.into());
         let previous = self.current;
-        self.current = previous.min(self.all.len().saturating_sub(1));
+        // By number: a try that failed to load may arrive later and move the
+        // index of the ones after it.
+        self.current = self
+            .picked
+            .and_then(|number| self.all.iter().position(|log| log.try_number == number))
+            .unwrap_or(self.all.len().saturating_sub(1));
         // A poll usually brings back the log already on screen.
         let before = shown.get(previous).map(|log| &log.content);
         if before != self.current_log().map(|log| &log.content) {
@@ -101,12 +110,11 @@ impl LogModel {
         }
     }
 
-    /// Show another try.
+    /// Show the try the user picked, and stay on it when others arrive.
     fn select_try(&mut self, index: usize) {
-        if self.current != index {
-            self.current = index;
-            self.refresh_text();
-        }
+        self.current = index;
+        self.picked = self.current_log().map(|log| log.try_number);
+        self.refresh_text();
     }
 
     /// Prepare the selected try's log for display and search it again.
@@ -440,14 +448,14 @@ mod tests {
         let mut model = model_with_logs(&["error error", "error"]);
         type_query(&mut model, "error");
         press(&mut model, KeyCode::Enter);
-        assert_eq!(model.search.data().unwrap().matches.len(), 2);
-
-        press(&mut model, KeyCode::Char('l'));
-        assert_eq!(model.current, 1);
         assert_eq!(model.search.data().unwrap().matches.len(), 1);
 
         press(&mut model, KeyCode::Char('h'));
+        assert_eq!(model.current, 0);
         assert_eq!(model.search.data().unwrap().matches.len(), 2);
+
+        press(&mut model, KeyCode::Char('l'));
+        assert_eq!(model.search.data().unwrap().matches.len(), 1);
     }
 
     #[test]
@@ -456,20 +464,68 @@ mod tests {
         assert!(press(&mut model, KeyCode::Char('n')).is_some());
     }
 
-    fn log(content: &str) -> Log {
+    fn log(try_number: u32, content: &str) -> Log {
         Log {
-            try_number: 1,
+            try_number,
             content: content.to_string(),
         }
     }
 
     #[test]
+    fn the_latest_try_shows_until_the_user_picks_one() {
+        let mut model = LogModel::default();
+        model.update_logs(vec![log(2, "second")]);
+        model.update_logs(vec![log(1, "first"), log(2, "second")]);
+        assert_eq!(model.text.plain(), "second\n");
+        model.update_logs(vec![log(1, "first"), log(2, "second"), log(3, "third")]);
+        assert_eq!(model.text.plain(), "third\n");
+
+        press(&mut model, KeyCode::Char('h'));
+        assert_eq!(model.text.plain(), "second\n");
+        model.update_logs(vec![
+            log(1, "first"),
+            log(2, "second"),
+            log(3, "third"),
+            log(4, "fourth"),
+        ]);
+        assert_eq!(model.text.plain(), "second\n");
+
+        model.reset_view();
+        assert_eq!(model.text.plain(), "fourth\n");
+    }
+
+    #[test]
+    fn a_picked_try_stays_when_an_earlier_one_arrives_late() {
+        let mut model = LogModel::default();
+        model.update_logs(vec![log(2, "second"), log(3, "third")]);
+        press(&mut model, KeyCode::Char('h'));
+        model.scroll_mode = ScrollMode::Manual { position: 4 };
+
+        model.update_logs(vec![log(1, "first"), log(2, "second"), log(3, "third")]);
+
+        assert_eq!(model.text.plain(), "second\n");
+        assert_eq!(model.current, 1);
+        assert!(matches!(
+            model.scroll_mode,
+            ScrollMode::Manual { position: 4 }
+        ));
+    }
+
+    #[test]
+    fn a_picked_latest_try_stays_when_a_newer_one_arrives() {
+        let mut model = model_with_logs(&["first", "second"]);
+        press(&mut model, KeyCode::Char('h'));
+        press(&mut model, KeyCode::Char('l'));
+
+        model.update_logs(vec![log(1, "first"), log(2, "second"), log(3, "third")]);
+
+        assert_eq!(model.text.plain(), "second\n");
+    }
+
+    #[test]
     fn a_try_keeps_its_number_when_an_earlier_one_is_missing() {
         let mut model = LogModel::default();
-        model.update_logs(vec![Log {
-            try_number: 2,
-            ..log("second")
-        }]);
+        model.update_logs(vec![log(2, "second")]);
         let area = ratatui::layout::Rect::new(0, 0, 40, 12);
         let mut buf = ratatui::buffer::Buffer::empty(area);
         ratatui::widgets::Widget::render(&mut model, area, &mut buf);
@@ -526,7 +582,7 @@ mod tests {
             current: 4,
             ..Default::default()
         };
-        model.update_logs(vec![log("a"), log("b"), log("c")]);
+        model.update_logs(vec![log(1, "a"), log(2, "b"), log(3, "c")]);
 
         assert_eq!(model.current, 2); // clamped to last; wrapping would give 1
         assert!(model.current_log().is_some());
@@ -535,16 +591,15 @@ mod tests {
     #[test]
     fn text_follows_the_selected_try() {
         let mut model = model_with_logs(&["first", "second"]);
-        press(&mut model, KeyCode::Char('l'));
         assert_eq!(model.text.plain(), "second\n");
 
         // Same content for this try: nothing to do, and still in step
-        model.update_logs(vec![log("first"), log("second")]);
+        model.update_logs(vec![log(1, "first"), log(2, "second")]);
         assert_eq!(model.text.plain(), "second\n");
-        model.update_logs(vec![log("first"), log("second, longer")]);
+        model.update_logs(vec![log(1, "first"), log(2, "second, longer")]);
         assert_eq!(model.text.plain(), "second, longer\n");
 
-        model.reset_view();
+        press(&mut model, KeyCode::Char('h'));
         assert_eq!(model.text.plain(), "first\n");
         model.update_logs(vec![]);
         assert_eq!(model.text.plain(), "");
@@ -584,8 +639,8 @@ mod tests {
         assert!(!shown.contains("Filter the rows"), "{shown}");
 
         // An open popup takes the keys, so the try stays the same
-        press(&mut model, KeyCode::Char('l'));
-        assert_eq!(model.current, 0);
+        press(&mut model, KeyCode::Char('h'));
+        assert_eq!(model.current, 1);
         press(&mut model, KeyCode::Char('?'));
         assert!(model.popup.is_none());
     }

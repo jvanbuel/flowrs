@@ -1439,4 +1439,72 @@ mod tests {
         assert_eq!(app.navigation.level(), Level::Logs);
         assert_eq!(tries_to_fetch(&app), [complete]);
     }
+
+    #[test]
+    fn logs_open_on_the_latest_try_before_its_log_has_loaded() {
+        use crate::airflow::model::common::{Log, TaskInstance, TaskInstanceKey};
+        use crate::app::state::task_logs::LogTry;
+
+        let run = DagRunKey::new("a", "run_a");
+        let extract = TaskInstanceKey::new(run.clone(), "extract", -1);
+        let fetch_task = |app: &mut App, try_number: u32| {
+            fetch(
+                app,
+                Fetched::TaskInstances {
+                    run: run.clone(),
+                    task_instances: vec![TaskInstance {
+                        dag_id: "a".into(),
+                        dag_run_id: "run_a".into(),
+                        task_id: "extract".into(),
+                        map_index: -1,
+                        try_number,
+                        ..Default::default()
+                    }],
+                },
+            );
+        };
+        let fetch_log = |app: &mut App, try_number: u32, content: &str| {
+            let log_try = LogTry {
+                try_number,
+                complete: false,
+            };
+            let log = Log {
+                try_number,
+                content: content.into(),
+            };
+            fetch(
+                app,
+                Fetched::TaskLogs {
+                    task_instance: extract.clone(),
+                    logs: vec![(log_try, log)],
+                },
+            );
+        };
+        let screen = |app: &mut App| -> String {
+            let area = Rect::new(0, 0, 60, 12);
+            let mut buf = Buffer::empty(area);
+            app.logs.render(area, &mut buf);
+            buf.content().iter().map(Cell::symbol).collect()
+        };
+
+        let mut app = app_on_dag_list();
+        fetch_task(&mut app, 1);
+        put_cursor_on(&mut app, 0);
+        app.go_forward();
+        app.go_forward();
+        app.go_forward();
+        fetch_log(&mut app, 1, "first log");
+        assert!(screen(&mut app).contains("first log"));
+
+        // The task is retried, and the user opens its logs again.
+        app.go_back();
+        fetch_task(&mut app, 2);
+        app.go_forward();
+        let shown = screen(&mut app);
+        assert!(shown.contains("Try 2"), "{shown}");
+        assert!(!shown.contains("first log"), "{shown}");
+
+        fetch_log(&mut app, 2, "second log");
+        assert!(screen(&mut app).contains("second log"));
+    }
 }
