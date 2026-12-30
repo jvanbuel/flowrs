@@ -93,7 +93,7 @@ impl FlowrsClient {
         let ended_after = yesterday.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         Ok(self
             .client
-            .fetch_failed_dagruns(&ended_after, 10)
+            .fetch_failed_dagruns(&ended_after, 5)
             .await?
             .into())
     }

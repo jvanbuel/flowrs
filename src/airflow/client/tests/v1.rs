@@ -236,7 +236,7 @@ async fn list_failed_runs_reads_the_latest_of_the_last_day() {
             &[
                 ("state", "failed"),
                 ("order_by", "-end_date"),
-                ("limit", "10"),
+                ("limit", "5"),
             ],
             json!({ "dag_runs": [dag_run("etl", "run_1", "failed")], "total_entries": 312 }),
         )
