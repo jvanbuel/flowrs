@@ -18,7 +18,7 @@ impl Theme {
             header_fg: Color::Rgb(255, 255, 255),               // #FFFFFF
             table_header_fg: Color::Rgb(58, 58, 74),            // #3A3A4A
             table_header_bg: Color::Rgb(232, 232, 240),         // #E8E8F0
-            selected_bg: Color::Rgb(179, 240, 224),             // #B3F0E0
+            selected_bg: Color::Rgb(221, 224, 255),             // #DDE0FF
             marked_bg: Color::Rgb(216, 200, 255),               // #D8C8FF
             alt_row_bg: Color::Rgb(245, 245, 250),              // #F5F5FA
             shadow_bg: Color::Rgb(205, 205, 215),               // #CDCDD7
