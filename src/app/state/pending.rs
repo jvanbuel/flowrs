@@ -58,16 +58,11 @@ impl PendingPatches {
     /// Whether the user has marked `run` with another state than failed, which
     /// a fetch started at `started` does not carry yet.
     pub fn hides_failure(&self, run: &DagRunKey, started: u64) -> bool {
-        let last = self
-            .0
-            .iter()
-            .rev()
-            .find_map(|pending| match &pending.patch {
-                Patch::DagRunState { run: marked, state } if marked == run => {
-                    Some((pending, state))
-                }
-                _ => None,
-            });
+        let mut showing = self.0.iter().rev().filter(|pending| !pending.superseded);
+        let last = showing.find_map(|pending| match &pending.patch {
+            Patch::DagRunState { run: marked, state } if marked == run => Some((pending, state)),
+            _ => None,
+        });
         last.is_some_and(|(pending, state)| {
             *state != DagRunState::Failed
                 && pending.settled_at.is_none_or(|settled| started <= settled)
@@ -188,6 +183,30 @@ mod tests {
         cache.dag_runs(environment, &"a".into()).unwrap()[0]
             .state
             .clone()
+    }
+
+    #[test]
+    fn a_superseded_mark_does_not_hide_a_failed_run() {
+        let mut cache = cache();
+        let success = Patch::DagRunState {
+            run: monday(),
+            state: DagRunState::Success,
+        };
+        cache.patch("prod", success);
+        let is_hidden = |cache: &EnvironmentStateContainer| {
+            let pending = &cache.environments["prod"].pending;
+            pending.hides_failure(&monday(), u64::MAX)
+        };
+        assert!(is_hidden(&cache));
+
+        // A newer mark is confirmed and fetched before the first is answered.
+        let failed = cache.patch("prod", mark_monday_failed());
+        cache.settle("prod", failed, true);
+        let ticket = cache.begin_fetch("prod");
+        let monday = run("monday", datetime!(2026-10-05 00:00 UTC));
+        fetch_runs(&mut cache, &ticket, vec![monday]);
+
+        assert!(!is_hidden(&cache));
     }
 
     #[test]

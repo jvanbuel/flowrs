@@ -86,11 +86,13 @@ impl App {
                 self.apply_fetched(&ticket, fetched);
             }
             Outcome::FailedRuns(ticket, mut runs) => {
-                if let Some(runs) = &mut runs {
-                    self.environment_state.leave_out_marked(&ticket, runs);
+                if self
+                    .environment_state
+                    .take_failed_runs(&ticket, runs.as_mut())
+                {
+                    let failed_runs = &mut self.configs.failed_runs;
+                    failed_runs.insert(environment.to_string(), runs);
                 }
-                let failed_runs = &mut self.configs.failed_runs;
-                failed_runs.insert(environment.to_string(), runs);
             }
             // The run was triggered whatever is on screen, so its list is
             // refreshed for the environment it was triggered in.

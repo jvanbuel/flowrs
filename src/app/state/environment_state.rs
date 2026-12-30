@@ -55,7 +55,9 @@ pub struct EnvironmentData {
 
     /// Changes shown before the server confirmed them, re-applied on top of
     /// every fetch result until a fetch started after they were settled.
-    pending: PendingPatches,
+    pub(super) pending: PendingPatches,
+    /// The ticket of the last failed runs shown on the environments panel.
+    newest_failed_runs: u64,
 
     /// When the newest stored result of each request was started, so a
     /// slower result of an earlier fetch cannot overwrite it.
@@ -78,6 +80,7 @@ impl EnvironmentData {
             task_logs: HashMap::new(),
             dag_params: HashMap::new(),
             pending: PendingPatches::default(),
+            newest_failed_runs: 0,
             newest_fetch: HashMap::new(),
         }
     }
@@ -385,19 +388,31 @@ impl EnvironmentStateContainer {
         env.is_some_and(|env| env.pending.has_unsettled())
     }
 
-    /// Drop the runs the user has marked with another state since `ticket`
-    /// from the failed runs it fetched.
-    pub fn leave_out_marked(&self, ticket: &FetchTicket, failed_runs: &mut DagRunList) {
-        let Some(env) = self.environments.get(ticket.environment()) else {
-            return;
+    /// Take the failed runs fetched with `ticket`, without those the user has
+    /// marked with another state since. Returns whether to show them: a result
+    /// older than the last one is dropped, also if it is a failure (`None`).
+    pub fn take_failed_runs(
+        &mut self,
+        ticket: &FetchTicket,
+        failed_runs: Option<&mut DagRunList>,
+    ) -> bool {
+        let Some(env) = self.environments.get_mut(ticket.environment()) else {
+            return false;
         };
-        let fetched = failed_runs.dag_runs.len();
-        failed_runs.dag_runs.retain(|run| {
-            let run = DagRunKey::new(run.dag_id.clone(), run.dag_run_id.clone());
-            !env.pending.hides_failure(&run, ticket.started)
-        });
-        let marked = fetched - failed_runs.dag_runs.len();
-        failed_runs.total = failed_runs.total.saturating_sub(marked);
+        if ticket.started < env.newest_failed_runs {
+            return false;
+        }
+        env.newest_failed_runs = ticket.started;
+        if let Some(runs) = failed_runs {
+            let fetched = runs.dag_runs.len();
+            runs.dag_runs.retain(|run| {
+                let run = DagRunKey::new(run.dag_id.clone(), run.dag_run_id.clone());
+                !env.pending.hides_failure(&run, ticket.started)
+            });
+            let marked = fetched - runs.dag_runs.len();
+            runs.total = runs.total.saturating_sub(marked);
+        }
+        true
     }
 
     /// The DAGs of `environment`, by `dag_id`, once fetched.
