@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use time::format_description::BorrowedFormatItem;
+use time::{format_description::BorrowedFormatItem, UtcOffset};
 
 use super::App;
 use crate::app::navigation::Level;
@@ -33,6 +33,7 @@ impl App {
             if let Some(task_instance) = self.task_instances.table.items().next() {
                 if let Some(logical_date) = task_instance.logical_date {
                     let formatted = logical_date
+                        .to_offset(UtcOffset::UTC)
                         .format(&BREADCRUMB_DATE_FORMAT)
                         .unwrap_or_else(|_| "unknown".to_string());
                     parts.push(formatted);
@@ -60,5 +61,32 @@ impl App {
         } else {
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use flowrs_config::FlowrsConfig;
+    use time::macros::datetime;
+
+    use super::*;
+    use crate::app::navigation::Selection;
+    use crate::app::state::fixtures::task_instance;
+
+    #[test]
+    fn the_date_of_a_run_is_in_utc() {
+        let mut app = App::new(FlowrsConfig::parse_toml("").unwrap());
+        for selection in [
+            Selection::Environment("prod".into()),
+            Selection::Dag("a".into()),
+            Selection::DagRun("monday".into()),
+        ] {
+            app.navigation.select(&selection);
+        }
+        let mut task = task_instance("extract");
+        task.logical_date = Some(datetime!(2026-10-05 01:30 +2));
+        app.task_instances.table.set_items(vec![task]);
+
+        assert_eq!(app.breadcrumb().unwrap(), "prod > a > 2026-10-04");
     }
 }

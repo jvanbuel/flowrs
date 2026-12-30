@@ -35,7 +35,7 @@ impl Tab {
 
 /// The five panel tabs
 pub const TABS: [Tab; 5] = [
-    Tab::new("⚙", "Config"),
+    Tab::new("⚙", "Environments"),
     Tab::new("𖣘", "DAGs"),
     Tab::new("▶", "Runs"),
     Tab::new("◉", "Tasks"),
