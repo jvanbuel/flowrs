@@ -239,6 +239,7 @@ impl<T: Filterable> FilterableTable<T> {
     }
 
     /// Set whether the cursor is in this table, which highlights its row.
+    /// Otherwise that row is only bold.
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
     }
@@ -358,6 +359,7 @@ impl<T: Filterable> FilterableTable<T> {
     }
 
     /// The selected position within the filtered view.
+    #[cfg(test)]
     pub fn selected_position(&self) -> Option<usize> {
         self.view.state.selected()
     }
