@@ -182,7 +182,7 @@ Each panel has:
 2. For a table panel, implement `TablePanel` (and `PanelPopup` for its popup enum); otherwise implement `Model` and `Panel`
 3. Add a variant to `Level` (and, if it can be selected, `Selection`) in `src/app/navigation.rs`, and extend `Path`, `select()` and `refreshes()` (which also drives polling)
 4. For a table panel, implement `Filterable` for its rows in `src/app/model/filter/impls.rs`; `FilterableTable::set_items()` fills the filter's suggestions from it
-5. Add the new level to `App::active_panel()`, `App::apply()` and `App::sync_panel()`, and a tab in `src/ui.rs`
+5. Add the new level to `App::active_panel()`, `App::apply()` and `App::sync_panel()`, and its name to `level_name()` in `src/ui/path_line.rs`
 
 ## Managed Services
 
